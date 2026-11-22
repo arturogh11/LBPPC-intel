@@ -181,6 +181,8 @@ private:
     // Present thread: the share of the frame interval spent presenting, the pause after
     // presenting fell behind, and whether the swapchain was made for frame generation.
     double present_busy{};
+    /// Since when presenting has been behind without a break (zero: it is not).
+    std::chrono::steady_clock::time_point present_behind_since{};
     int frame_gen_hold_seconds{5};
     std::chrono::steady_clock::time_point frame_gen_hold_until{};
     bool swapchain_frame_gen{};

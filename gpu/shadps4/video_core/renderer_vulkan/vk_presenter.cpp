@@ -953,6 +953,7 @@ void Presenter::UpdateFrameGenLimit(bool wanted, double present_ms) {
         settings.frame_gen_now = 0;
         settings.frame_gen_flip_limit = 0;
         present_busy = 0.0;
+        present_behind_since = {};
         return;
     }
     const double interval = game_frame_ms.load(std::memory_order_relaxed);
@@ -999,7 +1000,21 @@ void Presenter::UpdateFrameGenLimit(bool wanted, double present_ms) {
     // Each frame counts at most 1.2: one long hitch (a load, a shader compile) is not a
     // display that cannot keep up; about ten overloaded frames in a row are.
     present_busy += (std::min(present_ms / interval, 1.2) - present_busy) * 0.1;
-    if (before && present_busy > 0.97) {
+    // lbppc: steadier (0.1.6; testers' FSR drop-outs). With FIFO and the game capped so that its
+    // frames and the generated ones fit, presenting fills the interval by design (each image waits
+    // for its refresh: "33.6 of 33.5 ms" at 30 FPS on 60 Hz): there presenting is behind only when
+    // the game falls clearly below the cap. And it must stay behind for 2 s without a break: a
+    // hitch (a shader compile at a bubble pickup, 217 ms) is not a display that cannot keep up.
+    const int cap = settings.frame_gen_flip_limit.load(std::memory_order_relaxed);
+    const bool held_back =
+        present_busy > 0.97 && (!fifo || cap <= 0 || interval > 1.1 * 1000.0 / cap);
+    if (!held_back) {
+        present_behind_since = {};
+    } else if (present_behind_since == std::chrono::steady_clock::time_point{}) {
+        present_behind_since = now;
+    }
+    if (before && held_back && now - present_behind_since >= std::chrono::seconds(2)) {
+        present_behind_since = {};
         frame_gen_hold_seconds =
             now - frame_gen_hold_until > std::chrono::seconds(60)
                 ? 5
