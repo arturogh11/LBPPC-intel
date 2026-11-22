@@ -78,15 +78,17 @@ again once, the effects in use are built first, and old shader caches are rebuil
 ### Particles in strong wind (#43)
 Particles behaving strangely in strong wind. **Experiment: off unless you switch it on.**
 - [ ] Find a place with strong wind and particles. Watch it normally.
-- [ ] A/B: turn on `LBPPC_GPU_CLOCK_MHZ=100`, go to the same place. Which looks like the PS4?
-- [ ] Also tell us if anything else changed with the switch on (animations, timing, speed).
-- [ ] A/B (beta 2): turn on `LBPPC_WIND_TEST=80` instead, go to the same place (fire, gas, a score bubble).
+- [ ] A/B: turn on `LBPPC_WIND_TEST=80`, go to the same place (fire, gas, a score bubble).
       Better, worse (wind the other way?), or the same? The game reads a small wind field back from the GPU
       every frame; on PC it is all zeros, and we do not yet know whether zero means "no wind".
+- [ ] Also tell us if anything else changed with the switch on (animations, timing, speed).
+- (The slower-GPU-clock switch from beta 1 is gone from `beta.env`: your tests showed it made no difference.
+  Thank you!)
 
 ### Switching frame generation inside a level (crash)
 Changing frame generation (Off / FSR 3.1 / DLSS) in a level could crash, most often going from DLSS to Off.
-**Fix, on, no switch** (reproduced here; the fix is not yet confirmed by a long run).
+**Fixed in beta 2, on, no switch** (we could make it crash here, and it no longer does; it still needs your long
+runs to be sure).
 - [ ] In a level, switch between Off, FSR 3.1 and DLSS several times. Any crash? Send a report if so.
 
 ### The pod's Earth (#75)
@@ -119,6 +121,11 @@ Three crash fixes, all **on**: a crash right at start on some PCs, a rare crash 
 extra checks for crash reports. Nothing to test on purpose: just play, and send a report if the game closes.
 
 ### Launcher
+- **Save import (fixed in beta 2):** choosing the `00000001` folder itself (the one with the `bigfart`,
+  `littlefart` and `playfart` files) used to say there was no save in it. Now it finds the save around it.
+  - [ ] If you import a PS4 save: try choosing the save folder, and the `00000001` folder inside it. Both should
+        work.
+- **Online page, Show / Hide:** shows the password you typed, to check it for typos.
 - **Debug page, Clear shader cache:** deletes the game's shader cache; the game builds it again on the next start
   (slower first minutes, then normal).
 - **Game file check:** clearer messages when the game files are not right. When the game starts, the first lines of
@@ -144,8 +151,10 @@ extra checks for crash reports. Nothing to test on purpose: just play, and send 
 - [ ] Create mode: no crash
 - [ ] Above 1080p: fog without stripes (A/B `LBPPC_SCREEN_CONSTANTS`)
 - [ ] Clear shader cache, then pop-in test (A/B `LBPPC_PIPELINE_WAIT_MS=0`)
-- [ ] Wind particles (A/B `LBPPC_GPU_CLOCK_MHZ=100`)
+- [ ] Wind particles (A/B `LBPPC_WIND_TEST=80`)
 - [ ] Pod Earth (A/B `LBPPC_MOTION_SENSORS=0`)
 - [ ] Voices in your language
 - [ ] Online sign-in and friends list
+- [ ] Frame generation switched a few times inside a level: no crash
+- [ ] Save import (if you have a PS4 save): the `00000001` folder works too
 - [ ] One report per test, with which switch was on
