@@ -1,4 +1,4 @@
-# LBPPC 0.1.6 beta 1: tester guide
+# LBPPC 0.1.6 beta 2: tester guide
 
 Thank you for testing! This is a test build of the next LBPPC update. It fixes a lot of the problems you reported,
 but nobody has been able to check every fix on a real PC yet. That is your job: try the things below, tell us
@@ -6,23 +6,33 @@ what you see, and send a report.
 
 This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and keep your normal LBPPC around.
 
+**What's new in beta 2** (if you tested beta 1, install beta 2 the same way, in a new folder, and set the game up
+again for the Portuguese voices):
+- Switching frame generation inside a level no longer crashes.
+- Save import accepts the `00000001` folder itself.
+- Online page: Show / Hide for the password.
+- Portuguese: the story characters speak European Portuguese (new switch `LBPPC_VOICE_PATHS=0` turns it off).
+- FSR frame generation no longer pauses itself after a single stutter, or with V-Sync on a 60 Hz screen.
+- Launcher translations for the new texts, in all launcher languages.
+- The slower-GPU-clock test switch is gone; the wind test switch (`LBPPC_WIND_TEST=80`) is the wind test now.
+
 ## 1. Install it next to your normal LBPPC
 
 Do **not** unzip it over your normal LBPPC folder.
 
 1. **Back up your saves first.** Open your normal LBPPC folder and copy the `user` folder somewhere safe
    (for example your Desktop, renamed to `user-backup`). That folder holds your saves and profile.
-2. Unzip `LBPPC-0.1.6-beta1-windows.zip` into a **new** folder, for example `C:\LBPPC-beta`.
+2. Unzip `LBPPC-0.1.6-beta2-windows.zip` into a **new** folder, for example `C:\LBPPC-beta`.
    You will get a folder called `LBPPC` with `LBPPC.exe` inside.
 3. To play with your own saves, copy your `user` folder (a copy, not the original) into the new `LBPPC` folder,
    next to `LBPPC.exe`.
-4. Start `LBPPC.exe` from the new folder. The title bar should say **0.1.6-beta1**.
+4. Start `LBPPC.exe` from the new folder. The title bar should say **0.1.6-beta2**.
 5. Choose your game folder (and the 1.28 update folder, if yours is separate) and let it set up, the same way you
    did the first time. Sign in again on the Online page if you play online.
 
 Your normal LBPPC is not changed. To go back, just start `LBPPC.exe` from your normal folder.
 
-**Linux (AppImage):** run `LBPPC-0.1.6-beta1-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
+**Linux (AppImage):** run `LBPPC-0.1.6-beta2-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
 the same place as before, so back up `~/.local/share/LBPPC/user` before you start it.
 
 ## 2. Test switches (A/B tests)
@@ -91,6 +101,14 @@ Changing frame generation (Off / FSR 3.1 / DLSS) in a level could crash, most of
 runs to be sure).
 - [ ] In a level, switch between Off, FSR 3.1 and DLSS several times. Any crash? Send a report if so.
 
+### FSR frame generation pausing itself (new in beta 2)
+FSR frame generation could switch itself off for a while after one stutter, or all the time with V-Sync on a
+60 Hz screen. Now it only pauses when the picture stays behind for 2 seconds (with V-Sync: only when the game
+falls below its frame cap). **On, no switch.**
+- [ ] Play with FSR 3.1 frame generation for a while. Does it stay on through a single stutter (loading, a
+      busy moment)?
+- [ ] If you have a 60 Hz screen: turn V-Sync on, FSR 3.1 frame generation on. Does it stay on?
+
 ### The pod's Earth (#75)
 The Earth in the pod moving or behaving oddly. **Experiment.**
 - [ ] Look at the Earth in the pod normally, with your controller lying still on the desk.
@@ -107,8 +125,11 @@ with your game (and 1.28 update) folder.
 - [ ] Play in another language your copy has no voices for: do the characters speak (in English)? Listen to the
       characters in the story (Newton, the Marlowe cutscenes), not the menus or tutorial videos: the US copy has the
       narrator and tutorial voices in every language, so those stay in your language.
+- [ ] Portuguese (new in beta 2): play in Portuguese. Do the story characters speak European Portuguese? A few
+      lines (from the character pack) stay in English; that is expected.
 - [ ] A/B (only if something sounds wrong): `LBPPC_VOICE_HASH_FIX=0` turns the French fix off,
-      `LBPPC_VOICE_FALLBACK=0` the English-voices fix. Set the game up again after changing them.
+      `LBPPC_VOICE_FALLBACK=0` the English-voices fix, `LBPPC_VOICE_PATHS=0` the Portuguese fix. Set the game up
+      again after changing them.
 
 ### Online: "error 6" (#60)
 Signing in could fail with shadNet error 6, and stay stuck saying you were already signed in. Now the game and the
@@ -145,7 +166,7 @@ extra checks for crash reports. Nothing to test on purpose: just play, and send 
 
 ## 5. Quick checklist
 
-- [ ] Backed up `user`, installed in a new folder, title bar says 0.1.6-beta1
+- [ ] Backed up `user`, installed in a new folder, title bar says 0.1.6-beta2
 - [ ] Set up the game again (voices)
 - [ ] First start: the log says `Game files: all present` (or a note you understand)
 - [ ] Create mode: no crash
@@ -156,5 +177,6 @@ extra checks for crash reports. Nothing to test on purpose: just play, and send 
 - [ ] Voices in your language
 - [ ] Online sign-in and friends list
 - [ ] Frame generation switched a few times inside a level: no crash
+- [ ] FSR frame generation stays on after a stutter, and with V-Sync on a 60 Hz screen
 - [ ] Save import (if you have a PS4 save): the `00000001` folder works too
 - [ ] One report per test, with which switch was on
