@@ -3,6 +3,7 @@
 
 #include <boost/container/small_vector.hpp>
 
+#include "bbport_write_log.h"
 #include "shader_recompiler/info.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -106,8 +107,11 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
         .stage = shader_ci,
         .layout = *pipeline_layout,
     };
+    // lbppc: named in the log if the driver's compiler crashes during this call (BbCompileLog).
+    const int compile_slot = BbCompileLog::Begin("compute", debug_str.c_str());
     auto [pipeline_result, pipe] =
         instance.GetDevice().createComputePipelineUnique(pipeline_cache, compute_pipeline_ci);
+    BbCompileLog::End(compile_slot);
     // bbport: as for graphics pipelines, a driver failure skips its dispatches.
     if (pipeline_result != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "Failed to create compute pipeline {}: {}; its dispatches are skipped",

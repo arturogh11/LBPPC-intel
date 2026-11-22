@@ -88,6 +88,8 @@ cp tools/shadnet_account.py tools/refresh_account.py "$dest/tools/"
 # The default controls: packaging/input.ini (the working copy, input.ini, is the developer's and is not in git).
 cp packaging/input.ini "$dest/input.ini"
 cp run.py LICENSE LICENSE-GPL-2.0 README.md "$dest/"
+# Test builds: the switches' template (players copy it to ~/.local/share/LBPPC/beta.env; run.py reads it there).
+[[ $version == *-* ]] && cp packaging/beta.env "$dest/beta.env.example"
 cp launcher/assets/logo-128.rgba "$dest/assets/"  # the game window's icon (run.py)
 cp docs/online.md docs/troubleshooting.md "$dest/docs/"
 cp gpu/third_party/httplib/LICENSE "$dest/licenses/cpp-httplib-LICENSE.txt"

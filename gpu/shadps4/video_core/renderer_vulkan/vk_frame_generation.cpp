@@ -214,6 +214,7 @@ void FrameGenerator::DrainOverlap() {
 void FrameGenerator::Release() {
     Skip();
     if (!depth_image && !hudless_image && !fsr3 && last_provider == 0) {
+        holds.store(false, std::memory_order_release);
         return; // nothing held
     }
     // Submitted frames may still use them; the open command buffer does not.
@@ -228,6 +229,9 @@ void FrameGenerator::Release() {
     fg401_completion_scheduler.reset();
 #endif
     if (Dlss* dlss = Dlss::Get()) {
+        // lbppc: NGX may wait for the device or use a queue; never while another thread submits or presents
+        // (switching frame generation in a level crashed in the driver on the present thread).
+        std::scoped_lock submit_lock{Scheduler::submit_mutex};
         dlss->ReleaseFrameGen();
     }
     depth_view.reset();
@@ -240,6 +244,7 @@ void FrameGenerator::Release() {
     hudless_width = hudless_height = 0;
     last_provider = 0;
     last_hudless = false;
+    holds.store(false, std::memory_order_release);
     std::printf("Frame generation: off, its memory freed\n");
 }
 
@@ -572,6 +577,9 @@ u32 FrameGenerator::Generate(vk::CommandBuffer& cmdbuf, vk::Image color, vk::Ima
         last_provider = provider;
         reset = true;
     }
+    if (provider != BbSettings::FrameGenOff && had_capture && !outputs.empty() && width && height) {
+        holds.store(true, std::memory_order_release); // before any provider context is made
+    }
     if (provider == BbSettings::FrameGenOff || !had_capture || outputs.empty() || !width ||
         !height) {
         // A frame without the game's scene (menu, movie, loading), or none wanted (paused for
@@ -674,6 +682,7 @@ void FrameGenerator::DestroyFsr3() {
         return;
     }
     scheduler.WaitSubmitted();
+    std::scoped_lock submit_lock{Scheduler::submit_mutex}; // lbppc: as for NGX in Release
     ffxVkFsr3_3_1_6FrameGenerationContextRetireFrame(fsr3, fsr3_frame_id);
     ffxVkFsr3_3_1_6FrameGenerationContextDestroy(fsr3);
     fsr3 = nullptr;
@@ -909,9 +918,13 @@ u32 FrameGenerator::GenerateDlss(vk::CommandBuffer cmdbuf, vk::Image color,
         if (dlss->HasAnyFrameGen()) {
             scheduler.WaitSubmitted();
         }
+        // lbppc: as in Release, NGX is not called while another thread submits or presents.
+        std::unique_lock submit_lock{Scheduler::submit_mutex};
         dlss->ReleaseFrameGen();
         const auto start = std::chrono::steady_clock::now();
-        if (!dlss->CreateFrameGen(cmdbuf, desc)) {
+        const bool created = dlss->CreateFrameGen(cmdbuf, desc);
+        submit_lock.unlock();
+        if (!created) {
             Fail(BbSettings::FrameGenDlss, "DLSS Frame Generation feature creation failed");
             return 0;
         }

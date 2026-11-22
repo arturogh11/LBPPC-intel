@@ -71,6 +71,8 @@ cp -r scripts "$dest/"
 cp -r patches "$dest/"
 cp tools/shadnet_account.py tools/refresh_account.py "$dest/tools/"
 cp run.py input.ini LICENSE LICENSE-GPL-2.0 README.md "$dest/"
+# Test builds (0.1.6-beta1): the test switches, every line off (run.py reads beta.env beside lbppc.ini).
+[[ $version == *-* ]] && cp packaging/beta.env "$dest/"
 mkdir -p "$dest/assets" && cp launcher/assets/logo-128.rgba "$dest/assets/"  # the game window's icon (run.py)
 cp docs/online.md docs/troubleshooting.md "$dest/docs/"
 cp gpu/third_party/wepoll/LICENSE "$dest/licenses/wepoll-LICENSE.txt"

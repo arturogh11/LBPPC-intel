@@ -17,3 +17,13 @@ void NoteIntent(std::uint64_t address, const void* data, std::uint64_t size, Sou
 }
 
 extern "C" void bbgpu_dump_guest_writes(void* ucontext);
+
+// lbppc: the pipelines the driver is compiling right now (vkCreate*Pipelines), printed when the
+// game faults: a crash inside the driver's shader compiler (Intel igc64.dll, #66/#53) then names
+// the shaders it was building. Always on; a few stores per pipeline build.
+namespace BbCompileLog {
+/// A slot holding `what` (copied, cut to fit) until End; -1 when every slot is taken.
+int Begin(const char* kind, const char* what);
+void End(int slot);
+}
+extern "C" void bbgpu_report_compiles(void);

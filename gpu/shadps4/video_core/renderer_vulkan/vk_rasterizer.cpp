@@ -31,7 +31,57 @@
 #include "video_core/texture_cache/image_view.h"
 #include "video_core/texture_cache/texture_cache.h"
 
+extern std::atomic<int> lbppc_particle_depth; // amdgpu/liverpool.cpp (diagnostics, #43)
+extern std::atomic<u64> lbppc_particle_draws[2];
+
 namespace Vulkan {
+
+// lbppc diagnostics (#43): LBPPC_DISPATCH_LOG=1 names each compute program's buffers ('b') and images ('i')
+// once per (program, slot, address): address, size (or width x height x depth), written; and every 10 s the
+// dispatches of each program since the last summary. Numbers only.
+static bool DispatchLogEnabled() {
+    static const bool enabled = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
+    return enabled;
+}
+static void DispatchLogResource(u64 hash, char kind, u32 slot, VAddr address, u64 size, bool written,
+                                u32 extra) {
+    static std::mutex mutex;
+    static std::set<std::tuple<u64, char, u32, VAddr>> said;
+    static std::map<u64, u32> per_program;
+    std::scoped_lock lock{mutex};
+    if (per_program[hash] >= 48 || !said.emplace(hash, kind, slot, address).second) {
+        return;
+    }
+    ++per_program[hash];
+    std::printf("Dispatch log: %016llx %c%u at %#llx size %#llx written %d extra %#x\n",
+                (unsigned long long)hash, kind, slot, (unsigned long long)address,
+                (unsigned long long)size, int(written), extra);
+}
+static void DispatchLogCount(u64 hash, u32 x, u32 y, u32 z) {
+    static std::mutex mutex;
+    static std::map<u64, std::pair<u64, u32>> counts;
+    static auto window = std::chrono::steady_clock::now();
+    std::scoped_lock lock{mutex};
+    auto& entry = counts[hash];
+    ++entry.first;
+    entry.second = x * y * z;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - window < std::chrono::seconds(10)) {
+        return;
+    }
+    window = now;
+    std::string line = "Dispatch log: 10 s:";
+    for (auto& [h, c] : counts) {
+        if (c.first) {
+            char part[64];
+            std::snprintf(part, sizeof(part), " %016llx x%llu (%u groups)", (unsigned long long)h,
+                          (unsigned long long)c.first, c.second);
+            line += part;
+            c.first = 0;
+        }
+    }
+    std::puts(line.c_str());
+}
 
 static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     // TODO(roamic): Add support for multiple viewports and geometry shaders when ViewportIndex
@@ -931,6 +981,24 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
     RENDERER_TRACE;
     MaybeSubmitEarly();
     BbStats::draws.fetch_add(1, std::memory_order_relaxed);
+    if (lbppc_particle_depth.load(std::memory_order_relaxed) > 0) {
+        lbppc_particle_draws[0].fetch_add(1, std::memory_order_relaxed);
+    }
+    // lbppc diagnostics (#43): LBPPC_DISPATCH_LOG also counts particle draws (non-indexed quad lists) every 10 s.
+    if (DispatchLogEnabled() && !is_indexed &&
+        Regs().primitive_type == AmdGpu::PrimitiveType::QuadList) {
+        static u64 draws = 0, vertices = 0;
+        static auto window = std::chrono::steady_clock::now();
+        ++draws;
+        vertices += Regs().num_indices;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - window >= std::chrono::seconds(10)) {
+            window = now;
+            std::printf("Dispatch log: quad-list draws %llu vertices %llu\n", (unsigned long long)draws,
+                        (unsigned long long)vertices);
+            draws = vertices = 0;
+        }
+    }
 
     // bbport: with the draw pipeline this thread only selects the pipeline and hands the draw
     // to the recording thread (DrawRecord there); draws FilterDraw handles itself run here.
@@ -1015,6 +1083,36 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         scheduler.PopPendingOperations();
     }
     const auto& regs = Regs();
+    // lbppc diagnostics (#43): LBPPC_PARTICLE_LOG (with BB_DRAW_PIPE=0, so the marker depth is this draw's): each
+    // distinct set of programs drawn inside the game's particle passes, with draws and vertices every 10 s.
+    {
+        static const bool particle_log = std::getenv("LBPPC_PARTICLE_LOG") != nullptr;
+        if (particle_log && lbppc_particle_depth.load(std::memory_order_relaxed) > 0) {
+            u64 hashes[2] = {};
+            for (const auto* stage : pipeline->GetStages()) {
+                if (stage && stage->sw_stage == Shader::SwStage::Vertex) hashes[0] = stage->pgm_hash;
+                if (stage && stage->sw_stage == Shader::SwStage::Fragment) hashes[1] = stage->pgm_hash;
+            }
+            static std::map<std::tuple<u64, u64, u32, bool>, std::pair<u64, u64>> seen;
+            static auto window = std::chrono::steady_clock::now();
+            auto& entry = seen[{hashes[0], hashes[1], u32(regs.primitive_type), is_indexed}];
+            ++entry.first;
+            entry.second += regs.num_indices;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - window >= std::chrono::seconds(10)) {
+                window = now;
+                for (auto& [key, counts] : seen) {
+                    if (counts.first) {
+                        std::printf("Particle log: vs %016llx ps %016llx prim %u indexed %d draws %llu vertices %llu\n",
+                                    (unsigned long long)std::get<0>(key), (unsigned long long)std::get<1>(key),
+                                    std::get<2>(key), int(std::get<3>(key)), (unsigned long long)counts.first,
+                                    (unsigned long long)counts.second);
+                        counts = {};
+                    }
+                }
+            }
+        }
+    }
     // lbppc: LBP3 draws into the display buffer several times a frame: the copy of the finished
     // frame, then the UI on top. The copy (the first after scene draws) ends the frame: its
     // camera and the frame generation inputs are taken; the next one is the first UI draw,
@@ -1292,6 +1390,9 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
                               u16 instance_sgpr_offset) {
     RENDERER_TRACE;
     MaybeSubmitEarly();
+    if (lbppc_particle_depth.load(std::memory_order_relaxed) > 0) {
+        lbppc_particle_draws[1].fetch_add(1, std::memory_order_relaxed);
+    }
     // bbport: like direct draws, handed to the recording thread after the pipeline selection
     // (else the GPU thread waited here for a whole frame of queued draws).
     const bool pipelined = UseDrawPipe() && FilterDrawPasses() &&
@@ -1472,6 +1573,9 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
 
     const vk::Pipeline handle = pipeline->Handle();
     const u32 dim_x = cs_program.dim_x, dim_y = cs_program.dim_y, dim_z = cs_program.dim_z;
+    if (DispatchLogEnabled()) {
+        DispatchLogCount(cs.pgm_hash, dim_x, dim_y, dim_z);
+    }
     if (FrameCapture::Active()) {
         FrameCapture::Dispatch(cs.pgm_hash, dim_x, dim_y, dim_z);
     }
@@ -2422,6 +2526,32 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                 memory->IsValidGpuMapping(vsharp.base_address, 0)) {
                 LbpRecordMatrix(stage, reinterpret_cast<const float*>(vsharp.base_address));
             }
+            // lbppc diagnostics: LBPPC_CONST_SCAN=1 also names constant buffer words (<= 4 KiB buffers)
+            // equal to a quarter, half or full 1080p size or its reciprocal, once per program,
+            // buffer slot and word (numbers only).
+            static const bool const_scan = std::getenv("LBPPC_CONST_SCAN") != nullptr;
+            if (const_scan && vsharp.base_address && vsharp.GetSize() <= 4096 &&
+                memory->IsValidGpuMapping(vsharp.base_address, 0)) {
+                static std::set<std::tuple<u64, u32, u32>> said;
+                static std::mutex said_mutex;
+                std::scoped_lock said_lock{said_mutex};
+                static constexpr float values[] = {1920.f, 1080.f, 960.f, 540.f, 480.f, 270.f,
+                                                   1.f / 1920, 1.f / 1080, 1.f / 960, 1.f / 540,
+                                                   1.f / 480, 1.f / 270};
+                const u32* words = reinterpret_cast<const u32*>(vsharp.base_address);
+                const u32 count = u32(memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize()) / 4);
+                for (u32 w = 0; w < count; ++w) {
+                    for (const float value : values) {
+                        u32 bits;
+                        std::memcpy(&bits, &value, 4);
+                        if (words[w] == bits && said.emplace(stage.pgm_hash, buffer_index, w).second) {
+                            std::printf("Const scan: %016llx buffer %u word %u = %g (size %u)\n",
+                                        (unsigned long long)stage.pgm_hash, buffer_index, w, value,
+                                        u32(vsharp.GetSize()));
+                        }
+                    }
+                }
+            }
             static const bool camera_scan = std::getenv("LBPPC_CAMERA_SCAN") != nullptr;
             if (camera_scan && stage.sw_stage == Shader::SwStage::Vertex && vsharp.base_address &&
                 vsharp.GetSize() >= 64 && vsharp.GetSize() <= 65536 &&
@@ -2446,6 +2576,11 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                 FrameCapture::Buffer(stage.pgm_hash, binding.buffer, vsharp.base_address,
                                      reinterpret_cast<const void*>(vsharp.base_address),
                                      memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize()));
+            }
+            if (DispatchLogEnabled() && stage.sw_stage == Shader::SwStage::Compute) {
+                DispatchLogResource(stage.pgm_hash, 'b', buffer_index, vsharp.base_address,
+                                    vsharp.GetSize(), desc.is_written,
+                                    u32(vsharp.GetStride()) | u32(desc.is_formatted) << 16);
             }
             if (vsharp.base_address == 0 || vsharp.GetSize() == 0) {
                 buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
@@ -2645,6 +2780,32 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             continue;
         }
 
+        if (DispatchLogEnabled() && stage.sw_stage == Shader::SwStage::Compute) {
+            DispatchLogResource(stage.pgm_hash, 'i', image_index, tsharp.Address(),
+                                u64(tsharp.width + 1) | u64(tsharp.height + 1) << 16 |
+                                    u64(tsharp.depth + 1) << 32,
+                                image_desc.is_written,
+                                u32(data_fmt) | u32(num_fmt) << 8 | u32(tsharp.GetType()) << 16);
+            // The guest memory under a written volume, as the CPU would read it: zero bytes, channel means, hash.
+            static u32 volume_calls = 0;
+            if (image_desc.is_written && tsharp.GetType() == AmdGpu::ImageType::Color3D &&
+                volume_calls++ % 150 == 0) {
+                const u64 bytes = memory->ClampRangeSize(
+                    tsharp.Address(), u64(tsharp.width + 1) * (tsharp.height + 1) * (tsharp.depth + 1) * 4);
+                const u8* p = reinterpret_cast<const u8*>(tsharp.Address());
+                u64 zeros = 0, sum[4] = {};
+                for (u64 k = 0; k < bytes; ++k) {
+                    zeros += p[k] == 0;
+                    sum[k & 3] += p[k];
+                }
+                const double n = double(std::max<u64>(bytes / 4, 1));
+                std::printf("Dispatch log: volume %#llx guest bytes %llu zero %llu means %.1f %.1f %.1f %.1f "
+                            "hash %016llx tile %u\n",
+                            (unsigned long long)tsharp.Address(), (unsigned long long)bytes,
+                            (unsigned long long)zeros, sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n,
+                            (unsigned long long)XXH3_64bits(p, bytes), u32(tsharp.tiling_index));
+            }
+        }
         const Shader::MipStorageFallbackMode mip_fallback_mode = image_desc.mip_fallback_mode;
         // Same as image_desc.NumBindings(stage), without fetching the T# again.
         const u32 num_bindings =
@@ -2660,6 +2821,16 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                      : CachedImageDescEntry(tsharp, image_desc);
         // BB_SCENE_DEBUG: proxied scene targets this binding reads at the native size, and why.
         const auto debug_native = [&](const VideoCore::Image& image) {
+            // lbppc: with BB_SCENE_DEBUG_ALL, every image each pass reads (size, address).
+            static const bool debug_reads = std::getenv("BB_SCENE_DEBUG_ALL") != nullptr;
+            if (scene_debug_frame && debug_reads) {
+                std::printf("Scene read: %s %016llx %s %ux%u at %#llx level %u\n",
+                            stage.sw_stage == Shader::SwStage::Compute ? "cs" : "gfx",
+                            (unsigned long long)stage.pgm_hash,
+                            vk::to_string(image.info.pixel_format).c_str(), image.info.size.width,
+                            image.info.size.height, (unsigned long long)image.info.guest_address,
+                            u32(tsharp.base_level));
+            }
             if (!scene_debug_frame || proxy_candidate || !image.scene_proxy) return;
             std::printf("Scene native read: %s %016llx %s %ux%u needs_native %d written %d "
                         "bindings %u mip_fallback %d\n",
@@ -3122,9 +3293,10 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
                 image.binding.needs_rebind || desc.view_info.range.base.layer ||
                 !same_size(image, desc.view_info.range.base.level)) reduced = false;
             if (debug_pass) {
-                why += fmt::format(" [{} {}x{} eligible {} bound {} rebind {} level {} layer {}]",
+                why += fmt::format(" [{} {}x{} at {:#x} eligible {} bound {} rebind {} level {} layer {}]",
                                    vk::to_string(image.info.pixel_format), image.info.size.width,
-                                   image.info.size.height, scene_targets->Eligible(image),
+                                   image.info.size.height, image.info.guest_address,
+                                   scene_targets->Eligible(image),
                                    u32(image.binding.is_bound), u32(image.binding.needs_rebind),
                                    desc.view_info.range.base.level,
                                    desc.view_info.range.base.layer);
@@ -3228,6 +3400,25 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
         }
         const bool is_clear =
             pending_clear || texture_cache.IsMetaCleared(col_buf.CmaskAddress(), slice);
+        // lbppc diagnostics (#43): LBPPC_WATCH_ADDR: a target at that address: slice, clear state, blend.
+        {
+            static const VAddr watch = [] {
+                const char* env = std::getenv("LBPPC_WATCH_ADDR");
+                return env ? VAddr(std::strtoull(env, nullptr, 16)) : VAddr(0);
+            }();
+            static u32 told = 0;
+            if (watch && col_buf.Address() == watch && told < 80) {
+                ++told;
+                const auto& blend = regs.blend_control[cb];
+                std::printf("Watch target: slice %u clear %d pending %d fast_clear %d cmask %#llx words %#x %#x "
+                            "blend %d src %u dst %u func %u mask %#x\n",
+                            slice, int(is_clear), int(pending_clear), int(col_buf.info.fast_clear),
+                            (unsigned long long)col_buf.CmaskAddress(), col_buf.clear_word0,
+                            col_buf.clear_word1, int(blend.enable), u32(blend.color_src_factor),
+                            u32(blend.color_dst_factor), u32(blend.color_func),
+                            u32(regs.color_target_mask.raw));
+            }
+        }
         texture_cache.TouchMeta(col_buf.CmaskAddress(), slice, false);
 
         if (reduced) {

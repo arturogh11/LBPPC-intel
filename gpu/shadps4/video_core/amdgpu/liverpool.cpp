@@ -29,6 +29,13 @@
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
+// lbppc diagnostics (#43): LBPPC_PARTICLE_LOG: how deep the graphics stream is in debug-marker scopes whose name
+// holds "article" (the game's particle passes), read by the rasterizer to name those passes' programs.
+std::atomic<int> lbppc_particle_depth{0};
+std::atomic<u64> lbppc_particle_draws[2]{};
+static const bool lbppc_particle_markers = std::getenv("LBPPC_PARTICLE_LOG") != nullptr;
+static std::vector<bool> lbppc_marker_stack;
+
 namespace AmdGpu {
 
 static const char* dcb_task_name{"DCB_TASK"};
@@ -866,6 +873,25 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                     break;
                 }
                 case PM4CmdNop::PayloadType::DebugMarkerPush: {
+                    if (lbppc_particle_markers) {
+                        const auto marker_sz = nop->header.count.Value() * 2;
+                        const std::string_view label{
+                            reinterpret_cast<const char*>(&nop->data_block[1]), marker_sz};
+                        const bool particle = label.find("article") != std::string_view::npos;
+                        lbppc_marker_stack.push_back(particle);
+                        lbppc_particle_depth.fetch_add(particle ? 1 : 0, std::memory_order_relaxed);
+                        static u64 pushes = 0, matched = 0;
+                        ++pushes;
+                        matched += particle;
+                        if (pushes % 5000 == 1) {
+                            std::printf("Particle log: marker pushes %llu, particle %llu, depth %zu, draws %llu "
+                                        "direct %llu indirect\n",
+                                        (unsigned long long)pushes, (unsigned long long)matched,
+                                        lbppc_marker_stack.size(),
+                                        (unsigned long long)lbppc_particle_draws[0].load(),
+                                        (unsigned long long)lbppc_particle_draws[1].load());
+                        }
+                    }
                     if (guest_markers_enabled) {
                         const auto marker_sz = nop->header.count.Value() * 2;
                         const std::string_view label{
@@ -886,6 +912,12 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                     break;
                 }
                 case PM4CmdNop::PayloadType::DebugMarkerPop: {
+                    if (lbppc_particle_markers && !lbppc_marker_stack.empty()) {
+                        if (lbppc_marker_stack.back()) {
+                            lbppc_particle_depth.fetch_sub(1, std::memory_order_relaxed);
+                        }
+                        lbppc_marker_stack.pop_back();
+                    }
                     if (guest_markers_enabled) {
                         rasterizer->ScopeMarkerEnd(true);
                     }
@@ -1513,11 +1545,60 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         }
 
         const PM4ItOpcode opcode = header->type3.opcode;
+        // lbppc diagnostics (#43): LBPPC_DISPATCH_LOG: the compute queue's packets (opcode numbers), the first 300
+        // and then a count by opcode every 20,000.
+        {
+            static const bool dispatch_log = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
+            if (dispatch_log) {
+                static std::atomic<u64> packets{0};
+                static std::array<std::atomic<u32>, 256> by_op{};
+                const u64 n = packets.fetch_add(1, std::memory_order_relaxed);
+                by_op[u32(opcode) & 255].fetch_add(1, std::memory_order_relaxed);
+                if (n < 300) {
+                    std::printf("Dispatch log: queue %u packet %llu op %#x words %u indirect %d\n", vqid,
+                                (unsigned long long)n, u32(opcode), header->type3.NumWords(),
+                                int(is_indirect));
+                } else if (n % 20000 == 0) {
+                    std::string line = "Dispatch log: queue packets by op:";
+                    for (u32 op = 0; op < 256; ++op) {
+                        if (const u32 c = by_op[op].load()) {
+                            line += fmt::format(" {:#x}={}", op, c);
+                        }
+                    }
+                    std::puts(line.c_str());
+                }
+            }
+        }
 
         const auto* it_body = reinterpret_cast<const u32*>(header) + 1;
         switch (opcode) {
         case PM4ItOpcode::Nop: {
             const auto* nop = reinterpret_cast<const PM4CmdNop*>(header);
+            // lbppc diagnostics (#43): a long NOP in a compute IB: what the same words hold 2 IBs later.
+            static const bool dispatch_log = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
+            if (dispatch_log && is_indirect && header->type3.NumWords() > 100) {
+                static std::array<std::pair<const u32*, u32>, 4> seen{};
+                static u32 count = 0, told = 0;
+                const auto [old, words] = seen[count % 4];
+                if (old && (count < 12 || count % 300 == 0) && told < 60) {
+                    ++told;
+                    std::string line = fmt::format("Dispatch log: NOP area 3 IBs later ({} words):", words);
+                    u32 at = 0;
+                    for (int i = 0; i < 24 && at < words; ++i) {
+                        const auto* h = reinterpret_cast<const PM4Header*>(old + at);
+                        if (h->type == 2) {
+                            line += " t2";
+                            at += 1;
+                            continue;
+                        }
+                        line += fmt::format(" {:#x}/{}", u32(h->type3.opcode.Value()), h->type3.NumWords());
+                        at += h->type3.NumWords() + 1;
+                    }
+                    std::puts(line.c_str());
+                }
+                seen[count % 4] = {reinterpret_cast<const u32*>(header), header->type3.NumWords() + 1};
+                ++count;
+            }
             break;
         }
         case PM4ItOpcode::IndirectBuffer: {
@@ -1635,6 +1716,19 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                 DebugState.PushRegsDumpCompute(base_addr, reinterpret_cast<uintptr_t>(header),
                                                cs_program);
             }
+            // lbppc diagnostics (#43): LBPPC_DISPATCH_LOG counts the compute queue's dispatches.
+            static const bool dispatch_log = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
+            if (dispatch_log) {
+                static std::atomic<u64> seen{0}, skipped{0};
+                const u64 n = seen.fetch_add(1, std::memory_order_relaxed);
+                if (!rasterizer || (cs_program.dispatch_initiator & 1) == 0) {
+                    skipped.fetch_add(1, std::memory_order_relaxed);
+                }
+                if (n < 4 || n % 1000 == 0) {
+                    std::printf("Dispatch log: queue %u dispatch #%llu (%llu not started)\n", vqid,
+                                (unsigned long long)n, (unsigned long long)skipped.load());
+                }
+            }
             if (!rasterizer || (cs_program.dispatch_initiator & 1) == 0) {
                 break;
             }
@@ -1695,6 +1789,20 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         case PM4ItOpcode::WaitRegMem: {
             const auto* wait_reg_mem = reinterpret_cast<const PM4CmdWaitRegMem*>(header);
             ASSERT(wait_reg_mem->engine.Value() == PM4CmdWaitRegMem::Engine::Me);
+            {
+                static const bool dispatch_log = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
+                static std::atomic<u32> told{0};
+                if (dispatch_log && !wait_reg_mem->Test(regs.reg_array) && told.fetch_add(1) < 40) {
+                    const bool memory_space =
+                        wait_reg_mem->mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory;
+                    std::printf("Dispatch log: queue %u waits: mem %d addr %#llx value %#x ref %#x mask %#x "
+                                "function %u\n",
+                                vqid, int(memory_space),
+                                memory_space ? (unsigned long long)wait_reg_mem->Address<uintptr_t>() : 0ull,
+                                memory_space ? *wait_reg_mem->Address<const u32*>() : 0u, wait_reg_mem->ref,
+                                wait_reg_mem->mask, u32(wait_reg_mem->function.Value()));
+                }
+            }
             while (!wait_reg_mem->Test(regs.reg_array)) {
                 YIELD_ASC(vqid);
             }

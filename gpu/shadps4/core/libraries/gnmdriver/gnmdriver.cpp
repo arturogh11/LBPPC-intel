@@ -294,6 +294,16 @@ int PS4_SYSV_ABI sceGnmDestroyWorkloadStream() {
 void PS4_SYSV_ABI sceGnmDingDong(u32 gnm_vqid, u32 next_offs_dw) {
     HLE_TRACE;
     LOG_DEBUG(Lib_GnmDriver, "vqid {}, offset_dw {}", gnm_vqid, next_offs_dw);
+    // lbppc diagnostics (#43): LBPPC_DISPATCH_LOG also counts compute-queue submissions.
+    static const bool dispatch_log = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
+    if (dispatch_log) {
+        static std::atomic<u64> calls{0};
+        const u64 n = calls.fetch_add(1, std::memory_order_relaxed);
+        if (n < 4 || n % 1000 == 0) {
+            std::printf("Dispatch log: DingDong #%llu vqid %u offset %u\n", (unsigned long long)n,
+                        gnm_vqid, next_offs_dw);
+        }
+    }
 
     if (gnm_vqid == 0) {
         return;

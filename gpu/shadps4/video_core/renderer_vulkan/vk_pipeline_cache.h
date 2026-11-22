@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <thread>
@@ -80,6 +81,13 @@ struct DrawIndirectParams {
     u16 vertex_sgpr_offset;
     u32 instance_sgpr_offset;
 };
+
+/// lbppc (#39): some of LBP3's screen passes have the 1080p screen size (or the quarter-size
+/// targets' 480x270) built into their code. With LBPPC_RENDER_RES those constants of the listed
+/// programs become the session's sizes in the module given to the driver (`spv` unchanged, the
+/// stored binary stays the game's). Returns `spv` or `scratch` holding the scaled copy.
+std::span<const u32> ScaleScreenConstants(std::span<const u32> spv, u64 pgm_hash,
+                                          std::vector<u32>& scratch);
 
 } // namespace Vulkan
 
@@ -257,6 +265,25 @@ private:
     std::atomic<u32> async_done{};
     u32 async_seen{};
     void FinishAsyncBuilds();
+    /// lbppc (#68): a pass whose pipeline stays unusable (building, or refused by the driver) is
+    /// not drawn, and its target keeps what was there before: the picture can turn into another
+    /// pass's output (red and green anti-aliasing edges). Said once per pipeline in the log when
+    /// its draws have been skipped for seconds. GPU thread only.
+    struct Unusable {
+        std::chrono::steady_clock::time_point first, last;
+    };
+    std::unordered_map<u64, Unusable> unusable_since;
+    std::unordered_set<u64> unusable_reported;
+    std::unordered_set<u64> retried_pipelines; ///< lbppc (#68): made again once (GPU thread)
+    void NoteUnusable(const GraphicsPipelineKey& key, const GraphicsPipeline* pipeline);
+    /// lbppc (#76): a draw whose pipeline is still building in the background waits for it a
+    /// little (a budget per 33 ms, LBPPC_PIPELINE_WAIT_MS), so new things are drawn the first
+    /// time instead of popping in a moment later. Counts per second in the log. GPU thread only.
+    bool WaitForBuild(const GraphicsPipeline* pipeline);
+    std::chrono::steady_clock::time_point wait_window{}, wait_report{};
+    std::chrono::steady_clock::duration wait_spent{};
+    u32 wait_count{}, wait_made{}, skipped_building{};
+    u64 wait_us{};
     struct BuildWorkers;
     std::unique_ptr<BuildWorkers> build_workers; ///< last: stopped before the pipelines go
 

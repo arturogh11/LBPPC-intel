@@ -1,0 +1,151 @@
+# LBPPC 0.1.6 beta 1: tester guide
+
+Thank you for testing! This is a test build of the next LBPPC update. It fixes a lot of the problems you reported,
+but nobody has been able to check every fix on a real PC yet. That is your job: try the things below, tell us
+what you see, and send a report.
+
+This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and keep your normal LBPPC around.
+
+## 1. Install it next to your normal LBPPC
+
+Do **not** unzip it over your normal LBPPC folder.
+
+1. **Back up your saves first.** Open your normal LBPPC folder and copy the `user` folder somewhere safe
+   (for example your Desktop, renamed to `user-backup`). That folder holds your saves and profile.
+2. Unzip `LBPPC-0.1.6-beta1-windows.zip` into a **new** folder, for example `C:\LBPPC-beta`.
+   You will get a folder called `LBPPC` with `LBPPC.exe` inside.
+3. To play with your own saves, copy your `user` folder (a copy, not the original) into the new `LBPPC` folder,
+   next to `LBPPC.exe`.
+4. Start `LBPPC.exe` from the new folder. The title bar should say **0.1.6-beta1**.
+5. Choose your game folder (and the 1.28 update folder, if yours is separate) and let it set up, the same way you
+   did the first time. Sign in again on the Online page if you play online.
+
+Your normal LBPPC is not changed. To go back, just start `LBPPC.exe` from your normal folder.
+
+**Linux (AppImage):** run `LBPPC-0.1.6-beta1-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
+the same place as before, so back up `~/.local/share/LBPPC/user` before you start it.
+
+## 2. Test switches (A/B tests)
+
+Some fixes are experiments. For those we want you to play the same thing twice: once normally, once with a switch
+flipped, and tell us which one is better. No terminal is needed:
+
+1. In the new `LBPPC` folder, open **`beta.env`** with Notepad (right-click, Open with, Notepad).
+   On Linux it is `~/.local/share/LBPPC/beta.env`.
+2. Every switch is a line starting with `#`, which means "off". To turn one on, delete the `#` at the start of
+   its line. Save the file.
+3. Start the game from the launcher as usual. The switch is used from that start on.
+4. To go back to normal, put the `#` back (or delete the line), save, and start the game again.
+
+Turn on **one switch at a time**, so we know which one made the difference. You can check which switches were on:
+the first lines of the log (Show log, at the bottom of the launcher) say `Test switches: ...`, and that line is in every report.
+
+## 3. Sending reports
+
+After each test, click **Make a report** at the bottom of the launcher. It saves a zip of the game's logs (your
+name, IP address and Windows user are taken out) and opens its folder. Send that zip in the beta channel with a
+few words: which test, which switch was on, what you saw. Screenshots or a short video help a lot.
+
+## 4. What changed and what to test
+
+### Create mode crash (#40, #73, #74)
+Some things in Create mode closed the game. **On, no switch.**
+- [ ] Play in Create mode for a while: place and edit things, especially tools and gadgets that draw lines or
+      outlines (the ones that crashed for you before).
+- [ ] Tell us if the game still closes, and if any line or outline looks wrong.
+
+### Fog stripes at 1440p and above (#39), fire outlines (#42)
+At 1440p, 4K and other resolutions above 1080p, fog and glow had stripes. **On above 1080p.**
+- [ ] Set the resolution above 1080p, go to the pod and to a foggy or glowing level. Are the stripes gone?
+- [ ] A/B: turn on `LBPPC_SCREEN_CONSTANTS=0` (fix off) and compare. Is the fix better?
+- [ ] Fire outlines (#42): turn on `LBPPC_SCREEN_CONSTANTS=all` (only that one line) and look at fire. Does the
+      outline look right now? Do heat haze or blurs look worse anywhere?
+
+### Pop-in (#76)
+Things appearing late, a moment after the rest of the picture. The game now waits a little (up to 8 ms a frame)
+for an effect to be ready instead of skipping it. **On.**
+- [ ] First, on the launcher's **Debug** page, click **Clear shader cache**, so you see the worst case.
+- [ ] Play the same level twice. Is there less pop-in than in 0.1.5? Any new stutter?
+- [ ] A/B: turn on `LBPPC_PIPELINE_WAIT_MS=0` (the old behaviour), clear the shader cache again, play the same
+      level. Which felt better?
+
+### Missing effects / pipeline problems (#68)
+We found a possible cause: an effect that failed to build stayed broken for the whole session. Now it is built
+again once, the effects in use are built first, and old shader caches are rebuilt once. **On, no switch.**
+- [ ] The first start after installing can take a little longer (shader caches are rebuilt once). That is normal.
+- [ ] If you had #68 before: play the same place. Does it still happen?
+
+### Particles in strong wind (#43)
+Particles behaving strangely in strong wind. **Experiment: off unless you switch it on.**
+- [ ] Find a place with strong wind and particles. Watch it normally.
+- [ ] A/B: turn on `LBPPC_GPU_CLOCK_MHZ=100`, go to the same place. Which looks like the PS4?
+- [ ] Also tell us if anything else changed with the switch on (animations, timing, speed).
+- [ ] A/B (beta 2): turn on `LBPPC_WIND_TEST=80` instead, go to the same place (fire, gas, a score bubble).
+      Better, worse (wind the other way?), or the same? The game reads a small wind field back from the GPU
+      every frame; on PC it is all zeros, and we do not yet know whether zero means "no wind".
+
+### Switching frame generation inside a level (crash)
+Changing frame generation (Off / FSR 3.1 / DLSS) in a level could crash, most often going from DLSS to Off.
+**Fix, on, no switch** (reproduced here; the fix is not yet confirmed by a long run).
+- [ ] In a level, switch between Off, FSR 3.1 and DLSS several times. Any crash? Send a report if so.
+
+### The pod's Earth (#75)
+The Earth in the pod moving or behaving oddly. **Experiment.**
+- [ ] Look at the Earth in the pod normally, with your controller lying still on the desk.
+- [ ] A/B: turn on `LBPPC_MOTION_SENSORS=0` (the controller's motion sensors off). Does the Earth behave now?
+      Tell us which controller you use.
+
+### Voices: French (#41) and other languages (#35)
+French voices were missing or wrong. In Spanish, German and 13 more languages the characters were silent when
+your copy has no recordings for that language; now they speak English, with the text still in your language.
+**On.** These two fixes change files during setup, so **set the game up again** after installing (or after
+flipping their switches): in the launcher press **Set up...** next to the game folder and go through it again
+with your game (and 1.28 update) folder.
+- [ ] Play in French: do the characters speak French?
+- [ ] Play in another language your copy has no voices for: do the characters speak (in English)? Listen to the
+      characters in the story (Newton, the Marlowe cutscenes), not the menus or tutorial videos: the US copy has the
+      narrator and tutorial voices in every language, so those stay in your language.
+- [ ] A/B (only if something sounds wrong): `LBPPC_VOICE_HASH_FIX=0` turns the French fix off,
+      `LBPPC_VOICE_FALLBACK=0` the English-voices fix. Set the game up again after changing them.
+
+### Online: "error 6" (#60)
+Signing in could fail with shadNet error 6, and stay stuck saying you were already signed in. Now the game and the
+launcher's friends list quietly try again for up to 90 seconds. **On, no switch.**
+- [ ] Play online, quit, start again quickly. Does it sign in (maybe after a short wait)?
+- [ ] Is the friends list in the launcher OK?
+
+### Crash fixes
+Three crash fixes, all **on**: a crash right at start on some PCs, a rare crash in the game's event handling, and
+extra checks for crash reports. Nothing to test on purpose: just play, and send a report if the game closes.
+
+### Launcher
+- **Debug page, Clear shader cache:** deletes the game's shader cache; the game builds it again on the next start
+  (slower first minutes, then normal).
+- **Game file check:** clearer messages when the game files are not right. When the game starts, the first lines of
+  the log say what was found. What they mean:
+  - `Game files: all present`: all good.
+  - `... voice files are missing or different`: voices in a language other than English. Only a note, the game
+    plays, and speaks English where a recording is missing.
+  - `Game files: N missing, N the wrong size ...`: the lines below name each file. Extract the game and the 1.28
+    update again.
+  - `... named with other capital letters`: rename the files as the game names them (Linux tells capital letters
+    apart), or extract with a tool that keeps the names.
+  - `eboot.bin is still encrypted`: the game came straight from the PlayStation Store; dump it from your own PS4.
+  - `eboot.bin isn't the one of LittleBigPlanet 3 1.28`: choose the 1.28 update folder.
+  - Also tell us if the check complains about a copy that you know is fine.
+- **When the game closes by itself**, the log now ends with `Game exited with 0x...`. That code helps us a lot:
+  please always send a report after a crash.
+
+## 5. Quick checklist
+
+- [ ] Backed up `user`, installed in a new folder, title bar says 0.1.6-beta1
+- [ ] Set up the game again (voices)
+- [ ] First start: the log says `Game files: all present` (or a note you understand)
+- [ ] Create mode: no crash
+- [ ] Above 1080p: fog without stripes (A/B `LBPPC_SCREEN_CONSTANTS`)
+- [ ] Clear shader cache, then pop-in test (A/B `LBPPC_PIPELINE_WAIT_MS=0`)
+- [ ] Wind particles (A/B `LBPPC_GPU_CLOCK_MHZ=100`)
+- [ ] Pod Earth (A/B `LBPPC_MOTION_SENSORS=0`)
+- [ ] Voices in your language
+- [ ] Online sign-in and friends list
+- [ ] One report per test, with which switch was on

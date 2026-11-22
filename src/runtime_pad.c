@@ -110,7 +110,11 @@ static void use_gamepad(SDL_Gamepad *g) {
     gamepad=g;
     /* PC-03: the gyro and accelerometer, where the pad has them (DualShock 4, DualSense,
      * Switch Pro, ...), feed the pad data's motion fields (runtime_motion.c). */
-    motion_sensors=SDL_GamepadHasSensor(gamepad,SDL_SENSOR_ACCEL) &&
+    /* LBPPC_MOTION_SENSORS=0: the sensors are left off (the pad reads as held level and still), for
+     * telling motion apart from other causes (#75: the pod's Earth). */
+    const char *sensors_env=getenv("LBPPC_MOTION_SENSORS");
+    motion_sensors=!(sensors_env && sensors_env[0]=='0') &&
+                   SDL_GamepadHasSensor(gamepad,SDL_SENSOR_ACCEL) &&
                    SDL_GamepadHasSensor(gamepad,SDL_SENSOR_GYRO) &&
                    SDL_SetGamepadSensorEnabled(gamepad,SDL_SENSOR_ACCEL,true) &&
                    SDL_SetGamepadSensorEnabled(gamepad,SDL_SENSOR_GYRO,true);

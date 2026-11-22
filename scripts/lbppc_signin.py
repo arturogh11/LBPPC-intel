@@ -154,6 +154,92 @@ def browser_sign_in(open_browser, cancelled=lambda: False):
     return tokens
 
 
+SITE = 'https://lbppc.com'
+KRATOS = SITE + '/.ory'                 # the account service's public API (Ory Kratos), through lbppc.com
+RECOVER_URL = SITE + '/account/recover'  # "Forgot your password?": a code by email
+
+
+def _kratos(method, url, body=None, session_token=None):
+    """One call to the account service: (status, decoded JSON). Raises SignInError when it can't be reached."""
+    headers = {'Accept': 'application/json', 'User-Agent': 'LBPPC launcher'}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers['Content-Type'] = 'application/json'
+    if session_token:
+        headers['X-Session-Token'] = session_token
+    request = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=30, context=tls_trust.context()) as response:
+            return response.status, json.loads(response.read() or b'{}')
+    except urllib.error.HTTPError as error:
+        try:
+            return error.code, json.loads(error.read() or b'{}')
+        except ValueError:
+            return error.code, {}
+    except (OSError, ValueError) as error:
+        raise SignInError(f'lbppc.com could not be reached: {error}') from None
+
+
+def _kratos_messages(reply):
+    """The account service's messages for the player (wrong password, a too-common new password...)."""
+    ui = reply.get('ui') if isinstance(reply, dict) else None
+    texts = [m.get('text', '') for m in (ui or {}).get('messages', []) if m.get('type') == 'error']
+    for node in (ui or {}).get('nodes', []):
+        texts += [m.get('text', '') for m in node.get('messages', []) if m.get('type') == 'error']
+    error = reply.get('error') if isinstance(reply, dict) else None
+    if not texts and isinstance(error, dict):
+        texts.append(error.get('reason') or error.get('message') or '')
+    return ' '.join(t for t in texts if t)
+
+
+def change_password(name, current, new, kratos=KRATOS):
+    """Changes the LBPPC account's password: the same account service lbppc.com uses, signed in with the current
+    password (the launcher's saved one), so it works for accounts without a verified email too. Afterwards the new
+    password is the one for the launcher, the game and lbppc.com; the old one stops working everywhere, and other
+    sign-ins of the account end. The passwords go only to lbppc.com, over TLS. Raises SignInError with a message
+    for the player."""
+    if not name or not current:
+        raise SignInError('Type your online name and current password first.')
+    if len(new) < 8:
+        raise SignInError('Choose a new password of 8 or more characters.')
+    if new == current:
+        raise SignInError('The new password is the same as the current one.')
+
+    status, flow = _kratos('GET', kratos + '/self-service/login/api')
+    if status != 200 or not flow.get('id'):
+        raise SignInError(f'lbppc.com could not start the sign-in (HTTP {status}).')
+    status, reply = _kratos('POST', kratos + '/self-service/login?' + urllib.parse.urlencode({'flow': flow['id']}),
+                            {'method': 'password', 'identifier': name, 'password': current})
+    if status == 429:
+        raise SignInError('Too many tries. Wait a minute, then try again.')
+    if status != 200 or not reply.get('session_token'):
+        raise SignInError('The online name or current password is not right. (An account made in the last few '
+                          'minutes reaches lbppc.com within 10 minutes.)')
+    token = reply['session_token']
+    try:
+        status, flow = _kratos('GET', kratos + '/self-service/settings/api', session_token=token)
+        if status == 403:
+            raise SignInError('This account uses two-factor sign-in: change its password on lbppc.com, in '
+                              'Account settings.')
+        if status != 200 or not flow.get('id'):
+            raise SignInError(f'lbppc.com could not start the change (HTTP {status}).')
+        status, reply = _kratos('POST', kratos + '/self-service/settings?' + urllib.parse.urlencode({'flow': flow['id']}),
+                                {'method': 'password', 'password': new}, session_token=token)
+        if status == 429:
+            raise SignInError('Too many tries. Wait a minute, then try again.')
+        if status == 403:
+            raise SignInError('This account uses two-factor sign-in: change its password on lbppc.com, in '
+                              'Account settings.')
+        if status != 200 or reply.get('state') != 'success':
+            raise SignInError(_kratos_messages(reply) or f'The password could not be changed (HTTP {status}).')
+    finally:
+        try:
+            _kratos('DELETE', kratos + '/self-service/logout/api', {'session_token': token})
+        except SignInError:
+            pass
+
+
 class Account:
     """The launcher's signed-in LBPPC account. load()/save() keep the refresh token (the launcher locks it with
     DPAPI); access tokens are only held in memory."""

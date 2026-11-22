@@ -33,6 +33,9 @@
 #include "video_core/texture_cache/tile_manager.h"
 #include <vk_mem_alloc.h>
 
+extern "C" void lbppc_watch_set(uint64_t address); // src/probe.c (diagnostics, #43)
+extern "C" void lbppc_read_trap_set(uint64_t address, uint64_t size);
+
 namespace VideoCore {
 
 static constexpr u64 PageShift = 12;
@@ -132,6 +135,46 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
     if (sync) {
         scheduler.Finish();
         download.Invalidate();
+        // lbppc diagnostics (#43): LBPPC_DISPATCH_LOG: a downloaded volume's bytes (zero count, channel means).
+        static const bool dispatch_log = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
+        static u32 volume_downloads = 0;
+        if (dispatch_log && image.info.props.is_volume && volume_downloads++ % 150 == 0) {
+            const u8* p = static_cast<const u8*>(download.mapped);
+            u64 zeros = 0, sum[4] = {};
+            for (u32 k = 0; k < download_size; ++k) {
+                zeros += p[k] == 0;
+                sum[k & 3] += p[k];
+            }
+            const double n = double(std::max<u32>(download_size / 4, 1));
+            std::printf("Dispatch log: volume download %#llx bytes %u (guest %#llx) zero %llu means %.1f %.1f %.1f "
+                        "%.1f pitch %u\n",
+                        (unsigned long long)image.info.guest_address, download_size,
+                        (unsigned long long)image.info.guest_size, (unsigned long long)zeros, sum[0] / n,
+                        sum[1] / n, sum[2] / n, sum[3] / n, image.info.pitch);
+        }
+        // lbppc test (#43): LBPPC_WIND_TEST=<hex byte>: a downloaded volume reaches guest memory as that byte.
+        static const int wind_test = [] {
+            const char* env = std::getenv("LBPPC_WIND_TEST");
+            return env && *env ? int(std::strtol(env, nullptr, 16)) : -1;
+        }();
+        if (wind_test >= 0 && image.info.props.is_volume) {
+            std::memset(download.mapped, wind_test, download_size);
+        }
+        // lbppc diagnostics (#43): LBPPC_VOLUME_WATCH=<byte offset> (with BB_WATCH_ADDR=0 BB_WATCH_RW=1): the CPU
+        // watchpoints move to that offset in a downloaded volume, so the code reading it is named.
+        static const char* volume_watch = std::getenv("LBPPC_VOLUME_WATCH");
+        if (volume_watch && image.info.props.is_volume) {
+            lbppc_watch_set(image.info.guest_address + std::strtoull(volume_watch, nullptr, 0));
+        }
+        // lbppc diagnostics (#43): LBPPC_VOLUME_TRAP=1: after every 30th download of a volume, the next CPU access
+        // to it is named (src/probe.c, "Read trap").
+        static const bool volume_trap = std::getenv("LBPPC_VOLUME_TRAP") != nullptr;
+        static u32 trap_downloads = 0;
+        if (volume_trap && image.info.props.is_volume && trap_downloads++ % 30 == 0) {
+            Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image.info.guest_address),
+                                                      download.mapped, download_size);
+            lbppc_read_trap_set(image.info.guest_address, download_size);
+        }
         Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image.info.guest_address),
                                                   download.mapped, download_size);
     } else {

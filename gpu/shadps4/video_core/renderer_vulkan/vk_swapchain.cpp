@@ -274,6 +274,12 @@ void Swapchain::Create(u32 width_, u32 height_) {
 
     SetupImages();
     RefreshSemaphores();
+    // lbppc: the semaphores are per image of this swapchain. Frame generation switched off takes it from 4 images
+    // to 3: a frame_index of 3 kept from the old one read past image_acquired (the old swapchain's destroyed
+    // semaphore, still in the vector's storage), and the NVIDIA driver crashed in vkQueuePresentKHR on it
+    // (#43 test LBPPC_FG_CYCLE).
+    frame_index = 0;
+    image_index = 0;
 }
 
 // lbppc: AMD's Windows 10 driver refused the swapchain in every report from it (RX 6600 XT to RX

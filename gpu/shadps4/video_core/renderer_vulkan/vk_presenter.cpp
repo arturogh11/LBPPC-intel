@@ -807,10 +807,40 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     // Recreate the swapchain if the window was resized.
     // bbport: also when frame generation was switched in the menu: it presents several images
     // per game frame and the swapchain gets one more for them (Swapchain::SetSurfaceProperties).
-    const bool frame_gen = frame_generator->Wanted();
+    // lbppc test: LBPPC_FG_CYCLE=<seconds>: frame generation switched as from the menu every that many seconds,
+    // through every change between Off, FSR 3.1 and DLSS (DLSS left out where it is unsupported).
+    if (static const double cycle_s = [] {
+            const char* env = std::getenv("LBPPC_FG_CYCLE");
+            return env ? std::strtod(env, nullptr) : 0.0;
+        }();
+        cycle_s > 0.0) {
+        static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        static u32 step = 0;
+        if (std::chrono::steady_clock::now() >= next) {
+            next = std::chrono::steady_clock::now() +
+                   std::chrono::milliseconds(static_cast<long long>(cycle_s * 1000));
+            static constexpr int order[] = {BbSettings::FrameGenFsr3, BbSettings::FrameGenDlss,
+                                            BbSettings::FrameGenOff,  BbSettings::FrameGenDlss,
+                                            BbSettings::FrameGenFsr3, BbSettings::FrameGenOff};
+            int provider = order[step++ % 6];
+            if (provider == BbSettings::FrameGenDlss && BbSettings::Get().dlssg_max_multiplier <= 1) {
+                provider = BbSettings::FrameGenFsr3;
+            }
+            std::printf("Frame generation test: switching to %d (step %u)\n", provider, step);
+            std::fflush(stdout);
+            BbSettings::SelectFrameGen(provider);
+        }
+    }
+    // lbppc: switched off, the frame generation swapchain stays until the draw thread has released the
+    // provider (FrameGenerator::Holds).
+    const bool frame_gen = frame_generator->Wanted() || frame_generator->Holds();
     if (window.GetWidth() != swapchain.GetWidth() || window.GetHeight() != swapchain.GetHeight() ||
         frame_gen != swapchain_frame_gen) {
         swapchain_frame_gen = frame_gen;
+        // lbppc: the old swapchain is destroyed after vkDeviceWaitIdle, which must not run while another thread
+        // submits or presents (Vulkan: every queue externally synchronized): switching frame generation in a level
+        // crashed in the driver on this thread (#43 test LBPPC_FG_CYCLE).
+        std::scoped_lock submit_lock{Scheduler::submit_mutex};
         swapchain.Recreate(window.GetWidth(), window.GetHeight());
     }
 
@@ -1008,7 +1038,10 @@ void Presenter::UpdateFrameGenLimit(bool wanted, double present_ms) {
 
 bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last) {
     if (!swapchain.AcquireNextImage()) {
-        swapchain.Recreate(window.GetWidth(), window.GetHeight());
+        {
+            std::scoped_lock submit_lock{Scheduler::submit_mutex}; // lbppc: as for the frame generation switch
+            swapchain.Recreate(window.GetWidth(), window.GetHeight());
+        }
         if (!swapchain.AcquireNextImage()) {
             // User resizes the window too fast and GPU can't keep up. Skip this frame.
             LOG_WARNING(Render_Vulkan, "Skipping frame!");

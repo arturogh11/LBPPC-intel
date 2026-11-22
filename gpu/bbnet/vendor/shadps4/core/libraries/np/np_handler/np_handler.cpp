@@ -27,6 +27,12 @@ namespace Libraries::Np {
 // first reconnect comes 2 s after the drop; a router or the provider reconnecting is back in a
 // few seconds.
 static constexpr auto kSignedOutGrace = std::chrono::seconds(20);
+// bbport: shadNet's LoginAlreadyLoggedIn (error 6): the server still holds this account's earlier
+// session (the game closed or crashed a moment ago, or the launcher's friends list was signed in;
+// the server drops a stale session within about 75 s). Tried again quietly every kAlreadyInRetry
+// for kAlreadyInQuiet before it counts as a failed sign-in.
+static constexpr auto kAlreadyInRetry = std::chrono::seconds(5);
+static constexpr auto kAlreadyInQuiet = std::chrono::seconds(90);
 
 NpHandler::NpHandler()
     : m_matching2_contexts(
@@ -346,6 +352,10 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
     }
 
     const ShadNet::ShadNetState auth_state = client->WaitForAuthenticated();
+    if (auth_state == ShadNet::ShadNetState::FailureAlreadyIn && ScheduleAlreadyInRetry(user_id)) {
+        client->Stop();
+        return false;
+    }
     if (auth_state != ShadNet::ShadNetState::Ok) {
         LOG_ERROR(NpHandler, "user_id={} authentication failed (state={})", user_id,
                   static_cast<int>(auth_state));
@@ -538,6 +548,45 @@ bool NpHandler::MarkForReconnect(s32 user_id) {
     return true;
 }
 
+bool NpHandler::ScheduleAlreadyInRetry(s32 user_id) {
+    if (!m_initialized || !EmulatorSettings.IsShadNetEnabled())
+        return false;
+    const auto now = std::chrono::steady_clock::now();
+    bool first = false;
+    {
+        std::lock_guard lock(m_mutex_clients);
+        auto [it, added] = m_reconnect.try_emplace(user_id);
+        auto& st = it->second;
+        if (added) {
+            // A sign-in, not a drop: the game never heard SignedIn, so it hears it on success
+            // (game_told), and no SignedOut is due.
+            st.game_told = true;
+            st.tell_game_at = now;
+            st.already_in_only = true;
+        }
+        if (st.already_in_until == std::chrono::steady_clock::time_point{}) {
+            st.already_in_until = now + kAlreadyInQuiet;
+            first = true;
+        }
+        if (now >= st.already_in_until) {
+            // Quiet time over: a sign-in's retries end here (the failure is logged as before); a
+            // drop's reconnect goes on with its own backoff.
+            if (st.already_in_only)
+                m_reconnect.erase(it);
+            return false;
+        }
+        st.backoff = kAlreadyInRetry;
+        st.next_attempt = now + kAlreadyInRetry;
+    }
+    if (first)
+        LOG_WARNING(NpHandler,
+                    "user_id={} is still signed in on the server (an earlier session); trying "
+                    "again every {} s for {} s",
+                    user_id, kAlreadyInRetry.count(), kAlreadyInQuiet.count());
+    StartWorker();
+    return true;
+}
+
 void NpHandler::TryReconnect() {
     constexpr auto kMaxBackoff = std::chrono::milliseconds(30000);
     const auto now = std::chrono::steady_clock::now();
@@ -576,7 +625,10 @@ void NpHandler::TryReconnect() {
             m_reconnect.erase(uid);
             LOG_WARNING(NpHandler, "user_id={} reconnected to shadNet{}", uid,
                         told ? "" : " before the game noticed");
-        } else if (auto it = m_reconnect.find(uid); it != m_reconnect.end()) {
+        } else if (auto it = m_reconnect.find(uid);
+                   it != m_reconnect.end() &&
+                   std::chrono::steady_clock::now() >= it->second.already_in_until) {
+            // (bbport: within an "already signed in" quiet time, ScheduleAlreadyInRetry set the pace.)
             it->second.backoff = std::min(it->second.backoff * 2, kMaxBackoff);
             it->second.next_attempt = std::chrono::steady_clock::now() + it->second.backoff;
             LOG_DEBUG(NpHandler, "user_id={} reconnect failed; next attempt in {}ms", uid,

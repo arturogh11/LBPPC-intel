@@ -29,6 +29,8 @@ uintptr_t bbgpu_resolve(const char *scoped_nid);
 int bbgpu_handle_fault(void *ucontext, void *address);
 /* BB_WRITE_LOG=1: prints the logged GPU-side writes to guest memory near the fault. */
 void bbgpu_dump_guest_writes(void *ucontext);
+/* lbppc: on a fault, the pipelines the Vulkan driver was compiling at that moment (their shaders). */
+void bbgpu_report_compiles(void);
 /* lbppc: the main video port's flip rate (0: every vblank, 1: every other). */
 void bbgpu_set_flip_rate(int rate);
 /* lbppc: the frame limit (BB_FPS_LIMIT) while the game runs, in frames per second; 0 lifts it. */

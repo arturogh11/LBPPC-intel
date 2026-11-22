@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -27,7 +28,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-VERSION = '0.1.5'
+VERSION = '0.1.6-beta1'
 DISCORD = 'https://discord.gg/YqfBQCU4vc'  # the permanent invite: help, bug reports, finding co-op partners
 # Discord Rich Presence (scripts/discord_presence.py): LBPPC's application on the Discord Developer Portal, whose name
 # Discord shows ("Playing LBPPC") and whose art asset "lbppc" is the picture. Empty: no presence.
@@ -421,7 +422,7 @@ def make_report(friends=None):
 
     logs = sorted((DATA / 'out' / 'logs').glob('run-*.log'))[-3:]
     files = [(log, f'logs/{log.name}') for log in logs] + [(LOG, 'last_run.log'), (INI, 'lbppc.ini'),
-                                                           (INPUT_INI, 'input.ini')]
+                                                           (INPUT_INI, 'input.ini'), (DATA / 'beta.env', 'beta.env')]
     settings = {k: v for k, v in settings.items() if k not in ('password', 'lbppc_signin')}
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
         for source, name in files:
@@ -1373,6 +1374,123 @@ class SaveFileCard(BetaNotice):
         self.animate(0, opening=False)
 
 
+class PasswordCard(BetaNotice):
+    """Change password (scripts/lbppc_signin.py change_password): a card over the dimmed launcher, as Save file. The
+    launcher's saved password proves the account is yours, so this works for accounts without an email too; the new
+    password is then the one for the launcher, the game and lbppc.com. Forgot it? The card links to lbppc.com's
+    reset by email. on_done(new_password) after a change."""
+
+    W = 620  # three buttons in a row, with room for longer languages
+
+    def __init__(self, launcher, name, current, on_done=None):
+        self.launcher, self.closing, self.on_closed, self.on_done = launcher, False, None, on_done
+        self.account, self.current, self.busy = name, current, False
+        card, self.field_ys, self.status_y, self.buttons_y = self.draw()
+        scene = self.open_window(card)
+        self.new = tk.StringVar()
+        self.again = tk.StringVar()
+        self.entries = []
+        for var, y in zip((self.new, self.again), self.field_ys):
+            entry = field(self.window, var, hidden=True)
+            scene.widget(entry, 30, y, self.W - 60, 30)
+            entry.bind('<Return>', lambda _e: self.confirm())
+            self.entries.append(entry)
+        hint = (t('8 or more characters. Other devices signed in to this account will have to sign in again.')
+                if current else t('Type your current password in the Password box first, or reset it by email.'))
+        self.status = scene.create_text(30, self.status_y, text=hint, font=HINT_FONT, fill=MUTED if current else WARN,
+                                        anchor='nw', width=self.W - 60)
+        self.go = Tab(scene, t('Change password'), self.confirm, self.W - 30, self.buttons_y, 'e', size=16)
+        self.cancel = Tab(scene, t('Cancel'), self.close, self.go.cx - self.go.width / 2 - 16, self.buttons_y, 'e',
+                          size=15, fill=theme.GREY)
+        self.forgot = Tab(scene, t('Forgot it? Reset by email'), lambda: webbrowser.open(lbppc_signin.RECOVER_URL),
+                          30, self.buttons_y, 'w', size=13, tilt=-2, fill=theme.GREY)
+        self.tabs = [self.go, self.cancel, self.forgot]
+        self.go.set_enabled(bool(current))
+        self.present()
+
+        def focus():
+            activate(self.window)
+            self.entries[0].focus_set()
+        self.window.after(60, focus)
+
+    def draw(self):
+        w, pad = self.W, 30
+        title = theme.text_image(t('Change password'), 26, theme.hex_colour(theme.ORANGE), 'Bold', outline=theme.CREAM)
+        title = theme.shadowed(title.rotate(1.5, resample=Image.BICUBIC, expand=True), 4, (0, 2))[0]
+        intro = theme.paragraph(t('A new password for {name}. It is the one you will use everywhere: here, in the '
+                                  'game and on lbppc.com.', name=self.account), 14, w - 2 * pad, TEXT, 'Regular')
+        y = 44
+        parts = [(title, pad - 10, y - 14)]
+        y += title.height - 14
+        parts.append((intro, pad, y))
+        y += intro.height + 16
+        field_ys = []
+        for text in (t('New password'), t('New password again')):
+            label = theme.text_image(text, 15, theme.hex_colour(theme.LIME), 'SemiBold')
+            parts.append((label, pad, y))
+            y += label.height + 8
+            field_ys.append(y)
+            y += 30 + 14
+        status_y = y
+        buttons_y = status_y + 56
+        card = theme.notice_card(w, buttons_y + 40, t('Online account'))
+        for image, x, top in parts:
+            card.alpha_composite(image, (int(x), int(top)))
+        return card, field_ys, status_y, buttons_y
+
+    def say(self, text, colour=MUTED):
+        self.scene.itemconfigure(self.status, text=text, fill=colour)
+
+    def confirm(self):
+        if self.busy or not self.current:
+            return
+        new = self.new.get()
+        if new != self.again.get():
+            self.say(t('The two new passwords are not the same.'), ERROR)
+            return
+        self.busy = True
+        self.go.set_enabled(False)
+        self.say(t('Changing the password...'), MUTED)
+        result = {}
+
+        def work():
+            try:
+                lbppc_signin.change_password(self.account, self.current, new)
+                result['ok'] = True
+            except lbppc_signin.SignInError as error:
+                result['error'] = str(error)
+            except Exception as error:  # noqa: BLE001 - the card must come back whatever happens
+                result['error'] = t('The password could not be changed: {error}', error=error or type(error).__name__)
+
+        def finished():
+            if thread.is_alive():
+                self.window.after(200, finished)
+                return
+            self.busy = False
+            if self.closing:
+                return
+            if 'ok' in result:
+                if self.on_done:
+                    self.on_done(new)
+                self.close()
+                return
+            self.go.set_enabled(True)
+            self.say(result.get('error') or t('The password could not be changed.'), ERROR)
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        self.window.after(200, finished)
+
+    def close(self, force=False):
+        if self.closing:
+            return
+        self.closing = True
+        for tab in self.tabs:
+            tab.forget()
+        self.window.grab_release()
+        self.animate(0, opening=False)
+
+
 class TitleBar:
     """Windows: the window's own title bar (drag to move, minimise, close), the system's taken away. The window keeps
     its taskbar button (WS_EX_APPWINDOW)."""
@@ -1770,6 +1888,20 @@ class Launcher(tk.Tk):
             entry.bind('<FocusOut>', lambda _e: (self.store(), self.friends.account_changed()))
             scene.widget(entry, cx, y + 98, half, 30)
             self.account_entries.append(entry)
+        # Show the password (no confirm field: a typo at Create account is otherwise invisible, and the same
+        # password signs in at lbppc.com).
+        self.password_shown = False
+        self.show_password_link = self.text(right + half, y + 78, t('Show'), ('Segoe UI Semibold', 10),
+                                            theme.hex_colour((200, 225, 150)), 'ne')
+        scene.tag_bind(self.show_password_link, '<Button-1>', lambda _e: self.toggle_password_shown())
+        scene.tag_bind(self.show_password_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
+        scene.tag_bind(self.show_password_link, '<Leave>', lambda _e: scene.configure(cursor=''))
+        # Change it (or, from the card, reset it by email on lbppc.com): PasswordCard.
+        self.change_password_link = self.text(right + half - 56, y + 78, t('Change password'),
+                                              ('Segoe UI Semibold', 10), theme.hex_colour((200, 225, 150)), 'ne')
+        scene.tag_bind(self.change_password_link, '<Button-1>', lambda _e: self.change_password())
+        scene.tag_bind(self.change_password_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
+        scene.tag_bind(self.change_password_link, '<Leave>', lambda _e: scene.configure(cursor=''))
         self.text(x + 22, y + 134, t('3 to 16 letters, digits, - or _, and a password of 8 or more characters. '
                                      'Only your friends can join your game.'))
         self.account_button = Tab(scene, t('Create account'), self.create_account, x + 20, y + 174, size=15, tilt=-3)
@@ -2148,6 +2280,11 @@ class Launcher(tk.Tk):
         self.set_state(t('Report saved: {file}', file=path.name), GOOD)
         open_path(path.parent)
 
+    def toggle_password_shown(self):
+        self.password_shown = not self.password_shown
+        self.account_entries[1].configure(show='' if self.password_shown else '*')
+        self.scene.itemconfigure(self.show_password_link, text=t('Hide') if self.password_shown else t('Show'))
+
     def create_account(self):
         """Both accounts with the name and password above, off the window's thread (the servers may be slow)."""
         self.store()
@@ -2186,6 +2323,25 @@ class Launcher(tk.Tk):
         thread.start()
         self.after(200, finished)
 
+    def change_password(self):
+        """The Change password card for the name and password above (they prove the account is yours)."""
+        if self.auth.signed_in or getattr(self, 'card', None):
+            return
+        self.store()
+        name = self.settings['online_name']
+        if not name:
+            self.set_account_status(t('Type your online name first.'), ERROR)
+            return
+
+        def done(new_password):
+            self.password.set(new_password)
+            self.store()
+            self.set_account_status(t('Password changed. Use the new one in the launcher, the game and on lbppc.com.'),
+                                    GOOD)
+            self.friends.account_changed(force=True)
+
+        PasswordCard(self, name, self.settings['password'], done)
+
     def save_signin(self, value):
         self.settings['lbppc_signin'] = value
         save_settings(self.settings)
@@ -2199,6 +2355,8 @@ class Launcher(tk.Tk):
         self.account_button.set_enabled(not signed_in)
         self.signin_button.set_enabled(not signed_in)
         self.scene.itemconfigure(self.signout_link, text=t('Sign out') if signed_in else '')
+        # Signed in through lbppc.com there is no password here: it's changed on lbppc.com.
+        self.scene.itemconfigure(self.change_password_link, text='' if signed_in else t('Change password'))
         if signed_in:
             self.online_name.set(self.auth.username or '')
             self.password.set('')
@@ -2593,6 +2751,12 @@ class DebugPage:
         self.diag_status = launcher.text(x + 22, dy + h - overlay_h - 12 - 24, t('Used the next time you press Play. '
                                          'Logs go in the report from Make a report.'), HINT_FONT, MUTED, 'nw',
                                          width=w - 44)
+        # Clear shader cache: the game's pipelines and shaders (user\cache\CUSA…), rebuilt at the next start.
+        link = launcher.text(x + w - 22, dy + 18, t('Clear shader cache'), ('Segoe UI Semibold', 10),
+                             theme.hex_colour((200, 225, 150)), 'e')
+        scene.tag_bind(link, '<Button-1>', lambda _e: self.clear_shader_cache())
+        scene.tag_bind(link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
+        scene.tag_bind(link, '<Leave>', lambda _e: scene.configure(cursor=''))
         self.items = [item for item in scene.find_all() if item not in before]
 
     def switch(self, key, x, y, title, on, command):
@@ -2622,6 +2786,32 @@ class DebugPage:
         text = t('Saved. Used the next time the game starts, or press Insert in the game.') if self.launcher.process \
             else t('Saved.')
         self.scene.itemconfigure(self.overlay_status, text=text, fill=GOOD)
+
+    def clear_shader_cache(self):
+        """Deletes the game's shader and pipeline cache (user\\cache\\CUSA…), after asking; the next start rebuilds
+        it (a few minutes of stutter). For pictures that stay wrong after a restart."""
+        if self.launcher.process:
+            self.scene.itemconfigure(self.diag_status, text=t('Close the game before clearing the shader cache.'),
+                                     fill=WARN)
+            return
+        folders = [path for path in (USER / 'cache').glob('CUSA*') if path.is_dir()]
+        if not folders:
+            self.scene.itemconfigure(self.diag_status, text=t('The shader cache is already empty.'), fill=GOOD)
+            return
+        if not messagebox.askyesno(t('Clear shader cache'), t('Delete the shader cache?\n\nThe game builds it again '
+                                                              'the next time it starts: expect some stutter for the '
+                                                              'first few minutes. Your saves are not touched.'),
+                                   parent=self.launcher):
+            return
+        try:
+            for folder in folders:
+                shutil.rmtree(folder)
+        except OSError as error:
+            self.scene.itemconfigure(self.diag_status, text=t('The shader cache could not be cleared: {error}',
+                                                              error=error), fill=ERROR)
+            return
+        self.scene.itemconfigure(self.diag_status, text=t('Shader cache cleared. It is rebuilt the next time you '
+                                                          'press Play.'), fill=GOOD)
 
     def toggle_diagnostic(self, key):
         diagnostics = self.launcher.settings['diagnostics']
@@ -2940,6 +3130,10 @@ class FriendsPanel:
 
     REFRESH_MS = 60000
     RETRY_MS = 20000  # after a failed sign-in, before any succeeded
+    # shadNet's "signed in already" (error 6): the server still holds the game's session that just closed (it drops a
+    # stale one after about 75 s). Tried again quietly every ALREADY_IN_RETRY_MS for ALREADY_IN_QUIET_S first.
+    ALREADY_IN_RETRY_MS = 5000
+    ALREADY_IN_QUIET_S = 90
     LIST_BG = '#0f1320'  # the panel's colour over the felt
     SECTIONS = (('received', N_('Friend requests'), theme.ORANGE), ('friends', N_('Friends'), theme.GREEN),
                 ('sent', N_('Sent requests'), theme.GREY))
@@ -2949,6 +3143,7 @@ class FriendsPanel:
         self.busy = self.paused = False
         self.friends = None
         self.signed_in_as = None
+        self.already_in_since = None  # time.monotonic() of the first "signed in already" in a row
         self.tabs, self.confirm = [], None
         self.scene.image('panel:friends', theme.panel(w, h, t('Friends')), x, y)
         self.add_name = tk.StringVar()
@@ -3043,6 +3238,7 @@ class FriendsPanel:
                     result['friends'] = session.friends
             except (online_accounts.AccountError, lbppc_signin.SignInError) as error:
                 result['error'] = str(error)
+                result['code'] = getattr(error, 'code', None)
             except Exception as error:  # noqa: BLE001 - anything else must not leave the list stuck "Signing in..."
                 result['error'] = t('Signing in failed: {error}', error=error or type(error).__name__)
 
@@ -3051,6 +3247,16 @@ class FriendsPanel:
                 self.launcher.after(150, finished)
                 return
             self.busy = False
+            if result.get('code') == online_accounts.ALREADY_SIGNED_IN and not action:
+                now = time.monotonic()
+                if self.already_in_since is None:
+                    self.already_in_since = now
+                if now - self.already_in_since < self.ALREADY_IN_QUIET_S:
+                    # The game's session is still on the server for a minute after it closes: no error yet.
+                    self.launcher.after(self.ALREADY_IN_RETRY_MS, lambda: self.paused or self.run(None, quiet=True))
+                    return
+            else:
+                self.already_in_since = None
             if 'error' in result or 'friends' not in result:
                 self.set_status(result.get('error', t('Signing in failed.')), ERROR)
                 if not self.signed_in_as:  # never signed in yet: tried again shortly, not only at the next refresh

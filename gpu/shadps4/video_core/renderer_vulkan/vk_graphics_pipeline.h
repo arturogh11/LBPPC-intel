@@ -136,6 +136,14 @@ private:
     };
     std::unique_ptr<DeferredBuild> deferred_build;
     std::atomic<bool> built{true};
+
+public:
+    /// lbppc (#68): how it was made (bit 0: preloaded/listed, bit 1: built in the background),
+    /// whether the driver call ran and what it returned (VkResult), for the log when its draws
+    /// are skipped. Written before `built` is set.
+    u8 origin = 0;
+    bool build_ran = false;
+    int build_result = 0;
 };
 
 struct ClipDistanceShaderKey {

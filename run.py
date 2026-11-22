@@ -31,6 +31,44 @@ import game_view  # noqa: E402
 SUPPORTED = {'CUSA00473': '01.28', 'CUSA00063': '01.28'}
 MSYS2_BIN = Path(r'C:\msys64\clang64\bin')  # development builds: SDL3 and the other CLANG64 DLLs
 RESTART_EXIT_CODE = 75  # the in-game menu's Apply and restart (probe.c runtime_restart)
+# Test switches for beta testers, who have no terminal: beta.env beside lbppc.ini, one NAME=value a line (# starts a
+# comment, an empty value means the default). Only LBPPC_ and BB_ names are taken; they win over the launcher's.
+# The log's header names every one of these that is set, from beta.env or elsewhere.
+TEST_SWITCHES = ('LBPPC_GPU_CLOCK_MHZ', 'LBPPC_MOTION_SENSORS', 'LBPPC_PIPELINE_WAIT_MS', 'LBPPC_SCREEN_CONSTANTS',
+                 'LBPPC_VOICE_HASH_FIX', 'LBPPC_VOICE_FALLBACK', 'LBPPC_SORT_KEYS_FIX')
+
+
+def load_test_switches():
+    """beta.env's switches into this process's environment (the setup scripts and the game inherit it); the log line."""
+    import re
+    taken, ignored = [], []
+    try:
+        lines = (DATA / 'beta.env').read_text(encoding='utf-8-sig').splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith(('#', ';', '[')):
+            continue
+        name, equals, value = line.partition('=')
+        name, value = name.strip(), value.strip().strip('"\'')
+        if name.lower().startswith(('set ', 'export ')):
+            name = name.split(None, 1)[1].strip()
+        if not equals or not re.fullmatch(r'(LBPPC|BB)_[A-Z0-9_]+', name):
+            ignored.append(line[:40])
+            continue
+        if value:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
+        taken.append(name)
+    shown = [f'{name}={os.environ[name]}' for name in dict.fromkeys(TEST_SWITCHES + tuple(taken)) if name in os.environ]
+    text = 'Test switches: ' + (', '.join(shown) if shown else 'none (defaults)')
+    if taken:
+        text += f' (beta.env: {len(taken)} line{"s" if len(taken) != 1 else ""})'
+    if ignored:
+        text += '\nTest switches: beta.env lines not used (names must start LBPPC_ or BB_): ' + ' | '.join(ignored[:5])
+    return text
 
 
 def script(name, *args):
@@ -225,6 +263,7 @@ def main(argv):
         sys.exit(__doc__)
     game = Path(argv[0]).resolve()
     argv = argv[:1] + list(argv[1:])
+    switches_line = load_test_switches()  # before the setup scripts: LBPPC_VOICE_* change what they write
     # The update in a folder of its own, as shadPS4 keeps it: --update <folder>, or the CUSA…-UPDATE / -patch folder
     # beside the game. Its files are read over the game's (scripts/game_view.py, the runtime's --update); the game
     # folder itself is never changed.
@@ -271,8 +310,9 @@ def main(argv):
     # Every file of the game at the right size (scripts/game_files.py): a broken or incomplete copy is said in the log.
     try:
         files = game_files.check(game, update=update)
-        files_line = 'Game files: ' + ('all present' if files.ok else files.summary(False) + ' ' +
-                                       ', '.join((files.missing + files.wrong_size)[:10]))
+        # The problems, each with what was expected and found, for support (game_files.Result.details).
+        files_line = 'Game files: ' + ('all present' if files.ok and not files.voices else files.summary(False))
+        files_line = '\n'.join([files_line] + files.details(10))
     except (OSError, ValueError):
         files_line = 'Game files: not checked (no file list)'
     # Packaged releases keep the runtime in bin/; development builds in out/.
@@ -305,6 +345,10 @@ def main(argv):
         env.setdefault('LBPPC_EXACT_MATH', '1')
     if (OUT / 'file_edits.bin').is_file():
         env.setdefault('LBPPC_FILE_EDITS', str(OUT / 'file_edits.bin'))
+    # #35: the languages this copy has no voice recordings for (quit_menu.py) speak with the English voices, their
+    # text staying in the language (probe.c, voice_fallback_install). LBPPC_VOICE_FALLBACK=0 keeps their own lists.
+    if (OUT / 'voice_fallback.txt').is_file() and env.get('LBPPC_VOICE_FALLBACK', '1') != '0':
+        env.setdefault('LBPPC_VOICE_FALLBACK_GUIDS', (OUT / 'voice_fallback.txt').read_text().strip())
     # Other programs' Vulkan overlays, which Windows loads into every Vulkan game and which do nothing for this one:
     # Overwolf's (overlay and its OBS hook, made for Vulkan 1.2), Epic Online Services' and Rockstar's. A Radeon PC
     # with them had every swapchain refused (the game then presents through DXGI, slower). Steam's overlay, OBS's
@@ -413,7 +457,7 @@ def main(argv):
     # before it is written or shown (scripts/log_privacy.py).
     scrub = log_privacy.from_environment(env)
     with (OUT / 'last_run.log').open('wb') as log:
-        summary = scrub(system_summary() + files_line + '\n')
+        summary = scrub(system_summary() + files_line + '\n' + switches_line + '\n')
         log.write(summary.encode())
         sys.stdout.write(summary)
         while True:
@@ -437,9 +481,17 @@ def main(argv):
                 name = signal.Signals(-code).name
             except ValueError:
                 name = f'signal {-code}'
-            print(f'Game exited with {name}', file=sys.stderr)
+            ended = f'Game exited with {name}'
         else:
-            print(f'Game exited with 0x{code & 0xffffffff:08X}', file=sys.stderr)
+            ended = f'Game exited with 0x{code & 0xffffffff:08X}'
+        print(ended, file=sys.stderr)
+        # In the log too: a report's last_run.log otherwise ends with no word of how the game ended, and a start
+        # that dies before its first line (Windows refusing the program, a missing DLL) leaves only the header.
+        try:
+            with (OUT / 'last_run.log').open('a', encoding='utf-8') as log:
+                log.write(ended + '\n')
+        except OSError:
+            pass
     return 0 if code == 0 else 1
 
 

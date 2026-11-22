@@ -5,6 +5,7 @@
 #include <utility>
 #include <boost/container/small_vector.hpp>
 
+#include "bbport_write_log.h"
 #include "common/assert.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_discard_frag.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_quad_rect.h"
@@ -103,6 +104,7 @@ GraphicsPipeline::GraphicsPipeline(
         }
     }
 
+    origin = u8((preloading ? 1 : 0) | (deferred ? 2 : 0));
     if (deferred) {
         deferred_build = std::make_unique<DeferredBuild>(pipeline_cache, sdata, clip_discard);
         built.store(false, std::memory_order_release);
@@ -450,8 +452,13 @@ void GraphicsPipeline::Build(vk::PipelineCache pipeline_cache, const Serializati
         .layout = *pipeline_layout,
     };
 
+    // lbppc: named in the log if the driver's compiler crashes during this call (BbCompileLog).
+    const int compile_slot = BbCompileLog::Begin("graphics", debug_str.c_str());
     auto [pipeline_result, pipe] =
         device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+    BbCompileLog::End(compile_slot);
+    build_ran = true;
+    build_result = int(pipeline_result);
     // bbport: a driver that cannot build one pipeline (ErrorUnknown on some AMD drivers) stopped
     // the game here; the pipeline stays empty instead and the draws that use it are skipped.
     if (pipeline_result != vk::Result::eSuccess) {

@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include "runtime.h"
 #include "gpu/bbgpu.h"
+#include "p31d_sort_guard.h" /* the draw-list sort guard's rule (render pipeline P3.1d) */
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error This prototype requires x86-64 GCC or Clang (including MinGW).
 #endif
@@ -346,6 +347,21 @@ static int fptrap_report(EXCEPTION_POINTERS *info) {
  * thread, re-applied every 50 ms for new threads; each write is logged (vectored_fault, first 40). */
 #endif
 static uint64_t watch_address;
+/* lbppc diagnostics (#43): the GPU side moves the watch (BB_WATCH_ADDR=0) to an address it learns at run time. */
+void lbppc_watch_set(uint64_t address) { watch_address=address; }
+#ifdef _WIN32
+/* ...and a page trap: the range is made inaccessible; vectored_fault names the first access and opens it again. */
+static volatile uintptr_t read_trap_lo, read_trap_hi;
+static volatile LONG read_trap_hits;
+void lbppc_read_trap_set(uint64_t address, uint64_t size) {
+    DWORD old;
+    read_trap_lo=(uintptr_t)address&~(uintptr_t)4095;
+    read_trap_hi=((uintptr_t)(address+size)+4095)&~(uintptr_t)4095;
+    VirtualProtect((void *)read_trap_lo,(SIZE_T)(read_trap_hi-read_trap_lo),PAGE_NOACCESS,&old);
+}
+#else
+void lbppc_read_trap_set(uint64_t address, uint64_t size) { (void)address; (void)size; }
+#endif
 #ifdef _WIN32
 static DWORD WINAPI watch_all_threads(LPVOID arg) {
     (void)arg;
@@ -614,13 +630,24 @@ static void position_log(uint64_t game) {
         have[i]=1;
     }
 }
-/* lbppc: an SPU job in spu.prx (0x8f30) sorts a draw list: float sort keys with object indices, sorted in place by
- * 0x4a60 (a sorting network of vcmpltps, padded with FLT_MAX), then padded to a multiple of 32 with the key 1e20 and
- * the index 0x66666666 (0x9540). A comparison with NaN is false, so a NaN key leaves the order broken and a padding
- * index takes a real place: the render preparation (0x2a972e) and another job (spu.prx 0x668ff) then use
- * 0x66666666 as an object and fault. Above 30 FPS NaN keys turn up (LBPPC_SIM_DIVIDE). Just before the sort (0x9475:
- * keys in r14, count in r12d) each NaN key becomes the largest float below FLT_MAX: those objects sort last, before
- * the padding. LBPPC_SORT_KEYS_FIX=1, or with LBPPC_SIM_DIVIDE. */
+/* lbppc: an SPU job in spu.prx (0x8f30) sorts a draw list: float sort keys with u32 values, sorted in place by
+ * 0x4a60 (a sorting network of vcmpltps). The lists reaching the sort (0x9475: keys in r14, values in r15, count in
+ * r12d) are already multiples of 32 and hold FLT_MAX fill entries among the real ones, not only at the end, with
+ * one of two values: 0x1000xxxx, and 0x0fffffff (about 11 a list, never paired); no 1e20 key and no 0x66666666
+ * value is in them there. The real values are shape indices, two markers per shape: the flag 0x8000 set on the
+ * start, clear on the end (the job at spu.prx 0x66680 links on the start and unlinks on the end). After the sort
+ * returns, the 1e20 / 0x66666666 padding is written by position (0x9500-0x951e, 0x9540-0x9556) up to the count
+ * rounded up to 32. A real entry whose key is at or above 1e20 (finite, +infinity, or after a NaN has broken the
+ * network's order, since a comparison with NaN is false) ends up with that padding in its place, or a fill entry
+ * does: the render preparation (0x2a972e) and the job at spu.prx 0x668ff then use 0x66666666 or 0x1000xxxx as an
+ * index and fault. The guard (p31d_sort_guard.h) therefore keeps every real key below 1e20 (keys >= 1e19 are
+ * clamped to 1e19, an end marker to the next float; a NaN goes next to its partner marker) and tells fill entries
+ * by the value (a FLT_MAX key left alone, any other key at or above 1e19 set back to FLT_MAX). The old guard made
+ * a NaN key the largest float below FLT_MAX, which is above 1e20, and did not touch a finite key >= 1e20 or
+ * +infinity: both still fault. It logs what it changes ("Sort: NaN key", "big key", "fill key", at most 40 of each)
+ * and every 5 s, when it ran, a "Sort: totals" line. Shown by injection in the render pipeline's P3.1d (2026-11-19).
+ * Off by default: LBPPC_SORT_KEYS_FIX=1 turns it on (as before, LBPPC_SIM_DIVIDE also does unless
+ * LBPPC_SORT_KEYS_FIX=0). Off, the site is not hooked and none of this runs. */
 enum { SORT_KEYS_SITE=0x16c9475 };
 /* lbppc: the NaN keys' source. spu.prx's sweep job (0x95b0) reads each collision shape's 2D bounds (record fields
  * 0x18-0x2c, record in rax at 0xa145) into sort keys; on frames without a world step some shapes' bounds are still
@@ -634,16 +661,43 @@ static void shape_fix(uint64_t record) {
     static volatile LONG shown;
     if (fixed && InterlockedIncrement(&shown)<=12) printf("Shape: unset bounds in record %p set to 0\n",(void *)(uintptr_t)record);
 }
-static void sort_keys_fix(uint64_t keys,uint64_t values,uint32_t count) {
-    static volatile LONG fixed;
+static volatile LONG sort_lines[3];
+static void sort_line(void *ctx,int kind,uint32_t i,uint32_t n,uint32_t was,uint32_t value,uint32_t now) {
+    (void)ctx;
+    if (InterlockedIncrement(&sort_lines[kind])>40) return; /* the first 40 of each kind; the totals count the rest */
+    if (kind==P31D_LINE_NAN)
+        printf("Sort: NaN key %u of %u (value 0x%x, was 0x%08x) -> 0x%08x\n",i,n,value,was,now);
+    else if (kind==P31D_LINE_BIG)
+        printf("Sort: big key %u of %u (key 0x%08x%s, value 0x%x) -> 0x%08x\n",i,n,was,
+               was==P31D_INF ? " +inf" : was==P31D_FLT_MAX ? " FLT_MAX" : "",value,now);
+    else printf("Sort: fill key %u of %u (key 0x%08x, value 0x%x) -> FLT_MAX\n",i,n,was,value);
+}
+static volatile LONG64 sort_lists, sort_next_totals;
+static volatile LONG sort_total[16];
+/* noinline: hook_log, which every hook goes through, keeps its own small frame */
+static __attribute__((noinline)) void sort_keys_fix(uint64_t keys,uint64_t values,uint32_t count) {
     uint32_t *key=(uint32_t *)(uintptr_t)keys;
     const uint32_t *value=(const uint32_t *)(uintptr_t)values;
-    for (uint32_t i=0;i<count;++i)
-        if ((key[i]&0x7fffffffu)>0x7f800000u) {
-            if (InterlockedIncrement(&fixed)<=40)
-                printf("Sort: NaN key %u of %u (value 0x%x)\n",i,count,value[i]);
-            key[i]=0x7f7ffffeu;
-        }
+    P31dSortCounts c={0};
+    p31d_sort_rule(key,value,count,1,&c,sort_line,NULL);
+    InterlockedIncrement64(&sort_lists);
+    const uint32_t add[16]={c.nan,c.big_finite,c.big_inf,c.big_max,c.low,c.fill,c.padding_values,c.unpaired,c.pairs,
+                            c.end_clear_larger,c.census_skipped,c.big_max_most,c.unpaired_most,c.fill_1000,
+                            c.fill_0fff,c.unpaired_max};
+    for (int k=0;k<16;++k) if (add[k] && (k<11 || k>12)) InterlockedAdd(&sort_total[k],(LONG)add[k]);
+    for (int k=11;k<13;++k) /* the most in one list */
+        for (LONG old=sort_total[k];(LONG)add[k]>old;old=sort_total[k])
+            if (InterlockedCompareExchange(&sort_total[k],(LONG)add[k],old)==old) break;
+    /* at most once in 5 s (the list count changes on every call) */
+    const LONG64 now=(LONG64)GetTickCount64(), next=sort_next_totals;
+    if (now<next || InterlockedCompareExchange64(&sort_next_totals,now+5000,next)!=next) return;
+    LONG t[16];
+    for (int k=0;k<16;++k) t[k]=sort_total[k];
+    printf("Sort: totals: lists %lld, NaN %ld, big %ld (finite %ld, +inf %ld, FLT_MAX with a real value %ld, most in one "
+           "list %ld), low %ld, fill 0x1000xxxx %ld, fill 0x0fffffff %ld, fill changed %ld, unpaired %ld (most in one "
+           "list %ld, with a FLT_MAX key %ld), end marker = flag %s (%ld of %ld pairs), padding values %ld, census "
+           "skipped %ld\n",(long long)sort_lists,t[0],t[1]+t[2]+t[3],t[1],t[2],t[3],t[11],t[4],t[13],t[14],t[5],
+           t[7],t[12],t[15],2*t[9]>=t[8] ? "clear" : "set",2*t[9]>=t[8] ? t[9] : t[8]-t[9],t[8],t[6],t[10]);
 }
 static ABI void hook_log(uint64_t offset, uint64_t a, uint64_t b, uint64_t slot, uint64_t c, uint64_t *frame) {
     /* frame: the stub's saved registers, below its rbp: flags, rax rcx rdx rsi rdi r8-r11 rbx r12-r15. */
@@ -1083,8 +1137,16 @@ static void render_res_install(void) {
     memcpy(image+0x424c8c,&pitch,4); memcpy(image+0x4271cb,&pitch,4); memcpy(image+0x424bf1,&h,4);
     /* LBPPC_RENDER_RES_MASK=bits (diagnostics): only the targets with their bit set are scaled. */
     const uint64_t mask=getenv("LBPPC_RENDER_RES_MASK") ? strtoull(getenv("LBPPC_RENDER_RES_MASK"),NULL,0) : ~0ull;
+    /* LBPPC_RENDER_RES_SMALL=bits (diagnostics): also scale the fixed 1280x720 (1), 640x360 (2), 320x180 (4) targets. */
+    const unsigned small=getenv("LBPPC_RENDER_RES_SMALL") ? (unsigned)strtoul(getenv("LBPPC_RENDER_RES_SMALL"),NULL,0) : 0;
     for (size_t i=0;i<sizeof(targets)/sizeof(*targets);++i) {
         if (!(mask>>i&1)) continue;
+        if ((targets[i].w_at==0x427d1d && (small&1)) || (targets[i].w_at==0x427d3e && (small&2)) ||
+            (targets[i].w_at==0x427d62 && (small&4))) {
+            const uint32_t tw=(uint32_t)(((uint64_t)targets[i].w*w+960)/1920), th=(uint32_t)(((uint64_t)targets[i].h*h+540)/1080);
+            memcpy(image+targets[i].w_at,&tw,4); memcpy(image+targets[i].h_at,&th,4);
+            continue;
+        }
         /* The 1280x720, 640x360 and 320x180 targets (0x427d1d, 0x427d3e, 0x427d62) keep their size: the game's own
            code copies photos, stickers made from them and costume icons out of them as pictures of exactly that size,
            and scaled up they came out sheared into slanted streaks (#14, #29). */
@@ -1132,6 +1194,50 @@ static void language_install(void) {
     }
     memcpy(image+0x2a0706,accept,sizeof(accept));
 }
+/* #35: the voices of a language this copy has no recordings for. With its text, the language picker's table
+   (0x130a510, 0x28 bytes a language) names a voice list, gamedata/audio/dialogue_<language>.gsub, which LBP3 loads at
+   0x278909 (a GUID of 0: none) and which swaps every English line for the language's own. The US copy carries only
+   the French recordings: in Spanish, Latin American Spanish, German and 12 more the main characters were silent, the
+   lines being swapped for files that aren't there. The table is filled at start (0x2a4d00) from these constants;
+   the lists scripts/quit_menu.py found mostly missing (LBPPC_VOICE_FALLBACK_GUIDS, from run.py) become 0, so those
+   languages keep their text and speak with the English voices. A copy that has a language's recordings keeps them.
+   LBPPC_VOICE_FALLBACK=0 leaves every list as it is. */
+static void voice_fallback_install(void) {
+    static const struct { uint32_t at, guid; const char *language; } list[]={
+        {0xe1087c,950644,"Arabic"}, {0xe10880,950642,"Brazilian Portuguese"}, {0xe10884,146668,"Chinese"},
+        {0xe10888,146710,"Danish"}, {0xe1088c,146712,"Dutch"}, {0xe10890,148502,"Finnish"}, {0xe10894,146714,"French"},
+        {0xe10898,139972,"German"}, {0xe108a0,139973,"Italian"}, {0xe108a4,140031,"Japanese"},
+        {0xe108a8,148503,"Korean"}, {0xe108ac,950646,"Latin American Spanish"}, {0xe108b0,148504,"Norwegian"},
+        {0xe108b4,148191,"Polish"}, {0xe108b8,148505,"Portuguese"}, {0xe108bc,148506,"Russian"},
+        {0xe108c0,146717,"Spanish"}, {0xe108c4,146719,"Swedish"}
+    };
+    const char *off=getenv("LBPPC_VOICE_FALLBACK"), *guids=getenv("LBPPC_VOICE_FALLBACK_GUIDS");
+    if (off && !strcmp(off,"0")) { printf("Voices: every language's own voices (LBPPC_VOICE_FALLBACK=0)\n"); return; }
+    if (!guids || !*guids) return;
+    for (size_t i=0;i<sizeof(list)/sizeof(*list);++i) {
+        uint32_t guid; memcpy(&guid,image+list[i].at,4);
+        if (guid!=list[i].guid) { fprintf(stderr,"Voices: unexpected game data, every language's own voices\n"); return; }
+    }
+    char names[256]; size_t used=0; int count=0;
+    names[0]=0;
+    for (const char *p=guids;*p;) {
+        char *end; const unsigned long guid=strtoul(p,&end,10);
+        if (end==p) { ++p; continue; }
+        p=end;
+        for (size_t i=0;i<sizeof(list)/sizeof(*list);++i) {
+            if (list[i].guid!=guid) continue;
+            const uint32_t none=0;
+            memcpy(image+list[i].at,&none,4);
+            ++count;
+            int n=snprintf(names+used,sizeof(names)-used,"%s%s",used ? ", " : "",list[i].language);
+            if (n>0 && used+(size_t)n<sizeof(names)) used+=(size_t)n;
+        }
+    }
+    /* The menu and tutorial narrator (gamedata/audio/<language>/lbp3_vo_new_ui_*.fsb, not in these lists) keeps
+       the language: the US copy has those for every language, only the characters' lines are missing. */
+    if (count) printf("Voices: English character voices for %d languages this copy has no character recordings for "
+                      "(%s); the menu and tutorial narrator keeps the language\n",count,names);
+}
 /* Executable memory within 2 GiB of the image (for rel32 jumps and calls into stubs): any free 64 KiB, the space
    around the image being cut up by the GPU and network libraries. */
 /* Stub memory reserved at start (stub_pool_reserve), below the image's load address (LBPPC_LOW_BASE) while that
@@ -1141,15 +1247,43 @@ enum { STUB_POOL=2u<<20 };
 static unsigned char *stub_pool;
 static size_t stub_pool_used;
 #ifdef _WIN32 /* called from the Windows start-up; on Linux the pool stays empty */
+/* What the start test (--start-test) prints: how many places the reservation tried, the last error. */
+static int stub_pool_tries;
+static unsigned long stub_pool_error, stub_pool_protect_error;
 static void stub_pool_reserve(void) {
     const char *base=getenv("LBPPC_LOW_BASE");
     const uintptr_t load=base ? (uintptr_t)strtoull(base,NULL,0) : 0;
     if (!load) return;
-    for (uintptr_t at=load>STUB_POOL ? load-STUB_POOL : 0x10000; !stub_pool && at>=0x10000; at-=0x10000)
+    /* LBPPC_TEST_STUB_SPACE=below (test): the space under the load address is taken first, as on the starts where
+       the PEB and the first threads' TEBs (a 2 MiB reservation Windows places at random) sit there. */
+    const char *space=getenv("LBPPC_TEST_STUB_SPACE");
+    if (space && !strcmp(space,"below"))
+        for (uintptr_t at=0x10000; at<load; at+=0x10000) VirtualAlloc((void *)at,0x10000,MEM_RESERVE,PAGE_NOACCESS);
+    for (uintptr_t at=load>STUB_POOL ? load-STUB_POOL : 0x10000; !stub_pool && at>=0x10000; at-=0x10000) {
+        ++stub_pool_tries;
         stub_pool=VirtualAlloc((void *)at,STUB_POOL,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE);
+        if (!stub_pool) stub_pool_error=GetLastError();
+    }
+    /* Under the load address there are only 4 MiB, and in about 1 start in 10 (P3.1e: 19 of 200) Windows puts the
+       PEB and the first TEBs (a 2 MiB reservation) at 0x200000, with small mappings in the rest: then the pool goes
+       just above the load address. The image is placed later, at the first free space from there up
+       (runtime_low_map), so it lands right after the pool, well within reach of rel32. */
+    for (uintptr_t at=load; !stub_pool && at+STUB_POOL<=load+UINT64_C(0x40000000); at+=0x10000) {
+        ++stub_pool_tries;
+        stub_pool=VirtualAlloc((void *)at,STUB_POOL,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE);
+        if (!stub_pool) stub_pool_error=GetLastError();
+    }
     /* Security: no access until a block is handed out (near_image_alloc). */
     DWORD was;
-    if (stub_pool) VirtualProtect(stub_pool,STUB_POOL,PAGE_NOACCESS,&was);
+    if (stub_pool && !VirtualProtect(stub_pool,STUB_POOL,PAGE_NOACCESS,&was)) stub_pool_protect_error=GetLastError();
+}
+/* One line at every start: where the patch code goes, or why there is no pool. */
+static void stub_pool_report(void) {
+    if (stub_pool)
+        printf("Patches: code memory at %p (%u KiB), the image at %p\n",(void *)stub_pool,STUB_POOL/1024,(void *)image);
+    else if (getenv("LBPPC_LOW_BASE"))
+        printf("Patches: no code memory reserved near the image (%d places tried, error %lu); the image at %p\n",
+               stub_pool_tries,stub_pool_error,(void *)image);
 }
 #endif
 /* Security: patch code is written once, while the game is set up, and is then made read-only and executable
@@ -1160,9 +1294,26 @@ static unsigned char *stub_blocks[MAX_STUB_BLOCKS];
 static unsigned char stub_block_writable[MAX_STUB_BLOCKS];
 static int stub_block_count, stub_memory_sealed;
 static unsigned char *near_image_alloc_raw(void);
+static const char *stub_alloc_step; /* which step of near_image_alloc_raw failed */
+static unsigned long stub_alloc_error, stub_open_error;
+static void *stub_alloc_low; /* what the runtime's low memory gave when it was out of reach */
 static unsigned char *near_image_alloc(void) {
     unsigned char *p=near_image_alloc_raw();
-    if (!p) return NULL;
+    if (!p) {
+        /* PLAN P3.1e, Ethan's decision: a start that cannot place its patches stops, with one line saying why, rather
+           than a game running without them (Quit Game, the SPU NaN guard, exact math, LBPPC_SIM_DIVIDE, the
+           render-resolution view, the game writers' hooks). */
+        fprintf(stderr,"LBPPC: stopped at start: no memory for the game's patches within 2 GiB of the game's code "
+                "(%s failed, error %lu; pool %p, %zu KiB used%s; image %p; low memory gave %p). Without the patches "
+                "the game would run wrong, so it does not start. Start it again; if this repeats, restart the PC "
+                "and send this log.\n",stub_alloc_step ? stub_alloc_step : "?",stub_alloc_error,(void *)stub_pool,
+                stub_pool_used/1024,stub_open_error ? ", could not be opened" : "",(void *)image,stub_alloc_low);
+        fflush(NULL);
+#ifdef _WIN32
+        TerminateProcess(GetCurrentProcess(),6); /* no destructors: GPU and audio threads are running */
+#endif
+        _exit(6);
+    }
     if (stub_block_count<MAX_STUB_BLOCKS) stub_blocks[stub_block_count++]=p;
     if (stub_memory_sealed) fputs("Patches: code memory allocated after it was made read-only (left writable)\n",stderr);
     return p;
@@ -1185,16 +1336,28 @@ static void stub_memory_seal(void) {
 }
 static unsigned char *near_image_alloc_raw(void) {
     unsigned char *p=NULL;
-    if (stub_pool && stub_pool_used+65536<=STUB_POOL && (uintptr_t)stub_pool-(uintptr_t)image+0x70000000u<0xe0000000u) {
+    stub_alloc_step=NULL;
+    /* LBPPC_TEST_STUB_SPACE=none (test): no patch memory anywhere, to see the start stop (near_image_alloc). */
+    const char *space=getenv("LBPPC_TEST_STUB_SPACE");
+    if (space && !strcmp(space,"none")) { stub_alloc_step="the test switch LBPPC_TEST_STUB_SPACE=none"; return NULL; }
+    if (stub_pool && !stub_open_error && stub_pool_used+65536<=STUB_POOL &&
+        (uintptr_t)stub_pool-(uintptr_t)image+0x70000000u<0xe0000000u) {
         p=stub_pool+stub_pool_used;
         DWORD was;
-        if (!VirtualProtect(p,65536,PAGE_EXECUTE_READWRITE,&was)) return NULL;
-        stub_pool_used+=65536;
-        return p;
+        if (VirtualProtect(p,65536,PAGE_EXECUTE_READWRITE,&was)) {
+            stub_pool_used+=65536;
+            return p;
+        }
+        /* Not the end: the searches below may still find a block (0.1.4 gave up here). */
+        stub_open_error=GetLastError() ? GetLastError() : 1; /* the pool is not tried again */
+        fprintf(stderr,"Patches: the pool at %p could not be opened (error %lu); searching near the image\n",
+                (void *)p,stub_open_error);
+        p=NULL;
     }
     /* Then the runtime's low memory: it hands out the space above the image (LBPPC_LOW_BASE). */
     void *low=runtime_low_map(65536,PROT_READ|PROT_WRITE|PROT_EXEC);
     if (low && (uintptr_t)low-(uintptr_t)image<0x70000000) return (unsigned char *)low;
+    stub_alloc_low=low;
     const uintptr_t past=((uintptr_t)image+image_size_hint+0xffff)&~(uintptr_t)0xffff;
     for (uintptr_t at=past; !p && at<(uintptr_t)image+0x70000000; at+=0x10000)
         p=VirtualAlloc((void *)at,65536,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE);
@@ -1206,6 +1369,7 @@ static unsigned char *near_image_alloc_raw(void) {
         p=VirtualAlloc((void *)at,65536,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE);
     for (uintptr_t at=0x10000; !p && at+65536<=(uintptr_t)image; at+=0x10000)
         p=VirtualAlloc((void *)at,65536,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE);
+    if (!p) { stub_alloc_step="every search outside the pool"; stub_alloc_error=GetLastError(); }
     return p;
 }
 /* lbppc: LBPPC_SIM_DIVIDE=n: LBP3's main loop calls the world update (one simulation step, 0x254450) at 0xb2aa
@@ -2170,6 +2334,7 @@ static LONG fatal_exception(EXCEPTION_POINTERS *info) {
         for (int i=0; i<5; ++i) if (regs[i]>=0x1000000000ull && regs[i]<0xfc00000000ull) runtime_memory_report_aliases((uintptr_t)regs[i]);
     }
     if (gpu_enabled) bbgpu_dump_guest_writes(info);
+    if (gpu_enabled) bbgpu_report_compiles(); /* a crash in the driver's shader compiler (igc64.dll) */
     /* Return addresses near the top of the stack: system libraries (the C runtime's memcpy)
      * keep no frame pointers, so the rbp chain below can skip their caller. */
     for (int slot=0, shown=0; slot<64 && shown<6; ++slot) {
@@ -2183,6 +2348,30 @@ static LONG fatal_exception(EXCEPTION_POINTERS *info) {
         describe_address(where,sizeof(where),value);
         fprintf(stderr,"  [rsp+0x%x] %s\n",slot*8,where);
         ++shown;
+    }
+    /* lbppc: the host call chain by the modules' unwind data: driver code (nvoglv64.dll) uses rbp for data, so the
+     * rbp chain below stops at once, and its frames are too deep for the scan above. Host code only: guest code
+     * has no unwind data. */
+    if (!(image && (uintptr_t)c->Rip-(uintptr_t)image<0x20000000)) {
+        CONTEXT unwind=*c;
+        for (int depth=0; depth<20 && unwind.Rip; ++depth) {
+            DWORD64 base=0;
+            PRUNTIME_FUNCTION function=RtlLookupFunctionEntry(unwind.Rip,&base,NULL);
+            if (function) {
+                PVOID handler_data=NULL;
+                DWORD64 establisher=0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER,base,unwind.Rip,function,&unwind,&handler_data,&establisher,NULL);
+            } else { /* a leaf function: the return address is on top of the stack */
+                uintptr_t value=0;
+                SIZE_T got=0;
+                if (!ReadProcessMemory(GetCurrentProcess(),(void *)(uintptr_t)unwind.Rsp,&value,sizeof(value),&got) || got!=sizeof(value)) break;
+                unwind.Rip=value;
+                unwind.Rsp+=8;
+            }
+            if (!unwind.Rip || (image && (uintptr_t)unwind.Rip-(uintptr_t)image<0x20000000)) break;
+            describe_address(where,sizeof(where),(uintptr_t)unwind.Rip);
+            fprintf(stderr,"  unwind #%d %s\n",depth,where);
+        }
     }
     /* rbp chain (guest and host code keep frame pointers). */
     uintptr_t rbp=(uintptr_t)c->Rbp;
@@ -2256,6 +2445,23 @@ static DWORD WINAPI watchdog_thread(LPVOID arg) {
 static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
     const EXCEPTION_RECORD *record=info->ExceptionRecord;
     DWORD code=record->ExceptionCode;
+    /* lbppc diagnostics (#43): lbppc_read_trap_set's range: the first access after each arming is named. */
+    if (code==EXCEPTION_ACCESS_VIOLATION && record->NumberParameters>=2 && read_trap_hi &&
+        record->ExceptionInformation[1]>=read_trap_lo && record->ExceptionInformation[1]<read_trap_hi) {
+        DWORD old;
+        VirtualProtect((void *)read_trap_lo,(SIZE_T)(read_trap_hi-read_trap_lo),PAGE_READWRITE,&old);
+        const LONG n=InterlockedIncrement(&read_trap_hits);
+        if (n<=24 || n%300==0) {
+            char line[400], where[MAX_PATH+64];
+            describe_address(where,sizeof(where),(uintptr_t)info->ContextRecord->Rip);
+            const int len=snprintf(line,sizeof(line),"Read trap #%ld: %s at +%#llx by %s (thread %lu)\n",n,
+                                   record->ExceptionInformation[0] ? "write" : "read",
+                                   (unsigned long long)(record->ExceptionInformation[1]-read_trap_lo),where,
+                                   GetCurrentThreadId());
+            DWORD w; WriteFile(GetStdHandle(STD_ERROR_HANDLE),line,(DWORD)len,&w,NULL);
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     if ((code==STATUS_FLOAT_MULTIPLE_TRAPS || code==EXCEPTION_FLT_INVALID_OPERATION ||
          code==EXCEPTION_FLT_DIVIDE_BY_ZERO) && getenv("LBPPC_FPTRAP") && fptrap_report(info))
         return EXCEPTION_CONTINUE_EXECUTION;
@@ -2404,6 +2610,7 @@ static void fault(int sig, siginfo_t *info, void *context) {
         snprintf(line, sizeof(line), "Fault (signal %d) at RIP %p, address %p\n", sig, (void *)rip, info->si_addr);
     { ssize_t written_=write(2, line, strlen(line)); (void)written_; }
     if (gpu_enabled) bbgpu_dump_guest_writes(context);
+    if (gpu_enabled) bbgpu_report_compiles();
     /* Host call chain (frames with unwind info; guest frames end it). */
     void *frames[32];
     int depth = backtrace(frames, 32);
@@ -2611,6 +2818,68 @@ void runtime_restart(void) {
 #endif
 }
 
+#ifdef _WIN32
+/* --start-test [boot file]: the start up to the patch memory, without the game (tools/start_test.py runs it many
+ * times). The stub pool as main() reserves it, the image placed as the game places it (its size from the boot file's
+ * header; nothing else of the game is read), then what lies within 2 GiB of the image and the patch blocks taken
+ * as the patches take them. Exit 0 when every block came from the pool, 1 otherwise. */
+static void start_test_map(uintptr_t lo, uintptr_t hi) {
+    ULONG_PTR stack_lo=0, stack_hi=0;
+    GetCurrentThreadStackLimits(&stack_lo,&stack_hi);
+    const uintptr_t heap=(uintptr_t)GetProcessHeap(), teb=(uintptr_t)NtCurrentTeb();
+    MEMORY_BASIC_INFORMATION si={0}, hi_info={0};
+    VirtualQuery((void *)stack_lo,&si,sizeof(si));
+    VirtualQuery((void *)heap,&hi_info,sizeof(hi_info));
+    for (uintptr_t at=lo; at<hi;) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery((void *)at,&mi,sizeof(mi)) || !mi.RegionSize) break;
+        const uintptr_t base=(uintptr_t)mi.BaseAddress, end=base+mi.RegionSize;
+        char name[MAX_PATH]="";
+        if (mi.Type==MEM_IMAGE) GetModuleFileNameA((HMODULE)mi.AllocationBase,name,sizeof(name));
+        const uintptr_t from=(uintptr_t)mi.AllocationBase;
+        if (from && from==(uintptr_t)si.AllocationBase) strcpy(name,"(main thread stack)");
+        else if (from && from==(uintptr_t)hi_info.AllocationBase) strcpy(name,"(process heap)");
+        else if (teb>=base && teb<end) strcpy(name,"(TEB/PEB)");
+        if (mi.State==MEM_FREE) { if (mi.RegionSize>=STUB_POOL) printf("Start map: %#llx-%#llx free (%llu KiB)\n",
+                                      (unsigned long long)base,(unsigned long long)end,(unsigned long long)mi.RegionSize/1024); }
+        else if (base<0x10000000) /* the low space: everything that is there */
+            printf("Start map: %#llx-%#llx %s %s prot %#lx%s\n",(unsigned long long)base,(unsigned long long)end,
+                   mi.Type==MEM_IMAGE ? "module" : mi.Type==MEM_MAPPED ? "mapped" : "private",name,
+                   (unsigned long)mi.Protect,mi.State==MEM_RESERVE ? " reserved" : "");
+        at=end;
+    }
+}
+static int start_test(const char *boot) {
+    const char *base=getenv("LBPPC_LOW_BASE");
+    printf("Start test: LBPPC_LOW_BASE=%s\n",base ? base : "(not set)");
+    if (stub_pool) printf("Start test: pool at %p after %d tries%s\n",(void *)stub_pool,stub_pool_tries,
+                          stub_pool_protect_error ? ", its no-access protection failed" : "");
+    else printf("Start test: no pool after %d tries (last error %lu)\n",stub_pool_tries,stub_pool_error);
+    SYSTEM_INFO system_info; GetSystemInfo(&system_info); page_size=system_info.dwPageSize;
+    uint64_t size=64u<<20;
+    FILE *f=boot ? fopen(boot,"rb") : NULL;
+    char magic[8];
+    if (f && fread(magic,1,8,f)==8 && !memcmp(magic,"BBPROBE",7)) size=read64(f);
+    if (f) fclose(f);
+    image_size_hint=size;
+    image=allocate(round_page(size));
+    printf("Start test: image at %p (%llu KiB)\n",(void *)image,(unsigned long long)size/1024);
+    const uintptr_t at=(uintptr_t)image;
+    start_test_map(0x10000,at+UINT64_C(0x80000000));
+    int blocks=0, from_pool=0;
+    for (; blocks<4; ++blocks) {
+        unsigned char *p=near_image_alloc_raw();
+        if (!p) { printf("Start test: block %d: none (%s failed, error %lu)\n",blocks,
+                         stub_alloc_step ? stub_alloc_step : "?",stub_alloc_error); break; }
+        if (stub_pool && p>=stub_pool && p<stub_pool+STUB_POOL) ++from_pool;
+        else printf("Start test: block %d outside the pool at %p\n",blocks,(void *)p);
+    }
+    const int ok=blocks==4 && from_pool==4;
+    printf("Start test: %s (%d of 4 blocks, %d from the pool)\n",ok ? "pool placed" : "FAILED",blocks,from_pool);
+    fflush(stdout);
+    return ok ? 0 : 1;
+}
+#endif
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
 #ifndef _WIN32
@@ -2629,6 +2898,7 @@ int main(int argc, char **argv) {
      * TCB needs one of the 64 TEB TLS slots before DLLs (Vulkan drivers) take them. */
     runtime_memory_reserve();
     runtime_thread_tcb_offset();
+    if (argc>=2 && !strcmp(argv[1],"--start-test")) return start_test(argc>2 ? argv[2] : NULL);
     /* Windows 11 throttles a process whose window is not in front (EcoQoS: lower clocks, and
      * the 1 ms timer resolution ignored): the guest's timed waits then round to 15.6 ms. LBP3
      * fell from 30 to 15 FPS a few minutes into every unattended session. */
@@ -2866,6 +3136,9 @@ int main(int argc, char **argv) {
     runtime_sfo_value(sfo,"TITLE_ID",serial,sizeof(serial),NULL);
     runtime_sfo_value(sfo,"ATTRIBUTE",NULL,0,&attributes);
     image = allocate(round_page(size));
+#ifdef _WIN32
+    stub_pool_report();
+#endif
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
     fclose(f);
     if (!cpu_only) {
@@ -2942,6 +3215,7 @@ int main(int argc, char **argv) {
     render_res_install();
     custom_server_install();
     language_install();
+    voice_fallback_install();
     quit_menu_install();
     friend_log_install();
     net_log_install();
@@ -2954,6 +3228,15 @@ int main(int argc, char **argv) {
 #endif
     exact_math_install();
     stub_memory_seal();
+#ifdef _WIN32
+    /* LBPPC_START_TEST_EXIT=1 (tools/start_test.py --game): the start ends here, once the patches are in. */
+    if (getenv("LBPPC_START_TEST_EXIT") && getenv("LBPPC_START_TEST_EXIT")[0]=='1') {
+        printf("Start test: game start reached the patches: %d blocks, %zu KiB of the pool used\n",stub_block_count,
+               stub_pool_used/1024);
+        fflush(NULL);
+        TerminateProcess(GetCurrentProcess(),0); /* no destructors: GPU and audio threads are running */
+    }
+#endif
     protect(traps, round_page((import_count + 1) * 32), 5);
     /* Each page goes straight to its final protection (a later segment wins, as before), never
        through no access: another thread that already found the image (a mod DLL's memory

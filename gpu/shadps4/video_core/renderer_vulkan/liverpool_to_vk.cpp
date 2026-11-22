@@ -125,6 +125,15 @@ vk::PrimitiveTopology PrimitiveType(AmdGpu::PrimitiveType type) {
     case AmdGpu::PrimitiveType::QuadStrip:
         LOG_WARNING(Render_Vulkan, "Unimplemented primitive type, using TriangleStrip.");
         return vk::PrimitiveTopology::eTriangleStrip;
+    case AmdGpu::PrimitiveType::LineLoop:
+        // Vulkan has no line loop. Draw it as a strip (the closing segment is
+        // missing) instead of stopping the game; seen in create mode (#74).
+        // Called per draw, so warn once only.
+        if (static bool warned = false; !warned) {
+            warned = true;
+            LOG_WARNING(Render_Vulkan, "Unimplemented primitive type LineLoop, using LineStrip.");
+        }
+        return vk::PrimitiveTopology::eLineStrip;
     case AmdGpu::PrimitiveType::AdjLineList:
         return vk::PrimitiveTopology::eLineListWithAdjacency;
     case AmdGpu::PrimitiveType::AdjLineStrip:

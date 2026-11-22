@@ -77,6 +77,33 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
     while (!slice.atEnd()) {
         program.ins_list.emplace_back(decoder.decodeInstruction(slice));
     }
+    // lbppc diagnostics (#43): LBPPC_OP_CENSUS=<file of program hashes> prints, for each listed program as it is
+    // translated, how many instructions of each opcode it holds (opcode numbers and counts only).
+    if (static const char* census = std::getenv("LBPPC_OP_CENSUS"); census) {
+        static std::vector<u64> wanted = [] {
+            std::vector<u64> list;
+            if (FILE* f = std::fopen(std::getenv("LBPPC_OP_CENSUS"), "r")) {
+                char token[64];
+                while (std::fscanf(f, "%63s", token) == 1) {
+                    list.push_back(std::strtoull(token, nullptr, 16));
+                }
+                std::fclose(f);
+            }
+            return list;
+        }();
+        if (std::find(wanted.begin(), wanted.end(), info.pgm_hash) != wanted.end()) {
+            std::map<u32, u32> counts;
+            for (const auto& inst : program.ins_list) {
+                ++counts[u32(inst.opcode)];
+            }
+            std::string line = fmt::format("Op census: {:016x} stage {} n {}:", info.pgm_hash,
+                                           u32(info.sw_stage), program.ins_list.size());
+            for (const auto& [op, n] : counts) {
+                line += fmt::format(" {}={}", op, n);
+            }
+            std::puts(line.c_str());
+        }
+    }
 
     // Clear any previous pooled data.
     pools.ReleaseContents();

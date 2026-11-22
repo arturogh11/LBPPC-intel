@@ -164,28 +164,184 @@ def farc_table(path):
     return size, start, [table[i * 28:i * 28 + 28] for i in range(count)]
 
 
+# Folders of voices in a language other than English (gamedata/audio/<language>/...,
+# .../dialogue/<language>/..., .../dialogue/languages/<language>/...).
+VOICE_LANGUAGES = {'arabic', 'braz_portuguese', 'danish', 'dutch', 'finnish', 'french', 'german', 'italian',
+                   'latam_spanish', 'norwegian', 'polish', 'portuguese', 'russian', 'spanish', 'swedish', 'languages'}
+
+
+def map_entries(guid_map):
+    """(offset of the size field, path) of each entry of a guids.map: a 4-byte revision, a count, then per entry
+    a length-prefixed path, the date, the size, the SHA-1 and the GUID (big-endian)."""
+    count, = struct.unpack_from('>I', guid_map, 4)
+    at = 8
+    for _ in range(count):
+        length, = struct.unpack_from('>H', guid_map, at)
+        path = guid_map[at + 2:at + 2 + length]
+        fields = at + 2 + length + 4
+        yield fields, path
+        at = fields + 4 + 20 + 4
+    if at != len(guid_map):
+        raise ValueError('the map does not end after its entries')
+
+
+def voice_hashes(game, guid_map):
+    """#41: the map names, for every localized voice file of the copy (French: all 362 dialogue lines, the 1,480
+    story lines in lbp3/dialogue/languages and 7 of its 8 sound banks), a SHA-1 that the file on disc does not
+    have; the size matches. English voices match. A resource whose data does not match the map's hash fails to
+    load (the game has LOAD_STATE_ERROR_BADHASH): the likely reason French story dialogue came out in English. The map is shown with the
+    files' own hashes for those entries (only files of the same size, in a language folder under
+    gamedata/audio, whose hash no .farc holds). LBPPC_VOICE_HASH_FIX=0 leaves the map as it is."""
+    import os
+    if os.environ.get('LBPPC_VOICE_HASH_FIX', '1') == '0':
+        print('Voices: map hashes left as they are (LBPPC_VOICE_HASH_FIX=0)')
+        return []
+    in_farcs = set()
+    for name in ('base_001.farc', 'chunk1_001.farc', 'craftworld_001.farc', 'intro_001.farc', 'patch_001.farc'):
+        path = game / name
+        if path.is_file():
+            in_farcs.update(e[:20] for e in farc_table(path)[2])
+    patches, checked = [], 0
+    for fields, path in map_entries(guid_map):
+        parts = path.split(b'/')
+        if len(parts) < 4 or parts[0] != b'gamedata' or parts[1] != b'audio':
+            continue
+        if not any(p.decode('latin-1') in VOICE_LANGUAGES for p in parts[2:-1]):
+            continue
+        size, = struct.unpack_from('>I', guid_map, fields)
+        want = guid_map[fields + 4:fields + 24]
+        if want in in_farcs:
+            continue
+        file = game / path.decode('latin-1')
+        if not file.is_file() or file.stat().st_size != size:
+            continue
+        checked += 1
+        have = hashlib.sha1(file.read_bytes()).digest()
+        if have != want:
+            patches.append((fields + 4, have))
+    print(f'Voices: {len(patches)} of {checked} localized voice files shown with their own hash')
+    return patches
+
+
+FARCS = ('base_001.farc', 'chunk1_001.farc', 'craftworld_001.farc', 'intro_001.farc', 'patch_001.farc')
+
+
+def voice_fallback(game, guid_map):
+    """#35: the GUIDs of the voice lists (gamedata/audio/dialogue_<language>.gsub) whose recordings this copy
+    doesn't have. Each list swaps the English lines for the language's own (LBP3 loads the system language's at
+    start, probe.c voice_fallback_install). The US copy has only the French ones: in Spanish, Latin American Spanish,
+    German and 12 more, every main character line was swapped for a file that isn't there and was silent. A list
+    goes when more than half of the files it swaps to are neither in a .farc nor on disk; the runtime then leaves
+    it out, so the English lines play and the text stays in the language. LBPPC_VOICE_FALLBACK=0 keeps them all."""
+    import os
+    import re
+    if os.environ.get('LBPPC_VOICE_FALLBACK', '1') == '0':
+        print('Voices: every language keeps its own voice list (LBPPC_VOICE_FALLBACK=0)')
+        return []
+    farcs = {}
+    for name in FARCS:
+        if (game / name).is_file():
+            for e in farc_table(game / name)[2]:
+                farcs[e[:20]] = (name,) + struct.unpack('>II', e[20:])
+    by_guid, lists = {}, []
+    for fields, path in map_entries(guid_map):
+        guid, = struct.unpack_from('>I', guid_map, fields + 24)
+        by_guid[guid] = (path, guid_map[fields + 4:fields + 24])
+        if re.fullmatch(rb'gamedata/audio/dialogue_[a-z_]+\.gsub', path):
+            lists.append((path, guid))
+
+    def found(guid):
+        path, sha1 = by_guid.get(guid, (b'', b''))
+        return sha1 in farcs or bool(path) and (game / path.decode('latin-1')).is_file()
+
+    silent, kept = [], 0
+    for path, guid in sorted(lists):
+        language = path.decode()[len('gamedata/audio/dialogue_'):-len('.gsub')]
+        sha1 = by_guid[guid][1]
+        if sha1 in farcs:
+            name, offset, size = farcs[sha1]
+            with open(game / name, 'rb') as f:
+                f.seek(offset)
+                data = f.read(size)
+        elif (game / path.decode()).is_file():
+            data = (game / path.decode()).read_bytes()
+        else:
+            continue
+        if data[:4] != b'GSBt':  # only the text form is read; the list stays
+            continue
+        targets = [int(g) for g in re.findall(rb'To\.guid (\d+)', data)]
+        missing = sum(not found(g) for g in targets)
+        if targets and missing * 2 > len(targets):
+            silent.append((language, guid))
+        else:
+            kept += 1
+    if silent:
+        print(f'Voices: no character recordings in this copy for {len(silent)} languages, English character voices there '
+              f'({", ".join(language for language, _ in silent)}); {kept} keep their own')
+    else:
+        print(f'Voices: all {kept} languages\' recordings are in this copy')
+    return [guid for _, guid in silent]
+
+
 def prepare(game, out):
     out.mkdir(parents=True, exist_ok=True)
     target = out / 'file_edits.bin'
     target.unlink(missing_ok=True)
     guid_map = (game / MAP).read_bytes()
+    # The voice lists the runtime leaves out (out/voice_fallback.txt, run.py passes it on as LBPPC_VOICE_FALLBACK).
+    (out / 'voice_fallback.txt').unlink(missing_ok=True)
+    try:
+        silent = voice_fallback(game, guid_map)
+        if silent:
+            (out / 'voice_fallback.txt').write_text(','.join(str(g) for g in silent) + '\n')
+    except Exception as error:  # noqa: BLE001 (the voices stay as they are, the rest goes on)
+        print(f'Voices: every language keeps its own voice list ({type(error).__name__}: {error})')
+    try:
+        voices = voice_hashes(game, guid_map)
+    except Exception as error:  # noqa: BLE001 (the voices stay as they are, the rest goes on)
+        voices = []
+        print(f'Voices: map hashes left as they are ({type(error).__name__}: {error})')
+    try:
+        farc_edit, map_patches = quit_menu(game, guid_map)
+    except Exception as error:  # noqa: BLE001 (the game starts without the button rather than not at all)
+        farc_edit, map_patches = None, []
+        print(f'Quit Game: not added ({type(error).__name__}: {error})')
+    files = []
+    if farc_edit:
+        files.append(farc_edit)
+    if map_patches or voices:
+        files.append((MAP, len(guid_map), len(guid_map), b'', sorted(map_patches + voices)))
+    if not files:
+        return
+    with target.open('wb') as f:
+        f.write(struct.pack('<8sI', b'LBPEDIT1', len(files)))
+        for path, original, cut, add, patches in files:
+            name = path.encode()
+            f.write(struct.pack('<H', len(name)) + name + struct.pack('<QQQ', original, cut, len(add)) + add)
+            f.write(struct.pack('<I', len(patches)))
+            for where, data in patches:
+                f.write(struct.pack('<QI', where, len(data)) + data)
+
+
+def quit_menu(game, guid_map):
+    """The .farc edit and the map patches that put Quit Game in the pause menu, or (None, [])."""
     at = guid_map.find(struct.pack('>H', len(SCRIPT_PATH)) + SCRIPT_PATH)
     fields = at + 2 + len(SCRIPT_PATH) + 4  # the date, then the size and hash
     if at < 0 or guid_map[fields + 4:fields + 24] != SCRIPT_SHA1:
         print('Quit Game: not added (the pause menu script is not the 1.28 one)')
-        return
+        return None, []
     farc_size, table_start, entries = farc_table(game / FARC)
     found = [e for e in entries if e[:20] == SCRIPT_SHA1]
     if not found:
         print(f'Quit Game: not added (no pause menu script in {FARC})')
-        return
+        return None, []
     offset, size = struct.unpack('>II', found[0][20:])
     with open(game / FARC, 'rb') as f:
         f.seek(offset)
         resource = f.read(size)
     if hashlib.sha1(resource).digest() != SCRIPT_SHA1:
         print(f'Quit Game: not added (the pause menu script in {FARC} does not match its hash)')
-        return
+        return None, []
 
     # Header: FSHb, revision, dependency table offset, branch (4), compression flags, compressed, chunks.
     dependencies, = struct.unpack_from('>I', resource, 8)
@@ -200,7 +356,7 @@ def prepare(game, out):
     begin, stop = next(((b, e) for name, b, e in functions if name == FUNCTION), (0, 0))
     if not edit(code, begin, stop):
         print(f'Quit Game: not added ({FUNCTION} is not the one this was made for)')
-        return
+        return None, []
     body = body[:start] + uleb(len(code)) + b''.join(uleb(c) for c in code) + body[end:]
     packed = chunks(body)
     new = resource[:8] + struct.pack('>I', 12 + len(flags) + len(packed)) + flags + packed + resource[dependencies:]
@@ -211,18 +367,8 @@ def prepare(game, out):
     keys = [e[:20] for e in entries]
     entries.insert(bisect.bisect_left(keys, sha1), entry)
     tail = new + b''.join(entries) + struct.pack('>I4s', len(entries), b'FARC')
-
-    with target.open('wb') as f:
-        f.write(struct.pack('<8sI', b'LBPEDIT1', 2))
-        for path, original, cut, add, patches in (
-                (FARC, farc_size, table_start, tail, []),
-                (MAP, len(guid_map), len(guid_map), b'', [(fields, struct.pack('>I', len(new)) + sha1)])):
-            name = path.encode()
-            f.write(struct.pack('<H', len(name)) + name + struct.pack('<QQQ', original, cut, len(add)) + add)
-            f.write(struct.pack('<I', len(patches)))
-            for where, data in patches:
-                f.write(struct.pack('<QI', where, len(data)) + data)
     print(f'Quit Game: added to the pause menu (script {sha1.hex()[:12]}, {len(new):,} bytes)')
+    return (FARC, farc_size, table_start, tail, []), [(fields, struct.pack('>I', len(new)) + sha1)]
 
 
 if __name__ == '__main__':
