@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import html
 import json
+import os
 import secrets
 import threading
 import time
@@ -159,6 +160,12 @@ KRATOS = SITE + '/.ory'                 # the account service's public API (Ory 
 RECOVER_URL = SITE + '/account/recover'  # "Forgot your password?": a code by email
 
 
+def password_reset_enabled():
+    """Change password and reset by email are off until lbppc.com's server side for them is deployed: before that a
+    change would reach the site's password but not the game's. LBPPC_PASSWORD_RESET=1 turns them on (testing)."""
+    return os.environ.get('LBPPC_PASSWORD_RESET', '').strip() == '1'
+
+
 def _kratos(method, url, body=None, session_token=None):
     """One call to the account service: (status, decoded JSON). Raises SignInError when it can't be reached."""
     headers = {'Accept': 'application/json', 'User-Agent': 'LBPPC launcher'}
@@ -199,6 +206,8 @@ def change_password(name, current, new, kratos=KRATOS):
     password is the one for the launcher, the game and lbppc.com; the old one stops working everywhere, and other
     sign-ins of the account end. The passwords go only to lbppc.com, over TLS. Raises SignInError with a message
     for the player."""
+    if not password_reset_enabled():
+        raise SignInError('Changing the password is not available yet.')
     if not name or not current:
         raise SignInError('Type your online name and current password first.')
     if len(new) < 8:

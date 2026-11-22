@@ -1709,7 +1709,9 @@ class Launcher(tk.Tk):
         self.scene.image('felt', theme.felt(WIDTH, self.HEIGHT), 0, 0)
         self.build()
         if CUSTOM_FRAME:
-            TitleBar(self, self.scene, t('{version} beta', version=VERSION), self.close)
+            # LBPPC as a whole is a beta ('0.1.6 beta'); a test build's version says so already ('0.1.6-beta1').
+            TitleBar(self, self.scene, VERSION if 'beta' in VERSION else t('{version} beta', version=VERSION),
+                     self.close)
         self.friends = FriendsPanel(self, self.SIDE_X, self.GAME_Y, self.SIDE_W, self.ONLINE_Y + 202 - self.GAME_Y)
         self.controls = ControlsPage(self, self.PANEL_X, self.GAME_Y, self.PANEL_W, self.ONLINE_Y + 202 - self.GAME_Y)
         self.debug = DebugPage(self, self.PANEL_X, self.GAME_Y, self.PANEL_W, self.ONLINE_Y + 202 - self.GAME_Y)
@@ -1896,8 +1898,9 @@ class Launcher(tk.Tk):
         scene.tag_bind(self.show_password_link, '<Button-1>', lambda _e: self.toggle_password_shown())
         scene.tag_bind(self.show_password_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
         scene.tag_bind(self.show_password_link, '<Leave>', lambda _e: scene.configure(cursor=''))
-        # Change it (or, from the card, reset it by email on lbppc.com): PasswordCard.
-        self.change_password_link = self.text(right + half - 56, y + 78, t('Change password'),
+        # Change it (or, from the card, reset it by email on lbppc.com): PasswordCard. Hidden until lbppc.com's
+        # server side is deployed (lbppc_signin.password_reset_enabled, LBPPC_PASSWORD_RESET=1).
+        self.change_password_link = self.text(right + half - 56, y + 78, self.change_password_label(),
                                               ('Segoe UI Semibold', 10), theme.hex_colour((200, 225, 150)), 'ne')
         scene.tag_bind(self.change_password_link, '<Button-1>', lambda _e: self.change_password())
         scene.tag_bind(self.change_password_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
@@ -2325,7 +2328,7 @@ class Launcher(tk.Tk):
 
     def change_password(self):
         """The Change password card for the name and password above (they prove the account is yours)."""
-        if self.auth.signed_in or getattr(self, 'card', None):
+        if not lbppc_signin.password_reset_enabled() or self.auth.signed_in or getattr(self, 'card', None):
             return
         self.store()
         name = self.settings['online_name']
@@ -2342,6 +2345,11 @@ class Launcher(tk.Tk):
 
         PasswordCard(self, name, self.settings['password'], done)
 
+    @staticmethod
+    def change_password_label():
+        """'Change password', or nothing while the feature is off (see lbppc_signin.password_reset_enabled)."""
+        return t('Change password') if lbppc_signin.password_reset_enabled() else ''
+
     def save_signin(self, value):
         self.settings['lbppc_signin'] = value
         save_settings(self.settings)
@@ -2356,7 +2364,7 @@ class Launcher(tk.Tk):
         self.signin_button.set_enabled(not signed_in)
         self.scene.itemconfigure(self.signout_link, text=t('Sign out') if signed_in else '')
         # Signed in through lbppc.com there is no password here: it's changed on lbppc.com.
-        self.scene.itemconfigure(self.change_password_link, text='' if signed_in else t('Change password'))
+        self.scene.itemconfigure(self.change_password_link, text='' if signed_in else self.change_password_label())
         if signed_in:
             self.online_name.set(self.auth.username or '')
             self.password.set('')
