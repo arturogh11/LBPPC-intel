@@ -283,19 +283,94 @@ def voice_fallback(game, guid_map):
     return [guid for _, guid in silent]
 
 
+def voice_paths(game, guid_map):
+    """The US copy has the European Portuguese story recordings on disc (gamedata/audio/lbp3/dialogue/languages/
+    portuguese, 1,480 files), but the map's entries for them have no path, size or hash: the Portuguese voice list
+    (dialogue_portuguese.gsub) swaps the English lines for files the game cannot find. Each Portuguese line is the
+    French one's file name in the portuguese folder (both lists swap the same English lines): those entries get that
+    path and the file's size and hash. A line with no Portuguese file there (the character pack's) gets the English
+    one, so it is not silent. Returns the map as the game is to see it (the same entries in the same order) and the
+    offset of its first changed byte, or (guid_map, None). LBPPC_VOICE_PATHS=0 leaves the map as it is."""
+    import os
+    import re
+    if os.environ.get('LBPPC_VOICE_PATHS', '1') == '0':
+        print('Voices: Portuguese recordings left out of the map (LBPPC_VOICE_PATHS=0)')
+        return guid_map, None
+    farcs = {}
+    for name in FARCS:
+        if (game / name).is_file():
+            for e in farc_table(game / name)[2]:
+                farcs[e[:20]] = (name,) + struct.unpack('>II', e[20:])
+    entries, by_guid, by_path = [], {}, {}
+    for fields, path in map_entries(guid_map):
+        guid, = struct.unpack_from('>I', guid_map, fields + 24)
+        by_guid[guid] = len(entries)
+        by_path[path] = guid
+        entries.append((fields - 4 - len(path) - 2, fields, path))
+
+    def text(path):
+        guid = by_path.get(path)
+        if guid is None:
+            return b''
+        _, fields, _ = entries[by_guid[guid]]
+        sha1 = guid_map[fields + 4:fields + 24]
+        if sha1 in farcs:
+            name, offset, size = farcs[sha1]
+            with open(game / name, 'rb') as f:
+                f.seek(offset)
+                return f.read(size)
+        return (game / path.decode('latin-1')).read_bytes() if (game / path.decode('latin-1')).is_file() else b''
+
+    def pairs(data):
+        return dict(zip((int(g) for g in re.findall(rb'From\.guid (\d+)', data)),
+                        (int(g) for g in re.findall(rb'To\.guid (\d+)', data))))
+    french = pairs(text(b'gamedata/audio/dialogue_french.gsub'))
+    portuguese = pairs(text(b'gamedata/audio/dialogue_portuguese.gsub'))
+    changes, found, english = {}, 0, 0
+    for source, target in portuguese.items():
+        if target not in by_guid or source not in by_guid:
+            continue
+        _, fields, path = entries[by_guid[target]]
+        if path or struct.unpack_from('>I', guid_map, fields)[0]:
+            continue  # the map names a file for it already
+        name = b''
+        if source in french and french[source] in by_guid:
+            french_path = entries[by_guid[french[source]]][2]
+            if b'/french/' in french_path:
+                name = french_path.replace(b'/french/', b'/portuguese/')
+        if name and (game / name.decode('latin-1')).is_file():
+            found += 1
+        else:
+            _, english_fields, name = entries[by_guid[source]]
+            if not name or not (game / name.decode('latin-1')).is_file():
+                continue
+            english += 1
+        data = (game / name.decode('latin-1')).read_bytes()
+        changes[by_guid[target]] = (name, struct.pack('>I', len(data)) + hashlib.sha1(data).digest())
+    if not found:
+        print('Voices: no Portuguese recordings to add to the map')
+        return guid_map, None
+    first = min(changes)
+    parts = [guid_map[:entries[first][0]]]
+    for i in range(first, len(entries)):
+        start, fields, path = entries[i]
+        end = fields + 4 + 20 + 4
+        if i in changes:
+            name, size_hash = changes[i]
+            parts.append(struct.pack('>H', len(name)) + name + guid_map[fields - 4:fields] + size_hash +
+                         guid_map[fields + 24:end])
+        else:
+            parts.append(guid_map[start:end])
+    print(f'Voices: {found} Portuguese recordings added to the map ({english} lines with none keep the English one)')
+    return b''.join(parts), entries[first][0]
+
+
 def prepare(game, out):
     out.mkdir(parents=True, exist_ok=True)
     target = out / 'file_edits.bin'
     target.unlink(missing_ok=True)
     guid_map = (game / MAP).read_bytes()
-    # The voice lists the runtime leaves out (out/voice_fallback.txt, run.py passes it on as LBPPC_VOICE_FALLBACK).
     (out / 'voice_fallback.txt').unlink(missing_ok=True)
-    try:
-        silent = voice_fallback(game, guid_map)
-        if silent:
-            (out / 'voice_fallback.txt').write_text(','.join(str(g) for g in silent) + '\n')
-    except Exception as error:  # noqa: BLE001 (the voices stay as they are, the rest goes on)
-        print(f'Voices: every language keeps its own voice list ({type(error).__name__}: {error})')
     try:
         voices = voice_hashes(game, guid_map)
     except Exception as error:  # noqa: BLE001 (the voices stay as they are, the rest goes on)
@@ -306,11 +381,34 @@ def prepare(game, out):
     except Exception as error:  # noqa: BLE001 (the game starts without the button rather than not at all)
         farc_edit, map_patches = None, []
         print(f'Quit Game: not added ({type(error).__name__}: {error})')
+    # The map with the Portuguese recordings' paths: rebuilt from the first entry that changes (the patches
+    # above are written into it; those before it stay patches).
+    patches = sorted(map_patches + voices)
+    shown, first = guid_map, None
+    try:
+        patched = bytearray(guid_map)
+        for where, data in patches:
+            patched[where:where + len(data)] = data
+        shown, first = voice_paths(game, bytes(patched))
+    except Exception as error:  # noqa: BLE001 (the map stays as it was, the rest goes on)
+        shown, first = guid_map, None
+        print(f'Voices: Portuguese recordings left out of the map ({type(error).__name__}: {error})')
+    # The voice lists the runtime leaves out (out/voice_fallback.txt, run.py passes it on as LBPPC_VOICE_FALLBACK),
+    # judged on the map as the game sees it.
+    try:
+        silent = voice_fallback(game, shown)
+        if silent:
+            (out / 'voice_fallback.txt').write_text(','.join(str(g) for g in silent) + '\n')
+    except Exception as error:  # noqa: BLE001 (the voices stay as they are, the rest goes on)
+        print(f'Voices: every language keeps its own voice list ({type(error).__name__}: {error})')
     files = []
     if farc_edit:
         files.append(farc_edit)
-    if map_patches or voices:
-        files.append((MAP, len(guid_map), len(guid_map), b'', sorted(map_patches + voices)))
+    if first is not None:
+        files.append((MAP, len(guid_map), first, shown[first:],
+                      [(where, data) for where, data in patches if where + len(data) <= first]))
+    elif patches:
+        files.append((MAP, len(guid_map), len(guid_map), b'', patches))
     if not files:
         return
     with target.open('wb') as f:
