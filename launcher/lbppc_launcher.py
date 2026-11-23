@@ -3142,6 +3142,12 @@ class FriendsPanel:
     # stale one after about 75 s). Tried again quietly every ALREADY_IN_RETRY_MS for ALREADY_IN_QUIET_S first.
     ALREADY_IN_RETRY_MS = 5000
     ALREADY_IN_QUIET_S = 90
+    # shadNet's answers that trying again cannot change: too many wrong passwords (4), no such account (7), wrong
+    # password (8). The list does not sign in again by itself after one (#80: every quiet retry with the saved wrong
+    # password counted as another wrong one, so the 15-minute lock never ended), only when the account changes, the
+    # game closes or the player adds or removes a friend. Not even after the lock: a saved wrong password would lock
+    # it again.
+    REFUSED_CODES = (4, 7, 8)
     LIST_BG = '#0f1320'  # the panel's colour over the felt
     SECTIONS = (('received', N_('Friend requests'), theme.ORANGE), ('friends', N_('Friends'), theme.GREEN),
                 ('sent', N_('Sent requests'), theme.GREY))
@@ -3152,6 +3158,7 @@ class FriendsPanel:
         self.friends = None
         self.signed_in_as = None
         self.already_in_since = None  # time.monotonic() of the first "signed in already" in a row
+        self.refused = None  # the account shadNet refused (REFUSED_CODES): no quiet sign-ins for it
         self.tabs, self.confirm = [], None
         self.scene.image('panel:friends', theme.panel(w, h, t('Friends')), x, y)
         self.add_name = tk.StringVar()
@@ -3224,7 +3231,7 @@ class FriendsPanel:
     def run(self, action, done_text=None, quiet=False):
         """`action(session)` on a fresh signed-in session, off the window's thread; the list is redrawn after."""
         account = self.account()
-        if self.busy or self.paused or not account:
+        if self.busy or self.paused or not account or (quiet and account == self.refused):
             if not account and action:
                 self.set_status(t('Create an account (Online, on the left) to add friends.'), ERROR)
             return
@@ -3265,12 +3272,16 @@ class FriendsPanel:
                     return
             else:
                 self.already_in_since = None
+            if result.get('code') in self.REFUSED_CODES:
+                self.refused = account
+                self.set_status(result.get('error', t('Signing in failed.')), ERROR)
+                return
             if 'error' in result or 'friends' not in result:
                 self.set_status(result.get('error', t('Signing in failed.')), ERROR)
                 if not self.signed_in_as:  # never signed in yet: tried again shortly, not only at the next refresh
                     self.launcher.after(self.RETRY_MS, lambda: self.signed_in_as or self.run(None, quiet=True))
                 return
-            self.friends, self.signed_in_as = result['friends'], account
+            self.friends, self.signed_in_as, self.refused = result['friends'], account, None
             self.draw()
             if done_text:
                 self.set_status(done_text, GOOD)
