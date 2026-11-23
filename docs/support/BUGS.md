@@ -27,7 +27,7 @@ bug or a support question; the line in quotes can be posted as is), **open** (a 
 | 35 | Mute characters | Spanish dub characters silent | fixed 0.1.6 | B | |
 | 54 | "Registration is not allowed" | Site Discord sign-in for an account made in the launcher | waits for site deploy (Ethan) | B | Fix already in lbppc-site (uncommitted, ships with the next site release). |
 | 63 | Bad performance (Linux, Proton) | 22-26 FPS, stutter | open | A | Perf (game CPU 35-42 ms under Proton). |
-| 72 | Trouble joining pods | "A player failed to load your profile" | needs info + server | B2 | Server (read only, 2026-11-23): the four resources were never on Refresh (0 in its data store and asset table, no upload or filterResources from either player, no user profile field or dependency names them) and **both** players' PCs asked for them (8/6/8/6 404s from two addresses, 20 Nov 03:20-03:23), so neither PC has them: not a failed upload by the host. They are not in the game's own files either (EU copy: 92,653 FARC entries and 6,301 loose files checked). So they are content the game expects the server to hold (official servers hosted DLC and older-game costume content; likely a PS3-era/cross-buy costume item) or a third player's. Refresh 404s overall (20-23 Nov): 6,008 requests for 1,529 resources; 437 of those (1,290 requests, mostly chunk1_001.farc) ARE in the game's own files, so a client fix is possible for those (answer a /r/ 404 from the local FARCs, see "Co-op divergence"). Ask: "What were you both wearing (costume, any DLC or LBP1/LBP2 costume)?" and both send Make a report from 0.1.6. |
+| 72 | Trouble joining pods | "A player failed to load your profile" | needs info + server | B2 | Server (read only, 2026-11-23): the four resources were never on Refresh (0 in its data store and asset table, no upload or filterResources from either player, no user profile field or dependency names them) and **both** players' PCs asked for them (8/6/8/6 404s from two addresses, 20 Nov 03:20-03:23), so neither PC has them: not a failed upload by the host. They are not in the game's own files either (EU copy: 92,653 FARC entries and 6,301 loose files checked). So they are content the game expects the server to hold (official servers hosted DLC and older-game costume content; likely a PS3-era/cross-buy costume item) or a third player's. Refresh 404s overall (20-23 Nov): 6,008 requests for 1,529 resources; 437 of those (1,290 requests, mostly chunk1_001.farc) ARE in the game's own files, answered from the local FARCs since dd2d75b. Ask: "What were you both wearing (costume, any DLC or LBP1/LBP2 costume)?" and both send Make a report from 0.1.6. |
 | 27 | Under Wine (CachyOS) | Crash at guest 0xe04327 (Bink video thread) | fixed earlier, close | B | Red-zone fix (0.1.4) covers 0xe04327. Answer: "That crash was fixed in 0.1.4. Online with Windows players works the same as Windows to Windows." |
 | 67 | Freezes when idle | Game freezes after a minute or two without moving | needs info + open | B | Idle in the pod starts the attract movie; not reproduced here. Ask: "Please press Make a report right after the next freeze (before starting again) and post it, and say where you were (pod, a level, a menu)." Launch for A (see below). |
 | 10 | Crash after first cutscene | 0x00000003; fault at 0xe04327 in BinkAsy2 | fixed earlier, close | B | Red-zone fix 0.1.4 (the same site). |
@@ -143,10 +143,10 @@ LBP3 hashes the players' matrices every 60 world frames and ends the session aft
   finished, 0 with the stored result): the lookups were 53 author names that are not shadNet accounts, asked again
   and again with the blocking call; the request table kept stale results on reused slots and let a second call
   overwrite a finished result. See row #57.
-- Possible client fix found on the way (not done, for Ethan's go-ahead): 437 of the 1,529 resources Refresh answered
-  404 on 20-23 Nov are in the game's own FARCs (mostly chunk1_001.farc), 21% of all 404s. The port's HTTP layer
-  (gpu/bbnet http.cpp) could answer a GET /r/<hash> that the server 404s from the local FARC tables (hash -> file,
-  offset, size; 92,653 entries, 2.6 MB of tables). It would not help #72's four.
+- Client fix done in dd2d75b: 437 of the 1,529 resources Refresh answered 404 on 20-23 Nov are in the game's own
+  FARCs (mostly chunk1_001.farc), 21% of all 404s. A GET /r/<hash> that the server 404s is now answered from the
+  local FARC tables (hash checked; log "Online: served N resources locally"; LBPPC_LOCAL_RESOURCES=0 turns it off).
+  It does not help #72's four. To confirm in a launch: any online session that hits a 404 for one of these.
 
 ## Climbing and terrain hop (#71, #38, #78?, T5, T6)
 
