@@ -439,6 +439,23 @@ static ABI int32_t np_message_local(void) {
     const char *user=getenv("LBPPC_NP_USER"), *shadnet=getenv("BB_SHADNET_NPID");
     return (user && *user) || (shadnet && *shadnet) ? ORBIS_OK : NP_SIGNED_OUT;
 }
+/* sceNpInGameMessageSendData(context, to, data): data is SceNpInGameMessageData, 512 bytes and their size. Dropped as
+ * above; online the log says so (the first 5, then every 100th), to see in co-op logs whether LBP3 sends any (#34,
+ * #49, #72: a player held, or "failed to load your profile"). */
+static ABI int32_t np_message_send(int32_t context,const void *to,const unsigned char *data) {
+    (void)context; (void)to;
+    static int online=-1;
+    static unsigned long sent;
+    if (online<0) { const char *v=getenv("BB_ONLINE"); online=v && v[0]=='1'; }
+    const unsigned long n=__atomic_add_fetch(&sent,1,__ATOMIC_RELAXED);
+    if (online && (n<=5 || n%100==0)) {
+        uint64_t size=0;
+        if (data) memcpy(&size,data+512,sizeof(size));
+        printf("Co-op: in-game message %lu dropped (%llu bytes; there is no PSN to carry it)\n",n,
+               (unsigned long long)(size<=512 ? size : 0));
+    }
+    return np_message_local();
+}
 static ABI int32_t coredump_write(const void *data,uint64_t size) { (void)data; return (int32_t)size; }
 /* Content search (other installed content): nothing besides this game. */
 static ABI int32_t search_index(int64_t *index) { if (index) *index=0; return ORBIS_OK; }
@@ -1087,7 +1104,7 @@ static const RuntimeExport exports[]={
     {"sceNpCommerceHidePsStoreIcon",ok_void},
     {"sceNpInGameMessageInitialize",np_new_id}, {"sceNpInGameMessageTerminate",ok_void},
     {"sceNpInGameMessageCreateHandle",np_new_id}, {"sceNpInGameMessageDeleteHandle",ok_void},
-    {"sceNpInGameMessagePrepare",np_message_local}, {"sceNpInGameMessageSendData",np_message_local},
+    {"sceNpInGameMessagePrepare",np_message_local}, {"sceNpInGameMessageSendData",np_message_send},
     {"sceCoredumpWriteUserData",coredump_write},
     {"sceGameCustomDataDialogInitialize",ok_void}, {"sceGameCustomDataDialogTerminate",ok_void},
     {"sceGameCustomDataDialogOpen",custom_dialog_open}, {"sceGameCustomDataDialogClose",ok_void},
