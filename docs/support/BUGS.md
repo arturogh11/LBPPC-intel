@@ -117,6 +117,12 @@ LBP3 hashes the players' matrices every 60 world frames and ends the session aft
   player's data) while the other PC already plays. Something local decides when play starts: loading time, a
   resource the other PC has not got (#72 "A player failed to load your profile": costume resources 404 on the
   server), or wall-clock time. Needs the two-PC run below (L2) to find which.
+- The same picture from the other side: in the 15 Nov #34 log our world had **1 player** at the first difference
+  while the other PC had 2 (the friend never added here), and in the 22 Nov Intel log player 1 stands at the spawn
+  point (-3.2 48.5, an untouched matrix) while player 0 plays. In #72 the game asked Refresh for four resources
+  (/r/032cf872…, af9b9193…, cbb5b000…, dac88501…) and got 404 each time, then "A player failed to load your
+  profile". Next step (server, read-only, for Ethan or a server worker): does Refresh ever receive an upload or a
+  filterResources call for a player's costume/profile resources, and are those four hashes anywhere in its store?
 - #57 (EU copy) also shows the game asking shadNet to look up the same two online names about 3,700 times
   (sceNpLookupNpId, each with sceNpPollAsync 0x20000001 answering 0x80550006). sceNpPollAsync never reports the
   request finished (gpu/bbnet/vendor/shadps4/core/libraries/np/np_manager.cpp:441 returns OK with the stored
