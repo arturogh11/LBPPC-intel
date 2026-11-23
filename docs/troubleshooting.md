@@ -107,5 +107,8 @@ larger.
 - **Quitting:** the pause menu has **Quit Game**; press it twice. It waits for a save in progress to finish.
 - **Display: Borderless.** In windowed mode at your screen's own size, Windows shrinks the window
   slightly and the picture is scaled down.
+- **Tilting Sackboy's head with a DualShock 4 or DualSense:** tilt the controller, as on the PS4; the Controls page's
+  Tilt rows are for keys and pads without motion sensors. If tilting does nothing, Steam Input is hiding the
+  controller's sensors: turn Steam Input off for it (or close Steam) and start the game again.
 - **The first time you see something new** the game may hitch briefly while its shaders are built;
   the next time they come from the cache.
