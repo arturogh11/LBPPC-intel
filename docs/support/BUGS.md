@@ -14,7 +14,7 @@ bug or a support question; the line in quotes can be posted as is), **open** (a 
 |---|---|---|---|---|---|
 | 84 | no eboot | Set up says "No eboot.bin in this folder"; the folder is `LBP3 RIPPED-20261123T223529Z-1-001/...`, the name Google Drive gives part 1 of a download it split into several zips | fixed (052d5b9) + answer | B | Set up now names the split Google Drive part. (The screenshot's "are never change" is "changed" in the code since 0.1.1; the last letter is probably cut off in the player's small window. Not changed.) Answer: "Google Drive split that download into several zips (…-001, …-002, …). Extract all of them into the same folder, then choose the CUSA00473 folder that has eboot.bin in it." |
 | 80 | Made an account and can't sign in | Wrong password at sign-up; the launcher keeps signing in with the saved wrong password, so the lock-out ("Too many wrong passwords") never ends; site "Sign in with Discord" says "Registration is not allowed" | launcher fixed (53a08b3) + waits for Ethan (password reset, #54 site fix) | B | The friends list no longer signs in again by itself after a wrong password / no account / lock-out, so the lock ends. Account 907 is not deleted (decision). Answer: "Your account's password isn't the one you typed when you made it (a typo). We're adding a password reset; until then, make a new account with another name and use Show to check the password before you press Create." |
-| 34 | Diverging on join | "Connection has diverged" as soon as they join each other | open | B | 22 Nov pair: the AMD PC ran 0.1.5 without exact math ("Exact math: no memory near the image after 0 sites"), which alone diverges AMD vs Intel; 0.1.6 has the patch-memory fix (pool, or a clear stop). The 15 Nov pair diverged with exact math on both: cause still open (see "Co-op divergence" below). Then ask both for 0.1.6 reports. |
+| 34 | Diverging on join | "Connection has diverged" as soon as they join each other | open | B | 22 Nov pair: the AMD PC ran 0.1.5 without exact math ("Exact math: no memory near the image after 0 sites"), which alone diverges AMD vs Intel; 0.1.6 has the patch-memory fix (pool, or a clear stop). The 15 Nov pair diverged with exact math on both: cause still open (see "Co-op divergence" below; the 15 Nov reporter was the guest on the relay and never added the friend). Then ask both for 0.1.6 reports. |
 | 43 | Particle effects (strong wind) | Fire, gas, bubbles blown sideways | open | A | GPU wind volume (A). |
 | 76 | Visible culling | Pop-in | fixed 0.1.6 (8 ms wait), A checks | A | |
 | 82 | bug screen | Red/green picture (= #68) | open | A | |
@@ -27,7 +27,7 @@ bug or a support question; the line in quotes can be posted as is), **open** (a 
 | 35 | Mute characters | Spanish dub characters silent | fixed 0.1.6 | B | |
 | 54 | "Registration is not allowed" | Site Discord sign-in for an account made in the launcher | waits for site deploy (Ethan) | B | Fix already in lbppc-site (uncommitted, ships with the next site release). |
 | 63 | Bad performance (Linux, Proton) | 22-26 FPS, stutter | open | A | Perf (game CPU 35-42 ms under Proton). |
-| 72 | Trouble joining pods | "A player failed to load your profile" | needs info + server | B | Earlier finding: the profile's resources are 404 on the server (never uploaded by the host). Ask: "What were you both wearing (costume, any DLC costume or sticker)? Please both send Make a report right after it happens." |
+| 72 | Trouble joining pods | "A player failed to load your profile" | needs info + server | B2 | Server (read only, 2026-11-23): the four resources were never on Refresh (0 in its data store and asset table, no upload or filterResources from either player, no user profile field or dependency names them) and **both** players' PCs asked for them (8/6/8/6 404s from two addresses, 20 Nov 03:20-03:23), so neither PC has them: not a failed upload by the host. They are not in the game's own files either (EU copy: 92,653 FARC entries and 6,301 loose files checked). So they are content the game expects the server to hold (official servers hosted DLC and older-game costume content; likely a PS3-era/cross-buy costume item) or a third player's. Refresh 404s overall (20-23 Nov): 6,008 requests for 1,529 resources; 437 of those (1,290 requests, mostly chunk1_001.farc) ARE in the game's own files, so a client fix is possible for those (answer a /r/ 404 from the local FARCs, see "Co-op divergence"). Ask: "What were you both wearing (costume, any DLC or LBP1/LBP2 costume)?" and both send Make a report from 0.1.6. |
 | 27 | Under Wine (CachyOS) | Crash at guest 0xe04327 (Bink video thread) | fixed earlier, close | B | Red-zone fix (0.1.4) covers 0xe04327. Answer: "That crash was fixed in 0.1.4. Online with Windows players works the same as Windows to Windows." |
 | 67 | Freezes when idle | Game freezes after a minute or two without moving | needs info + open | B | Idle in the pod starts the attract movie; not reproduced here. Ask: "Please press Make a report right after the next freeze (before starting again) and post it, and say where you were (pod, a level, a menu)." Launch for A (see below). |
 | 10 | Crash after first cutscene | 0x00000003; fault at 0xe04327 in BinkAsy2 | fixed earlier, close | B | Red-zone fix 0.1.4 (the same site). |
@@ -38,7 +38,7 @@ bug or a support question; the line in quotes can be posted as is), **open** (a 
 | 51 | Game won't install | File check errors | fixed 0.1.6 (clearer file check) | B | Answer: "0.1.6 names exactly which file is wrong and what to do. An update package merged with DLC can break the 1.28 eboot.bin: use a plain 1.28 update." |
 | 46 | Random glitch from DLC | Broken picture after a resolution change | open | A | (#68 family) |
 | 64 | Email not verified in game | Can't heart levels | waits for site deploy (Ethan) | B | syncVerifiedEmail fix is in lbppc-site, uncommitted. |
-| 57 | Online crash | Back in the pod after a level: error; the friend doesn't spawn | open | B | Logs: "Sync: DIFFERENCE 1-3" (divergence kicks), same family as #34; plus 3,700 repeated NpLookup calls returning 0x80550006. |
+| 57 | Online crash | Back in the pod after a level: error; the friend doesn't spawn | open (NP part fixed) | B2 | The error is the co-op hold (#34 family): the friend joined at world frame 219540, then this PC's world hash stayed 50f81064 for 4 checks while the friend's moved, and the session ended. The NP part, fixed in 03a1b34: the 3,772 lookups were LBP3 asking again and again for 53 author names that are not shadNet accounts (Refresh's "!name" imported players, not even valid online IDs), each a blocking round trip on the game thread; now answered at once / from memory. The 1,333 polls answering 0x80550006 (signed out) came after the session ended; which call gave it is not in the 0.1.5 log (debug level), 0.1.6+ logs "<call> for user N answered 0x80550006". |
 | 62 | FPS drop at ocean level | | open | A | perf |
 | 60 | Already signed in after losing connection | Sign-in stuck | fixed 0.1.6 (90 s retry) | B | |
 | 61 | Attract-o-gel performance | | open | A | perf |
@@ -63,7 +63,7 @@ bug or a support question; the line in quotes can be posted as is), **open** (a 
 | 30 | Low-end PC | Crash after the boot cutscene, low FPS | answer | A | "Send a report (Make a report in the launcher) after the crash; lower Resolution in the launcher. The renderer rework will make it faster." |
 | 18 | LBP2 content locked in pause menu | | fixed earlier, close | B | Ethan: fixed. |
 | 13 | 0x00000017 | | fixed earlier, close | A | 0.1.4 |
-| 7 | Soft lock back in pod with a friend | "Connection has diverged", then spectator | open | B | Co-op divergence family (#34); both had exact math (0.1.2 logs). |
+| 7 | Soft lock back in pod with a friend | "Connection has diverged", then spectator | open | B2 | Co-op divergence family (#34); both had exact math (0.1.2 logs). The held PC (B) was the guest on the relay; its whole world stopped stepping at 219540 while A played (see "Co-op divergence"). Per-peer packet log in bccf966; needs L2 (b). |
 | 3 | Soft lock in cutscenes | | fixed earlier, close (unconfirmed) | B | Ethan: fixed in 0.1.4. |
 | 48 | Crashes on boot (Arc 130V) | Log has 2 lines only (0.1.4): the game ended before the GPU started | needs info | B | Ask: "Please try 0.1.6 and send Make a report: the log now ends with 'Game exited with ...'." |
 | 44 | Saves | | answer | B | "Only PS4 saves can be imported: copy the save from your PS4 (decrypted), then Import save in the launcher; you can choose the save folder or the 00000001 folder inside it." |
@@ -121,12 +121,32 @@ LBP3 hashes the players' matrices every 60 world frames and ends the session aft
   while the other PC had 2 (the friend never added here), and in the 22 Nov Intel log player 1 stands at the spawn
   point (-3.2 48.5, an untouched matrix) while player 0 plays. In #72 the game asked Refresh for four resources
   (/r/032cf872…, af9b9193…, cbb5b000…, dac88501…) and got 404 each time, then "A player failed to load your
-  profile". Next step (server, read-only, for Ethan or a server worker): does Refresh ever receive an upload or a
-  filterResources call for a player's costume/profile resources, and are those four hashes anywhere in its store?
-- #57 (EU copy) also shows the game asking shadNet to look up the same two online names about 3,700 times
-  (sceNpLookupNpId, each with sceNpPollAsync 0x20000001 answering 0x80550006). sceNpPollAsync never reports the
-  request finished (gpu/bbnet/vendor/shadps4/core/libraries/np/np_manager.cpp:441 returns OK with the stored
-  result every time and never moves the request to Ready): for A or whoever owns gpu/bbnet.
+  profile". Server answer (B2, 23 Nov): see row #72 (never on the server, both PCs asked, not in the game files).
+- 2026-11-23 (B2), what the logs add:
+  - It is the **whole world** that stops on the held PC, not only the players: the world hash is identical at
+    every check (#7 PC B: b48b05b3 at 219540-219720; #57: 50f81064 at 219600-219780), while the check counter goes
+    on. Its own player stops too (#57: player 0 at 26.27 -477.67 from 219540). That is LBP3 not stepping its world
+    (lockstep: it waits for the other player's data for the next frame), not a different result.
+  - Sync reports keep arriving on the held PC both ways (each PC gets the other's hash and its own back), so the
+    connection is up; what stops is the other player's step data, or the game decides it is not playing yet.
+  - The held side was the one on the **relay** in both pairs with logs of that side: #7 PC B ("No answer from peer:
+    connecting through the relay", guest, held) vs PC A direct (host, plays); 15 Nov #34 reporter on the relay, the
+    friend never added. #57 and #72 reporters were direct, but the receiving side of a relay never logged it, so the
+    friend may have been relayed. All held cases are right after a level load into the pod (219420-219540 are the
+    pod's first world frames).
+  - Not explained by the relay code as read (server and client): it forwards any size, in order, both ways, and
+    the receiver answers through the relay once a relayed packet arrives. Packet counts are needed: bccf966 logs per
+    peer every 10 s: sent/received/relayed/largest/queued for the game/dropped, "NOTHING RECEIVED in 10 s", and
+    "its packets come through the relay". With L2 this separates "packets stop arriving", "arrive but are dropped"
+    and "arrive and LBP3 still waits".
+- #57 (EU copy) NP part, fixed in 03a1b34 (was: "sceNpPollAsync never reports the request finished"; it did report
+  finished, 0 with the stored result): the lookups were 53 author names that are not shadNet accounts, asked again
+  and again with the blocking call; the request table kept stale results on reused slots and let a second call
+  overwrite a finished result. See row #57.
+- Possible client fix found on the way (not done, for Ethan's go-ahead): 437 of the 1,529 resources Refresh answered
+  404 on 20-23 Nov are in the game's own FARCs (mostly chunk1_001.farc), 21% of all 404s. The port's HTTP layer
+  (gpu/bbnet http.cpp) could answer a GET /r/<hash> that the server 404s from the local FARC tables (hash -> file,
+  offset, size; 92,653 entries, 2.6 MB of tables). It would not help #72's four.
 
 ## Climbing and terrain hop (#71, #38, #78?, T5, T6)
 
@@ -170,12 +190,18 @@ launch L6 with two pads.
   recording shows a teleport or a hop; for each, the Pos line of that step (ms column: a step of 60+ ms?). Result:
   teleports with no JUMP -> drawing (A); JUMP lines -> simulation (B, send me the Pos lines). Same with
   `LBPPC_PIPELINE_WAIT_MS=0` once.
-- **L2 co-op (two PCs, needs Ethan and one more player)** (#34, #7, #57, #49, #72). Both on 0.1.6 with
-  `LBPPC_POS_LOG=1` (also logs the network messages online) and `LBPPC_DIVERGE_KICK=0` (keeps playing after a
-  difference). Host in the pod, guest joins, play the first story level together, back to the pod, then a
-  community level. Measure: the first "Sync: DIFFERENCE" on each PC, and the Pos lines of both PCs for 200 steps
-  before it: which PC's players stand still while the other's move, and what each PC logged in those steps
-  (HTTP requests and their status, "failed to load", loading lines).
+- **L2 co-op (two PCs, needs Ethan and one more player)** (#34, #7, #57, #49, #72). Both on a build with
+  03a1b34 + bccf966 (support-fixes; out/gpu-c/LBPPC-Game.exe is built), exact math on both (log line "Exact math:"
+  with sites placed), switches `LBPPC_POS_LOG=1` and `LBPPC_DIVERGE_KICK=0` (keeps playing after a difference).
+  Run it twice: (a) both direct; (b) the guest forced onto the relay: guest PC blocks inbound UDP to the game
+  (Windows firewall rule "block inbound UDP for LBPPC-Game.exe", removed afterwards), which is the #7 situation
+  ("No answer from peer: connecting through the relay" on the guest). Route each time: host in the pod, guest
+  joins (wait 30 s), play the first story level together to its first checkpoint, back to the pod (this is where
+  #7/#57 held), wait 60 s in the pod moving both players, then a community level. Measure on both PCs: the first
+  "Sync: DIFFERENCE" (if any) and, for the 30 s before it: the "Online: peer" lines (does the held PC's
+  received/queued count keep rising, any "NOTHING RECEIVED", dropped counts, relayed counts on each side), the Pos
+  lines (which PC's players stop), "<call> for user N answered" lines, and HTTP /r/ 404s. Pass: no difference in
+  (a) and (b); if (b) holds and (a) does not, the relay path is the cause (B2 takes it).
 - **L3 idle freeze (#67).** Pod, do nothing for 5 minutes (the attract movie starts after about 2), then press a
   button. Measure: does the picture freeze; last 50 log lines; Threads: line at the freeze.
 - **L4 Shark Survival (#4).** Community level "LittleBig Fun Shark Survival [LBP2]" by Latin_Player_20 (online
