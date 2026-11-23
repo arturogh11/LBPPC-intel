@@ -216,6 +216,49 @@ void runtime_file_configure(const char *app0,const char *user) {
         runtime_file_mount(guest,path);
     }
 }
+/* lbppc (#52): the PS4 finds game files whatever their capital letters (/app0/Chunk1_001.farc is chunk1_001.farc);
+ * Linux file systems tell them apart, and some extraction tools change them. A game file path that doesn't exist as
+ * written is looked up again one part at a time, each part that isn't there replaced by the directory entry that
+ * differs from it only in case (the same length, so in place). The first `keep` bytes (the mount's host folder) are
+ * left as they are. Returns 1 when the path exists afterwards; on Windows (no case) 0 without looking. */
+#ifdef _WIN32
+static int fold_case(char *path,size_t keep) { (void)path; (void)keep; return 0; }
+#else
+#include <strings.h>
+static int fold_case(char *path,size_t keep) {
+    size_t n=strlen(path);
+    if (keep>n) return 0;
+    HostStat s;
+    for (size_t at=keep;at<n;) {
+        while (path[at]=='/') ++at;
+        if (at>=n) break;
+        size_t end=at;
+        while (end<n && path[end]!='/') ++end;
+        const char saved=path[end];
+        path[end]=0;
+        int found=!host_stat(path,&s);
+        if (!found) {
+            /* the parent: everything before this part */
+            char parent[1024];
+            if (at>=sizeof(parent)) { path[end]=saved; return 0; }
+            memcpy(parent,path,at); parent[at]=0;
+            if (!at) snprintf(parent,sizeof(parent),".");
+            DIR *dir=opendir(parent);
+            struct dirent *entry;
+            while (dir && !found && (entry=readdir(dir)))
+                if (strlen(entry->d_name)==end-at && !strcasecmp(entry->d_name,path+at)) {
+                    memcpy(path+at,entry->d_name,end-at);
+                    found=1;
+                }
+            if (dir) closedir(dir);
+        }
+        path[end]=saved;
+        if (!found) return 0;
+        at=end;
+    }
+    return !host_stat(path,&s);
+}
+#endif
 /* Resolve a guest path to a host path; returns 0 or a host errno. */
 static int translate_path(const char *guest,char *out,size_t size,int overlay) {
     if (!guest || !*guest) return ENOENT;
@@ -231,14 +274,26 @@ static int translate_path(const char *guest,char *out,size_t size,int overlay) {
         if (!strncmp(buffer,mounts[i].guest,n) && (buffer[n]=='/' || !buffer[n]) && n>best) { best=n; m=&mounts[i]; }
     }
     int result=0, app0=0;
+    size_t host_length=0;
     if (!m) result=ENOENT;
     else if ((size_t)snprintf(out,size,"%s%s",m->host,buffer+best)>=size) result=ENAMETOOLONG;
-    else app0=!strcmp(m->guest,"/app0") || !strcmp(m->guest,"/hostapp");
+    else {
+        app0=!strcmp(m->guest,"/app0") || !strcmp(m->guest,"/hostapp");
+        host_length=strlen(m->host);
+    }
     pthread_mutex_unlock(&lock);
+    int found=0;
     if (!result && app0 && overlay && update_root[0]) {
         char candidate[1024]; HostStat file;
         if ((size_t)snprintf(candidate,sizeof(candidate),"%s%s",update_root,buffer+best)<sizeof(candidate) &&
-            !host_stat(candidate,&file) && (size_t)snprintf(out,size,"%s",candidate)>=size) result=ENAMETOOLONG;
+            (!host_stat(candidate,&file) || fold_case(candidate,strlen(update_root)))) {
+            found=1;
+            if ((size_t)snprintf(out,size,"%s",candidate)>=size) result=ENAMETOOLONG;
+        }
+    }
+    if (!result && app0 && !found) {
+        HostStat file;
+        if (host_stat(out,&file)) fold_case(out,host_length);
     }
     if (!result && strstr(out,"/dvdroot_ps4/")) {
         const char *language=getenv("BB_LANGUAGE");
