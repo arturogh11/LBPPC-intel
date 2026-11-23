@@ -335,6 +335,13 @@ if (WIN32)
         ${BB_RUNTIME} ../src/compat_win.c ../tests/test_probe_stubs.c)
     target_include_directories(object-motion-cache-test PRIVATE .. ../src shim shadps4 third_party/gcn/include)
     target_link_libraries(object-motion-cache-test PRIVATE bbgpu atrac9 onecore bcrypt ws2_32 -pthread)
+    # lbppc (#66/#53): the driver compiler fault guard (GuardedCompile) and Windows sleeps (#63).
+    add_executable(driver-fault-guard-test EXCLUDE_FROM_ALL ../tests/test_driver_fault_guard.cpp
+        shim/bbport_write_log.cpp ../src/compat_win.c)
+    target_include_directories(driver-fault-guard-test PRIVATE ../src shim)
+    target_compile_options(driver-fault-guard-test PRIVATE -UNDEBUG
+        $<$<COMPILE_LANGUAGE:CXX>:-include ${CMAKE_CURRENT_SOURCE_DIR}/shim/bb_win_compat.h>)
+    target_link_libraries(driver-fault-guard-test PRIVATE bcrypt -pthread)
     # The PS4 range (64 GiB - 1 TiB) must stay free: no high-entropy ASLR for heaps and stacks.
     # The guest main thread runs on the process stack: 16 MiB, committed (no stack probes).
     target_link_options(LBPPC-Game PRIVATE -Wl,--disable-high-entropy-va "SHELL:-Xlinker --stack -Xlinker 16777216,16777216")

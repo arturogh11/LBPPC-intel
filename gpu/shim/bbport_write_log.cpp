@@ -15,6 +15,10 @@
 #include <unistd.h>
 #endif
 #include <x86intrin.h>
+#include "bbport_toggles.h"
+#ifdef _WIN32
+extern "C" __thread sigjmp_buf* runtime_driver_fault_recover; // src/runtime_memory.c, probe.c's handler
+#endif
 
 namespace BbWriteLog {
 namespace {
@@ -225,6 +229,38 @@ void End(int slot) {
     }
     slots[slot].filled.store(false, std::memory_order_relaxed);
     slots[slot].taken.store(false, std::memory_order_release);
+}
+
+namespace {
+std::atomic<unsigned> compiler_faults{0};
+}
+
+bool GuardedCompile(void (*fn)(void*), void* ctx) {
+#ifdef _WIN32
+    static const bool on = [] {
+        const char* guard = std::getenv("LBPPC_DRIVER_FAULT_GUARD");
+        return !(guard && guard[0] == '0');
+    }();
+    if (on) {
+        // No unwinding: the driver's frames are dropped where they are (bb_longjmp).
+        sigjmp_buf recover;
+        if (bb_setjmp(recover)) {
+            runtime_driver_fault_recover = nullptr;
+            compiler_faults.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+        runtime_driver_fault_recover = &recover;
+        fn(ctx);
+        runtime_driver_fault_recover = nullptr;
+        return false;
+    }
+#endif
+    fn(ctx);
+    return false;
+}
+
+unsigned CompilerFaults() {
+    return compiler_faults.load(std::memory_order_relaxed);
 }
 } // namespace BbCompileLog
 

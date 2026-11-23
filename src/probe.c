@@ -1928,6 +1928,9 @@ static DWORD WINAPI thread_load_monitor(LPVOID arg) {
     size_t last_count=0;
     uint64_t last_tsc=0;
     const DWORD self=GetCurrentProcessId();
+    const int wine=compat_wine_version()!=NULL;
+    extern uint64_t runtime_tsc_frequency(void);
+    const uint64_t tsc_hz=runtime_tsc_frequency();
     for (;;) {
         Sleep(5000);
         HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
@@ -1943,7 +1946,17 @@ static DWORD WINAPI thread_load_monitor(LPVOID arg) {
             HANDLE thread=OpenThread(THREAD_QUERY_LIMITED_INFORMATION,FALSE,entry.th32ThreadID);
             if (!thread) continue;
             ULONG64 cycles=0;
-            QueryThreadCycleTime(thread,&cycles);
+            /* Wine/Proton has no thread cycle counts (every thread read 0%, #63): there the thread's CPU time,
+             * in the counter's units. */
+            if (!QueryThreadCycleTime(thread,&cycles) || (!cycles && wine)) {
+                FILETIME created,ended,kernel,user;
+                cycles=0;
+                if (GetThreadTimes(thread,&created,&ended,&kernel,&user)) {
+                    const uint64_t t100=(((uint64_t)kernel.dwHighDateTime<<32)|kernel.dwLowDateTime)+
+                                        (((uint64_t)user.dwHighDateTime<<32)|user.dwLowDateTime);
+                    cycles=(ULONG64)((double)t100*(double)tsc_hz/1.0e7);
+                }
+            }
             uint64_t before=cycles;
             for (size_t i=0;i<last_count;++i) if (last[i].tid==entry.th32ThreadID) { before=last[i].cycles; break; }
             next[count]=(ThreadCycles){entry.th32ThreadID,cycles};
@@ -2559,6 +2572,24 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
             DWORD written;
             if (n>0) WriteFile(GetStdHandle(STD_ERROR_HANDLE),line,(DWORD)n,&written,NULL);
         }
+        /* lbppc (#66/#53): an access violation in the driver's shader compiler (Intel igc64.dll on HD 620/630,
+         * drivers 101.2140/101.2145) while it builds one pipeline: the build is abandoned at its recovery point
+         * (gpu/shim/bbport_write_log.cpp) and that pipeline's draws are skipped, instead of ending the game. Only
+         * igc64.dll, whose own code does not handle its faults; LBPPC_DRIVER_FAULT_GUARD=any also takes any other
+         * module's fault during a build (tests), =0 turns the guard off (the build site does not set the point). */
+        if (code==EXCEPTION_ACCESS_VIOLATION && runtime_driver_fault_recover && module) {
+            static int any=-1;
+            if (any<0) { const char *g=getenv("LBPPC_DRIVER_FAULT_GUARD"); any=g && !strcmp(g,"any"); }
+            if (any || module==GetModuleHandleA("igc64.dll")) {
+                static const char text[]="Driver compiler fault: the pipeline being built is left out (its draws are skipped)\n";
+                DWORD written;
+                WriteFile(GetStdHandle(STD_ERROR_HANDLE),text,(DWORD)(sizeof(text)-1),&written,NULL);
+                unsigned long long *buffer=*runtime_driver_fault_recover;
+                runtime_driver_fault_recover=NULL;
+                compat_resume_at(info->ContextRecord,buffer);
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+        }
     }
     /* BB_STRICT_HANDLES=1: a closed or invalid handle used anywhere is reported (diagnostics). */
     if (code==0xC0000008 /* STATUS_INVALID_HANDLE */) return fatal_exception(info);
@@ -2999,6 +3030,18 @@ int main(int argc, char **argv) {
     SYSTEM_INFO system_info; GetSystemInfo(&system_info); page_size = system_info.dwPageSize;
     AddVectoredExceptionHandler(1, vectored_fault);
     SetUnhandledExceptionFilter(unhandled_fault);
+    {   /* lbppc (#63): under Wine/Proton, which Wine and which wait mechanism (fsync/esync/ntsync are set by Proton). */
+        const char *wine=compat_wine_version();
+        if (wine) {
+            const char *sleep_off=getenv("LBPPC_WINE_SLEEP");
+            const char *fsync=getenv("WINEFSYNC"), *esync=getenv("WINEESYNC"), *ntsync=getenv("WINENTSYNC");
+            const char *no_fsync=getenv("PROTON_NO_FSYNC"), *no_esync=getenv("PROTON_NO_ESYNC"), *no_ntsync=getenv("PROTON_NO_NTSYNC");
+            printf("Wine: %s; sleeps %s; WINEFSYNC=%s WINEESYNC=%s WINENTSYNC=%s PROTON_NO_FSYNC=%s PROTON_NO_ESYNC=%s PROTON_NO_NTSYNC=%s\n",
+                   wine,sleep_off && sleep_off[0]=='0' ? "on the waitable timer (LBPPC_WINE_SLEEP=0)" : "in the process (NtDelayExecution)",
+                   fsync ? fsync : "-",esync ? esync : "-",ntsync ? ntsync : "-",
+                   no_fsync ? no_fsync : "-",no_esync ? no_esync : "-",no_ntsync ? no_ntsync : "-");
+        }
+    }
     if (getenv("BB_STRICT_HANDLES")) {
         PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY strict={0};
         strict.RaiseExceptionOnInvalidHandleReference=1;

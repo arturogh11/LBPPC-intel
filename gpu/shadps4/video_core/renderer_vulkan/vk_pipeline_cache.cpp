@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include "bbport_write_log.h"
 #include <bit>
 #include <cstdio>
 #include <chrono>
@@ -696,7 +697,9 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     // made again once, from this draw's state (no longer in the background builds' list).
     if (const auto found = graphics_pipelines.find(sel.graphics_key);
         found != graphics_pipelines.end() &&
-        (!found->second || (found->second->IsBuilt() && !found->second->IsValid()))) {
+        (!found->second || (found->second->IsBuilt() && !found->second->IsValid() &&
+                            // lbppc (#66/#53): a build the driver's compiler crashed in is not tried again
+                            found->second->build_result != BbCompileLog::kCompilerFault))) {
         const u64 key_hash = std::hash<GraphicsPipelineKey>{}(sel.graphics_key);
         const auto* stale = found->second.get();
         if (!std::ranges::any_of(async_builds, [&](const AsyncBuild& b) { return b.pipeline == stale; }) &&

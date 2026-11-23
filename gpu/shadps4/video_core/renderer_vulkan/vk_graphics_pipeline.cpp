@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cstdio>
 #include <utility>
 #include <boost/container/small_vector.hpp>
 
@@ -454,10 +455,27 @@ void GraphicsPipeline::Build(vk::PipelineCache pipeline_cache, const Serializati
 
     // lbppc: named in the log if the driver's compiler crashes during this call (BbCompileLog).
     const int compile_slot = BbCompileLog::Begin("graphics", debug_str.c_str());
-    auto [pipeline_result, pipe] =
-        device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+    // lbppc (#66/#53): a fault inside the driver's compiler (Intel igc64.dll) abandons this build
+    // (BbCompileLog::GuardedCompile); the pipeline stays empty and its draws are skipped.
+    vk::Result pipeline_result = vk::Result::eErrorUnknown;
+    vk::UniquePipeline pipe;
+    auto build = [&] {
+        auto [result, made] = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+        pipeline_result = result;
+        pipe = std::move(made);
+    };
+    const bool compiler_fault = BbCompileLog::GuardedCompile(
+        [](void* f) { (*static_cast<decltype(build)*>(f))(); }, &build);
     BbCompileLog::End(compile_slot);
     build_ran = true;
+    if (compiler_fault) {
+        build_result = BbCompileLog::kCompilerFault;
+        std::printf("GPU: the driver's shader compiler crashed building graphics pipeline %s; "
+                    "its draws are skipped (LBPPC_DRIVER_FAULT_GUARD=0: crash instead)\n",
+                    debug_str.c_str());
+        std::fflush(stdout);
+        return;
+    }
     build_result = int(pipeline_result);
     // bbport: a driver that cannot build one pipeline (ErrorUnknown on some AMD drivers) stopped
     // the game here; the pipeline stays empty instead and the draws that use it are skipped.

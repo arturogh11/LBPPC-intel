@@ -13,6 +13,10 @@ typedef bb_jmp_buf sigjmp_buf;
 #endif
 /* Recovery point for speculative guest memory reads on this thread (probe.c fault handler). */
 extern __thread sigjmp_buf *runtime_fault_recover;
+/* Recovery point around a driver shader compile on this thread (gpu/shim/bbport_write_log.cpp): an access
+ * violation inside the driver's shader compiler (Intel igc64.dll, #66/#53) jumps back to it, and that one
+ * pipeline is left unbuilt, instead of ending the game. Windows only; LBPPC_DRIVER_FAULT_GUARD=0 off. */
+extern __thread sigjmp_buf *runtime_driver_fault_recover;
 /* Restarts the game (in-game settings menu, render resolution change). */
 void runtime_restart(void);
 int runtime_savedata_mounted(void);
