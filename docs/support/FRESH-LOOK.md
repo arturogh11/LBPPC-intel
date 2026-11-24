@@ -234,6 +234,60 @@ accessor once with its guest stack, prints "Trap range mean"; GPU-written pages 
 LBPPC_BUFFER_RANGE=addr:size (GPU buffer/image bindings over a range, by program, slot and address), BB_HOOK_XMM=1
 (xmm0-3 at a hook), BB_WATCH_STACK=n (n stack entries plus the rbp chain). Test switch: LBPPC_FLUID_A_ZERO=1.
 
+## Results (A7, 2026-11-24, RTX 4090, movie route a5w.plan; logs out/runs/a7*)
+
+**The "Particle wind" measure of A5/A6 was wrong.** A write trap on one draw's position stream (LBPPC_PARTICLE_TRAP)
+showed that all particle draws take their vertices from one 65534-record, 48-byte vertex ring, with a new base for
+each draw. They are non-indexed quad lists of 4 (d0f4, 99c8), 43 (7f9b) or 160 (7158) vertices per draw. The measure
+read 512 slots from the base, so 350-508 of every 512 slots belonged to whatever came next in the ring (other draws,
+UI quads written by the eboot's immediate-mode emitter 0x410750). Fixed: only the draw's own vertices are read
+(num_indices), and slots are paired over the count both frames have. Mean abs drift per frame fell from about 500 to
+about 30. **Void:** every particle verdict in A5 and A6 (E1, E2, E4, E5, E7, E8 particle columns, and "the steadiest
+key 7f9b gives -9/-17"). **Still valid:** the wind grid numbers, E6 (reader spu.prx +0xc7c0), the source of a (A6),
+the MXCSR census and G3.
+
+Fixed measure, frames 301-1200 (windows 3-8), mean of window means x/y/z per frame:
+| Run | Switch | key 7158 (40 particles a draw) | key 7f9b | all draws |
+|---|---|---|---|---|
+| a7b1 / a7b2 | base | +10.6/-12.8/-0.5, +16.5/-11.6/-0.8 | -4.0/+0.7/+2.7, +0.9/+3.7/+1.4 | +3.3/-2.4/+0.5, +4.5/-1.6/+0.2 |
+| a7f1 | LBPPC_FLUID_A=1.0 (grid y +1.0006/+1.0003 in a7f1g, base -0.1237) | -7.6/-10.2/-1.0 | +10.7/+3.5/+2.2 | +0.1/-1.0/+0.3 |
+| a7mx | LBPPC_GUEST_MXCSR=9fc0 | +8.7/-11.3/+0.5 | +6.2/+1.4/+1.9 | +4.0/-1.8/+0.5 |
+| a7t05 / a7t2 | LBPPC_TIME_SCALE=0.5 / 2 | +1.9/-12.0/-0.3, -1.8/-8.3/-1.1 | +8.2/+2.5/+2.2, +9.4/+2.9/+1.0 | +2.1/-1.9/+0.4, +2.2/-0.6/0.0 |
+| a7tsc | LBPPC_TSC_PS4=1 | +22.9/-6.6/0.0 | +10.2/-0.3/+1.1 | +7.9/-0.8/+0.4 |
+
+- Step 1 (forcing): a = +1.0 is 8 times the game's value with the sign flipped, and it reaches the grid. No particle
+  key moves beyond the two baselines' spread. **The CPU-drawn particles in this movie do not read the fluid grid.**
+  The grid's only consumers are the GPU programs 93470a9e/f8ca5fa4 (pressure solve, gas). A negative forcing run was
+  not made: a = 0 (A6) and a = +1.0 already bracket the game's value.
+- Camera: the positions are in world space. 99% of the single-quad draws (d0f4, 99c8) are exactly still while the
+  movie's camera moves, so camera motion does not enter the measure.
+- Only key 7158 has a steady sign: y is negative in every window of every run (about -12 per frame, in world units
+  where the plume sits at y 6000-16000). Its per-slot second difference in y is +1.5 to +4 per frame^2 (a7acc): the
+  fall is slowing. That is emission downward or sideways with drag, not a constant push. Its x second difference is
+  20-70 with no steady x speed, so its slots are partly reordered from frame to frame. Time scale 2 and TSC_PS4 make
+  the last window differ (+7 to +10 instead of -13 to -21), but the means stay inside 1.5 times the baselines' spread.
+  Not a verdict.
+- Where 7158's vertices come from: the writes into its ring range are host memcpys called from spu.prx jobs. One
+  of them is a job near spu.prx +0x48a30 that copies count x 0x70 or 2 x count x 16 bytes. Because the ring is
+  shared, a trap armed at the draw names the next user of that memory, not this draw's producer. Not finished.
+
+Steps 2 and 3 (the GPU solve's pooled output and compute timing) were not run. Step 1 shows that the particles do
+not depend on the fluid grid, so a fault there could affect only the GPU gas, not the CPU particles. A6's a6p10 shows
+that the first CPU access to those addresses in a frame is a write (spu.prx +0x115e5 / +0x1b4ce). That is scratch
+reuse, not a CPU consumer of d3f1's results.
+
+Remaining, ranked:
+1. Find the producer of 7158 (and of the other particle keys) and its per-step terms. Trap the whole vertex ring
+   (about 3 MB, LBPPC_TRAP_SITES=96) for one frame, or hook the job at spu.prx +0x48a30 and match the values it
+   copies against the draw's slot-0 position. Then read where its velocity, gravity and drag come from (a constant, dt,
+   a frame count, a random seed, or a sys param).
+2. Decide what the testers see. If their "smoke low to the floor" is the GPU gas (the fluid sim), the force a = -0.125
+   on y is a game constant (A6), and the place to look is the GPU solve and advection on Intel and AMD GPUs. Their
+   bugs are on those GPUs and this PC is an NVIDIA 4090, so the wind may not show here at all. A tester A/B with
+   LBPPC_FLUID_A=0 (or =0.125) would tell whether the gas is what they mean, without anyone viewing our dumps.
+3. Steps 2/3 of the brief, for the gas only: d3f1's output against what f8ca/93470a9e read in the next frame, and
+   compute-queue order against the CPU's scratch writes into the same pool.
+
 ## Loose ends seen on the way (not ranked)
 
 - 0x3d2889 was called "an interpreter's instruction fetch". If game code fetches bytecode from the pages next
