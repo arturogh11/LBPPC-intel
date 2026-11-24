@@ -1386,7 +1386,16 @@ void TemporalUpscaler::CaptureFrameGen() {
     const auto cmdbuf = scheduler.CommandBuffer();
     // The motion vectors the upscaler gets: camera and object motion, previous minus current.
     if (const vk::ImageView motion = frame_generator->BeginCapture(cmdbuf, depth_view, w, h)) {
-        camera_motion.RecordMotion(cmdbuf, depth_view, motion, w, h);
+        // lbppc: DLSS Frame Generation reads its vectors as screen fractions (the bridge's mvecScale
+        // is 1; NGX "normalizes [them] to [-1,1]" with it): pixels were 1920 times too long.
+        // LBPPC_DLSS_FG_MVEC=pixels gives it pixels as before.
+        static const bool dlss_pixels = [] {
+            const char* env = std::getenv("LBPPC_DLSS_FG_MVEC");
+            return env && std::strcmp(env, "pixels") == 0;
+        }();
+        const bool normalized = !dlss_pixels &&
+            BbSettings::Get().ActiveFrameGen() == BbSettings::FrameGenDlss;
+        camera_motion.RecordMotion(cmdbuf, depth_view, motion, w, h, normalized);
         // The camera the upscalers get (far plane 3000 when the projection's is infinite), and
         // its motion as clip-space matrices.
         FrameGenCamera camera{camera_motion.Near(), camera_motion.FarPlane(3000.0f),
