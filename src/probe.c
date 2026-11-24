@@ -283,6 +283,12 @@ static DWORD WINAPI profile_threads(LPVOID arg) {
 /* LBPPC_FPTRAP=seconds (diagnostics): after that delay, the SSE invalid-operation and divide-by-zero exceptions are
  * unmasked on every thread, again every 100 ms; vectored_fault logs each instruction that raises one (once per
  * site), masks them on that thread and lets the instruction run again (its usual NaN or infinity). */
+/* LBPPC_FPTRAP_DENORMAL=1 (#43 E3): also the denormal-operand and underflow exceptions. */
+static DWORD fptrap_masks(void) {
+    static int denormal=-1;
+    if (denormal<0) denormal=getenv("LBPPC_FPTRAP_DENORMAL") && getenv("LBPPC_FPTRAP_DENORMAL")[0]=='1';
+    return denormal ? 0xb80 : 0x280;
+}
 static DWORD WINAPI fptrap_threads(LPVOID arg) {
     Sleep((DWORD)(uintptr_t)arg*1000);
     fputs("FPTRAP: armed\n",stderr);
@@ -295,8 +301,8 @@ static DWORD WINAPI fptrap_threads(LPVOID arg) {
             if (!thread) continue;
             if (SuspendThread(thread)!=(DWORD)-1) {
                 CONTEXT c={.ContextFlags=CONTEXT_CONTROL|CONTEXT_FLOATING_POINT};
-                if (GetThreadContext(thread,&c) && (c.MxCsr&0x280)) {
-                    c.MxCsr&=~(DWORD)0x2bf; c.FltSave.MxCsr=c.MxCsr;
+                if (GetThreadContext(thread,&c) && (c.MxCsr&fptrap_masks())) {
+                    c.MxCsr&=~(DWORD)(fptrap_masks()|0x3f); c.FltSave.MxCsr=c.MxCsr;
                     static unsigned armed;
                     if (SetThreadContext(thread,&c) && ++armed<=3) {
                         CONTEXT v={.ContextFlags=CONTEXT_FLOATING_POINT};
@@ -310,6 +316,37 @@ static DWORD WINAPI fptrap_threads(LPVOID arg) {
         }
         CloseHandle(snapshot);
         Sleep(100);
+    }
+    return 0;
+}
+/* LBPPC_MXCSR_CENSUS=seconds (diagnostics, #43 E2): after that delay and again 30 s later, counts this process's
+ * threads by MXCSR control bits (status flags left out) and x87 control word. */
+static DWORD WINAPI mxcsr_census(LPVOID arg) {
+    Sleep((DWORD)(uintptr_t)arg*1000);
+    for (int round=0; round<2; ++round, Sleep(30000)) {
+        unsigned values[16][3]={{0}}; int nvalues=0;
+        HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
+        THREADENTRY32 entry={.dwSize=sizeof(entry)};
+        for (BOOL more=Thread32First(snapshot,&entry); more; more=Thread32Next(snapshot,&entry)) {
+            if (entry.th32OwnerProcessID!=GetCurrentProcessId() || entry.th32ThreadID==GetCurrentThreadId()) continue;
+            HANDLE thread=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT,FALSE,entry.th32ThreadID);
+            if (!thread) continue;
+            if (SuspendThread(thread)!=(DWORD)-1) {
+                CONTEXT c={.ContextFlags=CONTEXT_FLOATING_POINT};
+                if (GetThreadContext(thread,&c)) {
+                    const unsigned m=(unsigned)c.MxCsr&0xffc0u, w=c.FltSave.ControlWord;
+                    int i=0;
+                    while (i<nvalues && (values[i][0]!=m || values[i][1]!=w)) ++i;
+                    if (i==nvalues && nvalues<16) { values[i][0]=m; values[i][1]=w; values[i][2]=0; ++nvalues; }
+                    if (i<16) ++values[i][2];
+                }
+                ResumeThread(thread);
+            }
+            CloseHandle(thread);
+        }
+        CloseHandle(snapshot);
+        for (int i=0;i<nvalues;++i)
+            fprintf(stderr,"MXCSR census %d: mxcsr %#06x x87 %#06x threads %u\n",round,values[i][0],values[i][1],values[i][2]);
     }
     return 0;
 }
@@ -340,7 +377,7 @@ static int fptrap_report(EXCEPTION_POINTERS *info) {
         line[n++]='\n';
         DWORD w; WriteFile(GetStdHandle(STD_ERROR_HANDLE),line,(DWORD)n,&w,NULL);
     }
-    c->MxCsr|=0x280; c->FltSave.MxCsr=c->MxCsr;
+    c->MxCsr|=fptrap_masks(); c->FltSave.MxCsr=c->MxCsr;
     return 1;
 }
 /* BB_WATCH_ADDR=address: hardware write watchpoints on its first 32 bytes (four 8-byte slots) on every
@@ -353,8 +390,23 @@ void lbppc_watch_set(uint64_t address) { watch_address=address; }
 /* ...and a page trap: the range is made inaccessible; vectored_fault names the first access and opens it again. */
 static volatile uintptr_t read_trap_lo, read_trap_hi;
 static volatile LONG read_trap_hits;
+/* LBPPC_READ_TRAP_EXACT=1 (#43 E6): the trap stays armed. Each access to the pages is let through by one single
+ * step and the pages are closed again; only accesses inside the exact range are named, by distinct instruction
+ * (first 16, with module offset), with a count of accesses in and outside the range every 2000 faults. */
+static volatile uintptr_t read_trap_exact_lo, read_trap_exact_hi;
+static volatile LONG read_trap_faults;
+static __thread int read_trap_rearm;
+static int read_trap_exact(void) {
+    static int on=-1;
+    if (on<0) on=getenv("LBPPC_READ_TRAP_EXACT") && getenv("LBPPC_READ_TRAP_EXACT")[0]=='1';
+    return on;
+}
 void lbppc_read_trap_set(uint64_t address, uint64_t size) {
     DWORD old;
+    if (read_trap_exact() && read_trap_hi)
+        VirtualProtect((void *)read_trap_lo,(SIZE_T)(read_trap_hi-read_trap_lo),PAGE_READWRITE,&old);
+    read_trap_exact_lo=(uintptr_t)address; read_trap_exact_hi=(uintptr_t)(address+size);
+    read_trap_faults=0;
     read_trap_lo=(uintptr_t)address&~(uintptr_t)4095;
     read_trap_hi=((uintptr_t)(address+size)+4095)&~(uintptr_t)4095;
     VirtualProtect((void *)read_trap_lo,(SIZE_T)(read_trap_hi-read_trap_lo),PAGE_NOACCESS,&old);
@@ -1460,8 +1512,21 @@ static void anim_step_install(int32_t n) {
     for (size_t i=0;i<sizeof(at)/sizeof(*at);++i) memcpy(image+at[i],&step,4);
     printf("Animation step: 1/%d s per frame\n",30*n);
 }
+/* lbppc test (#43 E7): spu.prx's wind decode (0xc7c0) reads the GPU's 64x32x16 wind field as signed bytes times
+ * 1/60 into three float grids, and skips a texel whose x, y, z bytes are all 0 (je at 0xc7ca), leaving that grid
+ * cell as it was. LBPPC_WIND_ZERO_STORES=1 removes the skip, so a zero texel stores 0 (no wind) there. */
+static void wind_zero_stores_install(void) {
+    const char *spec=getenv("LBPPC_WIND_ZERO_STORES");
+    if (!spec || spec[0]!='1') return;
+    enum { SITE=0x16cc7c3 };
+    static const unsigned char original[]={0x41,0xf7,0xc6,0xff,0xff,0xff,0x00, 0x74,0x42};
+    if (memcmp(image+SITE,original,sizeof(original))) { fprintf(stderr,"Wind zero stores: unexpected game code, not applied\n"); return; }
+    image[SITE+7]=0x66; image[SITE+8]=0x90; /* je -> 2-byte nop */
+    printf("Wind zero stores: on\n");
+}
 static void sim_divide_install(void) {
     spu_nan_guard_install();
+    wind_zero_stores_install();
     if (getenv("LBPPC_ARENA_MON")) CloseHandle(CreateThread(NULL,0,arena_monitor,NULL,0,NULL));
     const char *spec=getenv("LBPPC_SIM_DIVIDE");
     if (!spec) return;
@@ -2463,6 +2528,54 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
         record->ExceptionInformation[1]>=read_trap_lo && record->ExceptionInformation[1]<read_trap_hi) {
         DWORD old;
         VirtualProtect((void *)read_trap_lo,(SIZE_T)(read_trap_hi-read_trap_lo),PAGE_READWRITE,&old);
+        if (read_trap_exact()) {
+            const uintptr_t at=(uintptr_t)record->ExceptionInformation[1], rip=(uintptr_t)info->ContextRecord->Rip;
+            static uintptr_t sites[16]; static LONG nsites, inside, outside;
+            const int in=at>=read_trap_exact_lo && at<read_trap_exact_hi;
+            InterlockedIncrement(in ? &inside : &outside);
+            if (in) {
+                LONG i=0;
+                while (i<nsites && sites[i]!=rip) ++i;
+                if (i==nsites && i<16) {
+                    sites[i]=rip; nsites=i+1;
+                    char line[400], where[MAX_PATH+64];
+                    describe_address(where,sizeof(where),rip);
+                    const int len=snprintf(line,sizeof(line),"Read trap exact: %s at +%#llx of the range by %s "
+                                           "(thread %lu)\n",record->ExceptionInformation[0] ? "write" : "read",
+                                           (unsigned long long)(at-read_trap_exact_lo),where,GetCurrentThreadId());
+                    DWORD w; WriteFile(GetStdHandle(STD_ERROR_HANDLE),line,(DWORD)len,&w,NULL);
+                }
+            }
+            /* The first texel's read: the reader's registers (#43: spu.prx's decode loop keeps the scale in xmm1
+               and writes x, y, z floats to rsi, rdi, rbx; a zero texel leaves them as they were). */
+            static LONG firsts;
+            if (at==read_trap_exact_lo && InterlockedIncrement(&firsts)<=400) {
+                const CONTEXT *x=info->ContextRecord;
+                float scale; memcpy(&scale,&x->Xmm1,4);
+                /* The three grids are a staggered velocity grid: x 65x32x16 (row 0x104, slice 0x2080 bytes),
+                   y 64x33x16 (row 0x100, slice 0x2100), z 64x32x17 (row 0x100, slice 0x2000). Mean and mean
+                   absolute value of each whole grid as it is before this decode. */
+                const DWORD64 outs[3]={x->Rsi,x->Rdi,x->Rbx};
+                const int dims[3][3]={{65,32,16},{64,33,16},{64,32,17}};
+                double mean[3]={0}, mabs[3]={0};
+                for (int o=0;o<3;++o) {
+                    const int w=dims[o][0], h=dims[o][1], d=dims[o][2];
+                    if (IsBadReadPtr((void *)outs[o],(UINT_PTR)w*h*d*4)) continue;
+                    const float *g=(const float *)outs[o];
+                    double s=0, a=0;
+                    for (int k=0;k<w*h*d;++k) { s+=g[k]; a+=fabs(g[k]); }
+                    mean[o]=s/(w*h*d); mabs[o]=a/(w*h*d);
+                }
+                fprintf(stderr,"Wind grid: decode +%#llx scale %g, grids %#llx: mean %.5f %.5f %.5f, mean abs %.5f %.5f %.5f\n",
+                        (unsigned long long)(rip-(uintptr_t)image),(double)scale,(unsigned long long)x->Rsi,
+                        mean[0],mean[1],mean[2],mabs[0],mabs[1],mabs[2]);
+            }
+            const LONG f=InterlockedIncrement(&read_trap_faults);
+            if (f%2000==0) fprintf(stderr,"Read trap exact: %ld accesses inside, %ld outside so far\n",inside,outside);
+            /* Let this one access through, then close the pages again (single step). 200000 faults per arming. */
+            if (f<200000) { info->ContextRecord->EFlags|=0x100; read_trap_rearm=1; }
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
         const LONG n=InterlockedIncrement(&read_trap_hits);
         if (n<=24 || n%300==0) {
             char line[400], where[MAX_PATH+64];
@@ -2474,6 +2587,14 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
             DWORD w; WriteFile(GetStdHandle(STD_ERROR_HANDLE),line,(DWORD)len,&w,NULL);
         }
         return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code==EXCEPTION_SINGLE_STEP && read_trap_rearm) {
+        read_trap_rearm=0;
+        info->ContextRecord->EFlags&=~(DWORD)0x100;
+        DWORD old;
+        if (read_trap_hi)
+            VirtualProtect((void *)read_trap_lo,(SIZE_T)(read_trap_hi-read_trap_lo),PAGE_NOACCESS,&old);
+        if (!(info->ContextRecord->Dr6&15)) return EXCEPTION_CONTINUE_EXECUTION;
     }
     if ((code==STATUS_FLOAT_MULTIPLE_TRAPS || code==EXCEPTION_FLT_INVALID_OPERATION ||
          code==EXCEPTION_FLT_DIVIDE_BY_ZERO) && getenv("LBPPC_FPTRAP") && fptrap_report(info))
@@ -3056,6 +3177,8 @@ int main(int argc, char **argv) {
     }
     /* The launcher passes 0 when its Debug switch is off. */
     if (getenv("LBPPC_PROFILE") && strcmp(getenv("LBPPC_PROFILE"),"0")) CloseHandle(CreateThread(NULL,0,profile_threads,NULL,0,NULL));
+    if (getenv("LBPPC_MXCSR_CENSUS"))
+        CloseHandle(CreateThread(NULL,0,mxcsr_census,(LPVOID)(uintptr_t)strtoul(getenv("LBPPC_MXCSR_CENSUS"),NULL,0),0,NULL));
     if (getenv("LBPPC_FPTRAP"))
         CloseHandle(CreateThread(NULL,0,fptrap_threads,(LPVOID)(uintptr_t)strtoul(getenv("LBPPC_FPTRAP"),NULL,0),0,NULL));
 #else
@@ -3334,12 +3457,14 @@ int main(int argc, char **argv) {
     struct { uint64_t argc; const char *argv[2]; } params = {1, {"/app0/eboot.bin", NULL}};
 #ifdef _WIN32
     typedef void (ABI *Entry)(void *, void (ABI *)(void));
+    runtime_guest_fp_state();
     ((Entry)(image + entry))(&params, guest_exit);
 #else
     /* The guest main thread runs on a stack below 1 TiB like PS4 stacks. */
     enum { MAIN_STACK=8*1024*1024 };
     unsigned char *stack=runtime_low_map(MAIN_STACK,PROT_READ|PROT_WRITE);
     if (!stack) fail("cannot allocate guest main stack");
+    runtime_guest_fp_state();
     enter_on_stack(image+entry,&params,(void *)guest_exit,stack+MAIN_STACK-64);
 #endif
     fail("entry unexpectedly returned");

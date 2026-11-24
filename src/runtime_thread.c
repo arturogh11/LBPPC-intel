@@ -313,6 +313,21 @@ static void boost_named(const char *name) {
     (void)name;
 #endif
 }
+void runtime_guest_fp_state(void) {
+    static int mode=-1; static unsigned mxcsr; static unsigned short cw;
+    if (mode<0) {
+        const char *m=getenv("LBPPC_GUEST_MXCSR"), *c=getenv("LBPPC_GUEST_FPUCW");
+        mode=m && *m;
+        if (mode) {
+            mxcsr=(unsigned)strtoul(m,NULL,16)&0xffc0u;
+            cw=(unsigned short)(c && *c ? strtoul(c,NULL,16) : 0x037f);
+            fprintf(stderr,"Guest FP state: MXCSR %#x, x87 control word %#x at every guest thread start\n",
+                    mxcsr,(unsigned)cw);
+        }
+    }
+    if (!mode) return;
+    __asm__ volatile("ldmxcsr %0\n\tfldcw %1" : : "m"(mxcsr), "m"(cw));
+}
 static void *host_start(void *p) {
     GuestThread *t=p;
 #ifdef _WIN32
@@ -324,6 +339,7 @@ static void *host_start(void *p) {
     set_host_affinity(t->attr.affinity);
     boost_named(t->name);
     watch_self();
+    runtime_guest_fp_state();
     if (!exit_setjmp(t)) t->result=t->entry(t->argument);
     runtime_thread_keys_cleanup();
     pthread_mutex_lock(&lock); t->finished=1; ++exited; pthread_mutex_unlock(&lock);

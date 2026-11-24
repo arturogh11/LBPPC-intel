@@ -165,8 +165,10 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
             });
         }
         // lbppc test (#43): LBPPC_WIND_TEST=<hex byte>: a downloaded volume reaches guest memory as that byte.
+        // LBPPC_WIND_FILL (#43 E5, vk_rasterizer.cpp) fills it the same way.
         static const int wind_test = [] {
             const char* env = std::getenv("LBPPC_WIND_TEST");
+            if (!env || !*env) env = std::getenv("LBPPC_WIND_FILL");
             return env && *env ? int(std::strtol(env, nullptr, 16)) : -1;
         }();
         if (wind_test >= 0 && image.info.props.is_volume) {
@@ -190,9 +192,17 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
         Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image.info.guest_address),
                                                   download.mapped, download_size);
     } else {
+        static const int wind_fill = [] {
+            const char* env = std::getenv("LBPPC_WIND_FILL");
+            return env && *env ? int(std::strtol(env, nullptr, 16)) : -1;
+        }();
+        const int fill = image.info.props.is_volume ? wind_fill : -1;
         scheduler.DeferPriorityOperation(
-            [this, device_addr = image.info.guest_address, download, download_size] {
+            [this, device_addr = image.info.guest_address, download, download_size, fill] {
                 download.Invalidate();
+                if (fill >= 0) {
+                    std::memset(download.mapped, fill, download_size);
+                }
                 Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(device_addr),
                                                           download.mapped, download_size);
                 runtime.GetStagingPool().FreeDeferred(download);

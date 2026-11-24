@@ -40,6 +40,10 @@ void runtime_set_procparam(void *param);
 void **runtime_application_heap_api(void);
 uintptr_t runtime_thread_resolve(const char *name);
 void runtime_thread_report(void);
+/* LBPPC_GUEST_MXCSR=<hex> (#43 experiment E2, off by default): guest threads start with that MXCSR (a PS4 thread
+ * starts with 0x9fc0: exceptions masked, flush-to-zero and denormals-are-zero on) and x87 control word
+ * LBPPC_GUEST_FPUCW (default 0x037f, the PS4's 64-bit precision); without it they keep Windows' 0x1f80 / 0x027f. */
+void runtime_guest_fp_state(void);
 void runtime_set_main_tls(const void *data, uint64_t filesz, uint64_t memsz, uint64_t align);
 void runtime_thread_attach_main(void);
 int32_t *runtime_errno(void);

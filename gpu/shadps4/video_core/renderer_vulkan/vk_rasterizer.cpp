@@ -1113,11 +1113,51 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
             static auto last_draw = now;
             static double drift_sum[3] = {}, drift_abs[3] = {};
             static u64 drift_n = 0, cpu_streams = 0, gpu_streams = 0;
+            // Wind (#43): per vertex slot, the change of the same slot in the same-numbered draw of the previous
+            // frame (same programs, same vertex count). The median per draw (slots that respawn are outliers) is
+            // a particle's velocity if the game keeps particles in fixed slots; "still" counts draws whose median
+            // change is 0 on every axis. Windows are counted in particle frames from the first one (150 frames
+            // each), so runs of the same route line up. Plume: mean vertex position of all matched draws.
+            struct SlotDraw {
+                u64 key;
+                std::vector<std::array<float, 3>> pos;
+            };
+            static std::vector<SlotDraw> prev_slots, cur_slots;
+            static u64 particle_frame = 0;
+            static double wind_sum[3] = {}, plume_sum[3] = {};
+            static u64 wind_n = 0, wind_still = 0, plume_n = 0;
+            static std::map<u64, std::array<double, 5>> wind_by_key; // key -> sum x, y, z, draws, still
             if (now - last_draw > std::chrono::milliseconds(8)) {
                 prev_centroids = std::move(cur_centroids);
                 cur_centroids.clear();
+                prev_slots = std::move(cur_slots);
+                cur_slots.clear();
+                ++particle_frame;
+                if (particle_frame % 150 == 0 && wind_n) {
+                    const double n = double(wind_n);
+                    std::printf("Particle wind: frames %llu-%llu, draws %llu, slot median mean %.4f %.4f %.4f, "
+                                "still %.3f, plume %.2f %.2f %.2f\n",
+                                (unsigned long long)(particle_frame - 149), (unsigned long long)particle_frame,
+                                (unsigned long long)wind_n, wind_sum[0] / n, wind_sum[1] / n, wind_sum[2] / n,
+                                double(wind_still) / n, plume_sum[0] / std::max<double>(1, plume_n),
+                                plume_sum[1] / std::max<double>(1, plume_n),
+                                plume_sum[2] / std::max<double>(1, plume_n));
+                    for (const auto& [key, s] : wind_by_key) {
+                        if (s[3] >= 50) {
+                            std::printf("Particle wind key %016llx: draws %.0f, slot median mean %.4f %.4f %.4f, "
+                                        "still %.3f\n",
+                                        (unsigned long long)key, s[3], s[0] / s[3], s[1] / s[3], s[2] / s[3],
+                                        s[4] / s[3]);
+                        }
+                    }
+                    wind_sum[0] = wind_sum[1] = wind_sum[2] = 0;
+                    plume_sum[0] = plume_sum[1] = plume_sum[2] = 0;
+                    wind_n = wind_still = plume_n = 0;
+                    wind_by_key.clear();
+                }
             }
             last_draw = now;
+            std::vector<std::array<float, 3>> slot_pos;
             std::array<double, 3> centroid{NAN, NAN, NAN};
             if (const auto& fetch = pipeline->GetFetchShader(); fetch) {
                 const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
@@ -1137,10 +1177,12 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                     (buffer_cache.IsRegionGpuModified(sharp.base_address, u64(n) * stride) ? gpu_streams
                                                                                             : cpu_streams)++;
                     double s[3] = {};
+                    slot_pos.resize(n);
                     for (u32 k = 0; k < n; ++k) {
                         float f[3];
                         std::memcpy(f, reinterpret_cast<const void*>(sharp.base_address + u64(k) * stride), 12);
                         for (int c = 0; c < 3; ++c) s[c] += f[c];
+                        slot_pos[k] = {f[0], f[1], f[2]};
                     }
                     centroid = {s[0] / n, s[1] / n, s[2] / n};
                     break;
@@ -1148,6 +1190,43 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
             }
             const size_t index = cur_centroids.size();
             cur_centroids.push_back(centroid);
+            {
+                const u64 key = hashes[0] ^ (hashes[1] * 31);
+                if (index < prev_slots.size() && prev_slots[index].key == key && !slot_pos.empty() &&
+                    prev_slots[index].pos.size() == slot_pos.size()) {
+                    double median[3];
+                    bool finite = true;
+                    std::vector<float> d(slot_pos.size());
+                    for (int c = 0; c < 3 && finite; ++c) {
+                        for (size_t k = 0; k < slot_pos.size(); ++k) {
+                            d[k] = slot_pos[k][c] - prev_slots[index].pos[k][c];
+                        }
+                        std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
+                        median[c] = d[d.size() / 2];
+                        finite = std::isfinite(median[c]) && std::fabs(median[c]) < 1e4;
+                    }
+                    if (finite) {
+                        const bool still = median[0] == 0 && median[1] == 0 && median[2] == 0;
+                        auto& s = wind_by_key[key];
+                        for (int c = 0; c < 3; ++c) {
+                            wind_sum[c] += median[c];
+                            s[c] += median[c];
+                        }
+                        s[3] += 1;
+                        s[4] += still;
+                        ++wind_n;
+                        wind_still += still;
+                        for (const auto& p : slot_pos) {
+                            if (std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) &&
+                                std::fabs(p[0]) + std::fabs(p[1]) + std::fabs(p[2]) < 1e6) {
+                                for (int c = 0; c < 3; ++c) plume_sum[c] += p[c];
+                                ++plume_n;
+                            }
+                        }
+                    }
+                }
+                cur_slots.push_back({key, std::move(slot_pos)});
+            }
             if (index < prev_centroids.size() && std::isfinite(centroid[0]) &&
                 std::isfinite(prev_centroids[index][0])) {
                 double d[3];
@@ -1347,6 +1426,16 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                         u32(state.height), u32(ui_pass.active), u32(regs.blend_control[0].enable),
                         u32(dc.stencil_enable), u32(dc.depth_bounds_enable), regs.depth_bounds_min,
                         regs.depth_bounds_max);
+            // Gas G3: how fragment z is made (viewport 0's z transform, clip-space mode, depth clamp range).
+            const auto& vp = regs.viewports[0];
+            const auto& vc = regs.viewport_control;
+            std::printf("Pass log:   viewport z scale %g offset %g (enable %u %u, z transformed %u) clip space %u "
+                        "clip disable %u zclip near %u | z range %g..%g | x scale %g offset %g y scale %g offset %g\n",
+                        vp.zscale, vp.zoffset, u32(vc.zscale_enable), u32(vc.zoffset_enable),
+                        u32(vc.z_transformed), u32(regs.clipper_control.clip_space),
+                        u32(regs.clipper_control.clip_disable), u32(!regs.clipper_control.zclip_near_disable),
+                        regs.viewport_depths[0].zmin, regs.viewport_depths[0].zmax, vp.xscale, vp.xoffset,
+                        vp.yscale, vp.yoffset);
         }
     }
     if (volume_draw) {
@@ -3043,6 +3132,29 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             continue;
         }
 
+        // lbppc test (#43 E5): LBPPC_WIND_FILL=<hex byte>: when the wind copy (7ad93aea) is bound, the guest memory
+        // of its written volume is filled with that byte now, before any later label; its download is filled
+        // with the same byte (texture_cache.cpp), so every CPU read of that copy sees the byte.
+        if (stage.sw_stage == Shader::SwStage::Compute && stage.pgm_hash == 0x7ad93aea7bcde6e5ull &&
+            image_desc.is_written && tsharp.GetType() == AmdGpu::ImageType::Color3D) {
+            static const int wind_fill = [] {
+                const char* env = std::getenv("LBPPC_WIND_FILL");
+                return env && *env ? int(std::strtol(env, nullptr, 16)) & 0xff : -1;
+            }();
+            if (wind_fill >= 0) {
+                const u64 bytes = memory->ClampRangeSize(
+                    tsharp.Address(), u64(tsharp.width + 1) * (tsharp.height + 1) * (tsharp.depth + 1) * 4);
+                static std::vector<u8> fill;
+                fill.assign(bytes, u8(wind_fill));
+                Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(tsharp.Address()), fill.data(),
+                                                          bytes);
+                static u32 fills = 0;
+                if (fills++ % 300 == 0) {
+                    std::printf("Wind fill: %#x into %#llx bytes %llu (fill %u)\n", wind_fill,
+                                (unsigned long long)tsharp.Address(), (unsigned long long)bytes, fills);
+                }
+            }
+        }
         if (DispatchLogEnabled() && stage.sw_stage == Shader::SwStage::Compute) {
             DispatchLogResource(stage.pgm_hash, 'i', image_index, tsharp.Address(),
                                 u64(tsharp.width + 1) | u64(tsharp.height + 1) << 16 |
