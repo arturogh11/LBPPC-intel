@@ -1,0 +1,184 @@
+# Fresh look: #43 wind and gas in front of Sackboy
+
+Reviewer pass, 2026-11-23. Read: BUGS-GPU.md, BUGS.md, ticket #43, run logs in out/runs, and the code named below.
+No launch, no code change. Everything here is a hypothesis until its experiment is run.
+
+## What the code and logs show that the earlier rounds did not use
+
+1. **The game's code is not recompiled.** The eboot and spu.prx run as native x86-64 (probe.c patches bytes in
+   place). So "recompiler semantics" is not a cause. What differs from a PS4 is: the CPU's own results for
+   rcpps/rsqrtps, the floating-point control state of each thread, the clocks, memory contents, and the GPU side.
+2. **No guest thread gets the PS4's floating-point state.** Nothing in src/ sets MXCSR or the x87 control word at
+   thread start (the only ldmxcsr/fldcw is the context switch in compat_win.c). Threads run with the Windows
+   default MXCSR 0x1F80. From my memory of upstream shadPS4 (core/thread.cpp, ORBIS_MXCSR / ORBIS_FPUCW), a PS4
+   thread starts with MXCSR 0x9FC0 (flush-to-zero and denormals-are-zero on) and x87 word 0x037F. Verify upstream
+   before relying on it; our vendored gpu/shadps4 has no such code.
+3. **The "wind" linear copy is a per-frame buffer, not one address.** Dispatch log lines show the 131072-byte
+   volume download at 8 or more guest addresses (0x1053746700, 0x10535f9b00, 0x10535a9c00, 0x105a477f00, ...).
+   The game hands the compute copy a new destination from an arena each frame.
+4. **The read trap never tested that buffer's readers.** pf.log has two readers, at +0x20de0 (0x3d2889) and
+   +0x20c18 (0x9a8d42). The buffer is 0x20000 bytes and does not start on a page boundary (…f00), so these offsets
+   are in the last page, at or past the buffer's end: most likely neighbours in the arena. The trap opens the
+   range at the first hit, so the real reader, if any, was never seen. "Nothing on the CPU reads it" is not shown.
+5. **LBPPC_WIND_TEST only filled one path, late.** The memset is in the `sync` branch of DownloadImageMemory
+   (texture_cache.cpp) and runs at ProcessDownloadImages, not when the compute dispatch ends. A reader that waits
+   on a label and reads straight after would read the arena's old bytes before the fill arrives.
+6. **sceKernelReadTsc is the raw host TSC** (runtime_kernel.c read_tsc): counted since the PC started, at
+   3-5 GHz. A PS4 counts at about 1.59 GHz. A4 checked only that the reported frequency is true.
+   LBPPC_TIME_SCALE scales the monotonic clocks and process time, but not the TSC.
+7. **There is no number for "wind is present".** Particle drift mean abs x (1632/218/375 vs 1459/161/423) is
+   noise from emitters. The signed mean is the useful part: a constant wind gives a signed mean with one sign in
+   every window. All experiments below use: fixed scene with fire or smoke, 300+ frames, signed mean per axis.
+
+## Bug 1: #43 strong wind
+
+Tester wording to explain: constant direction, sideways; smoke "low to the floor"; particles "towards the screen
+at times". Sideways + down + towards/away is what a field of (-1,-1,-1) looks like.
+
+### Ranked causes
+
+**1. The wind field reaches the CPU as zeros and zero does not mean "no wind" (or it arrives after the read).**
+A 64x32x16 field that the game renders, linearises with a compute pass and that no GPU program reads has one
+purpose: a CPU reader. Particles are the obvious one. If the reader decodes bytes as `x*2-1` or `x-0.5`, zero is
+full wind along one diagonal, constant, on every particle type, on both ports (same GPU base and same download
+timing). The slice constants were (0,0,0,1) on 14 of 17 frames but 0.475 and 0.425 on others: values near 0.5
+are what a biased neutral looks like. This also fits points 3-5: the reader may see old arena bytes.
+Weak point: A4 shows the GPU content is what the CPU inputs ask for, so if neutral is 0.5 the CPU inputs
+(constants or the 8888 colour stream) are also off, or the slice draws blend with earlier content.
+
+**2. Missing flush-to-zero / denormals-are-zero (point 2).** A value that decays towards zero (damped velocity,
+turbulence filter) becomes exactly 0 on a PS4 and stays a denormal on a PC. Code of the form
+`direction = v * rsqrt(dot(v,v))` then gives 0 on a PS4 (or a guarded zero) and a full-length unit vector, in a
+frozen direction, on a PC. Constant direction, all particle systems, both ports (if the other port also leaves
+MXCSR alone), every CPU maker. The one-line fix makes this the cheapest real experiment.
+
+**3. Time seen by the particle code: raw TSC (point 6) or a wall-clock step.** If any particle or wind code
+reads the TSC and converts with a baked 1.59 GHz, time runs 2-3 times fast. If it converts the raw count to
+float, steps are 30 ms or more after days of uptime (24-bit mantissa at 1e15), and `tsc*1000000` overflows 64
+bits after about 73 minutes of PC uptime. This predicts too fast, jerky or frozen noise more than one
+direction, so it ranks below 1 and 2. The RPCS3 "60 fps" remark is the same family (a step that is not 1/30).
+
+**4. Approximate ops (rcpps/rsqrtps) and exact math.** Low. The code is native; AMD hosts differ from the
+Jaguar by at most low bits; the worker's Ryzen (exact math off) and Intel testers (exact math on) both have the
+wind. One loose end: exact_math_sites.py covers vrcpps, vrsqrtps and vdpps only. Scalar vrcpss/vrsqrtss and
+non-VEX encodings are skipped; relevant to co-op divergence more than to #43.
+
+**5. Memory contents.** A wind or gravity value read from memory that a PS4 leaves non-zero (or that we zero).
+Constant direction fits; no cheap test; keep as the fallback if 1-3 are all negative.
+
+### Experiments, cheapest first
+
+| # | Experiment | Code | Read | If it is the cause |
+|---|---|---|---|---|
+| E1 | LBPPC_TIME_SCALE=0.5 and =2 (exists) on the fire scene | none | signed mean drift per axis | drift scales with the clock: the step is wall-clock (cause 3). No change: clocks other than the TSC are out |
+| E2 | LBPPC_FP_STATE=ps4: at every guest thread entry (main thread, pthread start, job threads) `ldmxcsr 0x9FC0`, `fldcw 0x037F`; also after host callbacks that return into guest code | ~10 lines in runtime_thread.c | signed mean drift; and by eye | drift's signed mean falls to noise; fire rises straight. Also log MXCSR once per thread to confirm it sticks |
+| E3 | LBPPC_FPTRAP with the denormal-operand and underflow bits (0x100, 0x800) unmasked as well | 2 lines in probe.c | sites listed | sites inside the particle/spu.prx code name the instructions for E2 even before E2 is built |
+| E4 | LBPPC_TSC_PS4=1: guest TSC = (rdtsc - start) scaled to 1,593,844,000 Hz, same value from the frequency call | ~8 lines in runtime_kernel.c | signed mean drift | wind changes or goes: cause 3 via the TSC |
+| E5 | LBPPC_WIND_FILL=<byte>: when compute 7ad93aea is dispatched, memset its destination's guest memory (binding 1 address, 0x20000 bytes) on the GPU thread, before any later label is signalled; no download needed. Run 00, 80, ff | ~15 lines in vk_rasterizer.cpp | signed mean drift per axis | 80: wind gone. ff: wind reverses on all three axes. No change at ff: the field is dead, close cause 1 for good |
+| E6 | Read trap on the exact byte range (hits outside it: open, single-step, re-arm), re-armed after every hit, first 16 distinct addresses | ~30 lines in probe.c | reader addresses, module (eboot or spu.prx) | a reader in spu.prx's particle job. Read the 20 instructions after its load: a `*2-1` or `-0.5` confirms the biased decode |
+
+E1 needs no build. E2 and E5 are the two that can each end the bug in one launch; run both in the same build
+with separate switches.
+
+## Bug 2: gas in front of Sackboy and the front layer
+
+Reading of the passes: 680522e4 and 6931948a draw the gas volume's faces into two full-res targets, culled by
+scene depth. f790 marches the 256x128x64 volumes at 960x540 and fades by `clamp((scene depth - fragment z)*k)`.
+ebb656d6 composites without depth, so all occlusion must come from those three passes.
+
+### Ranked causes
+
+**1. The gas really is nearer the camera: a consequence of #43.** Gas is a simulated volume plus particles.
+Players report particles moving towards the screen. If the field of bug 1 pushes gas along z, the depth test is
+right and the gas position is wrong. Do not spend a launch on gas depth before E2/E5 are read.
+
+**2. f790's depth compare is in mixed units.** Scene depth is 0.9947-0.99995: all of the scene sits in the
+last 0.5% of the range. The fade compares it with f790's own fragment z. That pass has no depth target; its
+fragment z comes from the viewport's minDepth/maxDepth, which vk_rasterizer.cpp (lines 4235-4255) builds from
+zscale/zoffset and the clip-space mode and then clamps to 0..1. If that pass uses a different zscale/zoffset
+or clip-space mode than the prepass, the two z values differ by far more than 0.005 and the fade saturates to
+1 (gas never hidden) or 0. Sign of k matters the same way.
+
+**3. The depth f790 and the two full-res passes read lacks the front layer or is one frame old.** The gas is
+drawn in the frame's tail (after ClearStuffWhileWaitingForMLAA). The depth must hold Sackboy and front-layer
+objects at that moment. If they are drawn with depth writes after the prepass into another target, or the
+depth is the previous frame's, gas passes where they stand. A4 could not check: no scene with Sackboy in gas.
+
+**4. The two full-res targets carry old content.** 0x107b018000 and 0x107b818000 must be cleared every frame
+(EarlyClears). The composite trusts them without depth; a skipped or reordered clear leaves gas where the test
+rejected it this frame. A3's HTILE finding covers the depth target only, not these colour targets.
+
+**5. Half-res sampling.** UV = 2*frag xy/resinfo(depth) is right at 1080p. It breaks only if the depth image
+and the 960x540 target are scaled differently at other output sizes. Low: testers at 1080p see the bug.
+Depth precision near 1.0 is not a cause: a 32-bit float still has about 90,000 steps across the scene's range.
+
+### Experiments, cheapest first
+
+| # | Experiment | Code | Read | If it is the cause |
+|---|---|---|---|---|
+| G1 | Re-check gas after E2/E5 of bug 1, same scene | none | by eye / tester | gas stays behind once the wind is gone: cause 1 |
+| G2 | LBPPC_VOLUME_DRAW_LOG=0x107b018000 and 0x107b818000 (exists) on a frame with Sackboy in gas; LBPPC_IMAGE_LOG_DUMP of depth, same frame | none | gas vertex z against depth at Sackboy's pixels, both as distance d = 20/(1-z) | gas vertices nearer than Sackboy: position is wrong (cause 1). Farther, yet gas present in the target there: depth test or depth content (3, 4) |
+| G3 | LBPPC_PASS_LOG on DrawGasClouds: add viewport zscale, zoffset, clip-space mode, minDepth/maxDepth for f790 and for one prepass draw | ~5 lines | the two sets side by side; k from f790's constants | sets differ, or (depth - z)*k is at 0 or 1 for every pixel: cause 2 |
+| G4 | Same frame: count pixels where depth is in the nearest 5% and each of the three composite inputs has alpha above 0.05 | scratch script on existing dumps | one count per input | names the pass that leaks: full-res front, full-res back or f790. Splits 2 from 3/4 |
+| G5 | LBPPC_PASS_LOG on EarlyClears: list clear draws by target address | none | are both gas targets cleared each frame | a target missing from the list: cause 4 |
+
+G2-G5 need one launch into a place where Sackboy stands in gas; pick it once and reuse the save for all four.
+
+## Results (A5, 2026-11-23/24, RTX 4090, movie route a5w.plan; logs out/runs/a5*)
+
+Two measures, both numbers only:
+- **Particle wind** (LBPPC_PARTICLE_LOG=1, BB_DRAW_PIPE=0): for each particle draw, the median change per vertex
+  slot against the same draw of the previous frame. Windows are counted from the first particle frame, 150 frames
+  each, so runs line up. Read over frames 301-1200 (windows 1-2 and 9 are scene cuts). Two baselines, all draws:
+  x/y/z -4.40/-5.35/+0.85 and -3.13/-4.29/+0.75, so the noise is about 1.3 per axis. The steadiest key, 7f9b8d5d,
+  gave -9.0/-16.9 and -8.6/-15.3.
+- **Wind grid** (LBPPC_VOLUME_TRAP=1 LBPPC_READ_TRAP_EXACT=1): the mean of spu.prx's fluid velocity grids, read at
+  the decode's first texel (about 100 samples per grid set per run). Four grid sets: two hold y = -0.1237 everywhere
+  (mean abs 0.127), the other two hold about 0. x stays within +-0.001 and z is 0.
+
+| # | Run | Particle wind, all draws x/y/z (key 7f9b) | Wind grid y, the two non-zero sets | Conclusion |
+|---|---|---|---|---|
+| base | a5base1/2, a5g_base | -4.40/-5.35/+0.85, -3.13/-4.29/+0.75 (-9.0/-16.9, -8.6/-15.3) | -0.1237 / -0.1237 | |
+| E1 | LBPPC_TIME_SCALE=0.5 / 2 | -5.75/-5.59/+0.68 / -4.38/-5.06/+0.85 | -0.1241 / -0.1241 (0.5) | no change: neither the particle step nor the grid comes from the scaled clocks |
+| E2 | LBPPC_GUEST_MXCSR=9fc0 (+x87 0x037f) | -2.97/-5.36/+0.49 (-8.7/-15.8) | -0.1241 / -0.1240 | no change; LBPPC_MXCSR_CENSUS shows all 51-52 guest threads at 0x9fc0/0x037f (49 host threads 0x1f80/0x027f). FTZ/DAZ is not the cause |
+| E3 | not run | | | E2 was negative, so the denormal-site list was not needed (switch LBPPC_FPTRAP_DENORMAL=1 is built) |
+| E4 | LBPPC_TSC_PS4=1 | -4.33/-3.65/+0.52 | -0.1242 / -0.1243 | no change (y in particle wind is 0.6 above the baseline range, within the movie's noise) |
+| E5 | LBPPC_WIND_FILL=00 / 80 / ff | -4.58/-5.46/+0.39 / -4.96/-4.30/+0.98 / -4.00/-5.42/+0.82 | -0.1246 / -0.1244 (80) | no change on the movie route. Manor level, base vs 80: x -5.72 vs +0.51 (walking route, noise not measured) |
+| E6 | exact read trap, re-armed | | | **one CPU reader: spu.prx +0xc7c0** (below) |
+| E7 | LBPPC_WIND_ZERO_STORES=1 | -4.34/-5.90/+0.61 | | no change (expected, see below) |
+
+What E6 showed (local disassembly of spu.prx; nothing copied out):
+- spu.prx +0xc7c0 is the only instruction that reads the linear copy: about 130,000 traps per arming, all at one
+  RIP. It is a fluid-sim job. Each texel's x, y, z bytes are decoded as **signed** bytes times the scale in xmm1,
+  which is 1/60, into three float grids. The grids form a staggered velocity grid: x 65x32x16, y 64x33x16,
+  z 64x32x17. A texel whose three bytes are all 0 is skipped, so the cell keeps its value.
+- Earlier in the same job, each grid cell is first written -0.0 (spu.prx +0x1b9d8; watched cell 0x103cab8c00), then
+  gets `+= a + b*T` (loop at +0xc090: a and b are per-sim parameters from the job's parameter block; T is a second
+  grid that decays as T -= min(k*T^4, T)). For one sim, a = -0.125 on y. That is the steady downward wind seen in the
+  grid. The field only adds to this, and only where its texels are not zero.
+- The CPU-written slice constants (0,0,0,1) give zero texels, which correctly mean "no injection". The first frames'
+  (1,1,1,1) decode to -1/60, which is negligible. So the GPU field is not the wind. Before injection, the grid is
+  force terms only, and those do not move with clocks, MXCSR or the TSC.
+
+Where #43 stands: the five ranked host-level causes are ruled out (1: field, 2: FTZ/DAZ, 3: time and TSC), or are
+outside what a PC can change cheaply (4: approximate ops, 5: memory). The wind grid's force term a is a game
+parameter that is the same in every configuration tried. Whether a PS4 has a = -0.125 there cannot be known without a
+PS4 reference. The next step that could decide it: find the CPU writer of the job's parameter block (the -0x360/-0x350
+pair read at spu.prx +0xbfc7). Watch the parameter memory (BB_WATCH_ADDR on the job's source address), and check
+whether a comes from a value our runtime supplies (time step, frame rate, gravity scaled by a measured frame time).
+The other port has set MXCSR 0x9FC0 per thread since its 0.1.1 (src/runtime.h, runtime_set_orbis_fpu, which cites
+upstream shadPS4's ORBIS_MXCSR/ORBIS_FPUCW). If its players also see the wind, that confirms that FTZ is not the cause.
+
+Gas:
+- **G3 done.** f790 and the other gas passes (680522e4, 6931948a, 7c15a902) and all 11,670 logged "Opaque
+  Foreground" prepass draws use the same z transform: z scale 0.5, offset 0.5, both enabled, clip space 0,
+  zclip on, depth range 0..1. Cause 2 (mixed units from the viewport) is ruled out. 2,064 of those draws write the
+  depth the gas samples (0x1078938000).
+- G1: no #43 fix, so there is nothing to re-check. G2/G4/G5 not run: no route yet with Sackboy standing in gas.
+
+## Loose ends seen on the way (not ranked)
+
+- 0x3d2889 was called "an interpreter's instruction fetch". If game code fetches bytecode from the pages next
+  to a GPU download target, late downloads can also overwrite live arena data. Zeros hide that; E5/E6 will show it.
+- Download timing in general: the game treats a label as "the data is in memory". Any CPU reader of GPU output
+  (this field, anything behind WaitGasClouds) depends on the download landing before the label is signalled.
