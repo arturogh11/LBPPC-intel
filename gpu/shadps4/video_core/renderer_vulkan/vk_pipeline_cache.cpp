@@ -1425,19 +1425,26 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
         const auto module =
             CompileModule(new_program->info, runtime_info, params.code, 0, binding);
         auto spec = Shader::StageSpecialization(new_program->info, runtime_info, profile, start);
-        const auto perm_hash = HashCombine(params.hash, 0);
+        // lbppc (A10): not 0 when index 0 on disk holds another specialization (ChoosePermIndex).
+        bool cacheable = true;
+        const size_t perm_idx = ChoosePermIndex(params.hash, nullptr, spec, cacheable);
+        const auto perm_hash = HashCombine(params.hash, perm_idx);
 
-        RegisterShaderMeta(new_program->info, spec.fetch_shader_data, spec, perm_hash, 0);
-        RegisterAttribSharps(new_program->info, spec.fetch_shader_data, perm_hash);
-        new_program->AddPermut(module, std::move(spec));
+        if (cacheable) {
+            RegisterShaderMeta(new_program->info, spec.fetch_shader_data, spec, perm_hash, perm_idx);
+            RegisterAttribSharps(new_program->info, spec.fetch_shader_data, perm_hash);
+        } else {
+            DiscardShaderBinary();
+        }
+        new_program->InsertPermut(module, std::move(spec), perm_idx);
         new_program->info_template = std::make_unique<Shader::Info>(new_program->info);
         Program* program = new_program.get();
         {
             std::unique_lock lk{programs_mutex};
             program_cache.emplace(params.hash, std::move(new_program));
         }
-        return std::make_tuple(&program->info, module, program->modules[0].spec.fetch_shader_data,
-                               perm_hash);
+        return std::make_tuple(&program->info, module,
+                               program->modules[perm_idx].spec.fetch_shader_data, perm_hash);
     }
 
     auto& program = it_pgm.value();
@@ -1466,13 +1473,22 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
         program->last_used = std::distance(program->modules.begin(), it);
     }
     if (it == program->modules.end()) {
+        // lbppc (A10): the lowest index free in this session and on disk (ChoosePermIndex), not
+        // the count of this session's permutations.
+        bool cacheable = true;
+        perm_idx = ChoosePermIndex(params.hash, program.get(), spec, cacheable);
+        perm_hash = HashCombine(params.hash, perm_idx);
         auto new_info = Shader::Info(hw_stage, sw_stage, params);
         module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
 
-        RegisterShaderMeta(info, spec.fetch_shader_data, spec, perm_hash, perm_idx);
-        RegisterAttribSharps(info, spec.fetch_shader_data, perm_hash);
+        if (cacheable) {
+            RegisterShaderMeta(info, spec.fetch_shader_data, spec, perm_hash, perm_idx);
+            RegisterAttribSharps(info, spec.fetch_shader_data, perm_hash);
+        } else {
+            DiscardShaderBinary();
+        }
         std::unique_lock lk{programs_mutex};
-        program->AddPermut(module, std::move(spec));
+        program->InsertPermut(module, std::move(spec), perm_idx);
     } else {
         info.AddBindings(binding);
         module = it->module;

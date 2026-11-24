@@ -402,6 +402,11 @@ target_include_directories(ui-composition-test PRIVATE ..)
 add_executable(cache-integrity-test EXCLUDE_FROM_ALL ../tests/test_cache_integrity.cpp)
 target_compile_options(cache-integrity-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(cache-integrity-test PRIVATE shadps4)
+# lbppc (A10): how a cache got metadata and code from different writes, old rules against new
+# (video_core/cache_pairing.h), synthetic data: ninja -C out/gpu cache-pairing-test. No GPU.
+add_executable(cache-pairing-test EXCLUDE_FROM_ALL ../tests/test_cache_pairing.cpp)
+target_compile_options(cache-pairing-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(cache-pairing-test PRIVATE shadps4)
 add_executable(ui-composition-sharp-test EXCLUDE_FROM_ALL ../tests/test_ui_composition_sharp.cpp)
 target_compile_options(ui-composition-sharp-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(ui-composition-sharp-test PRIVATE ..)

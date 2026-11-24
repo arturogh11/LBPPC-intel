@@ -236,6 +236,12 @@ private:
     std::unordered_map<u64, std::vector<std::vector<u8>>> list_metas; ///< by program hash
     std::vector<std::vector<u8>> list_keys;
     std::unordered_set<u64> list_ready; ///< permutation hashes with metadata and SPIR-V cached
+
+    /// lbppc (A10): the permutation hashes the pipeline keys on disk name (read by the preload),
+    /// and the index a new permutation is saved under (never another specialization's files).
+    std::unordered_set<u64> key_perms;
+    size_t ChoosePermIndex(u64 pgm_hash, const Program* program,
+                           const Shader::StageSpecialization& spec, bool& cacheable);
     bool list_build_pending = false;
     std::filesystem::path list_code_dir; ///< the game's code of such programs, kept by the player
     std::unordered_map<u64, Shader::Gcn::RecordedSharps> list_sharps; ///< by permutation hash

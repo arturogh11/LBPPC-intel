@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <boost/asio/io_context.hpp>
 #include "common/polyfill_thread.h"
+#include "video_core/cache_storage.h"
 #include "video_core/renderdoc.h"
 #include <cstring>
 #include <mutex>
@@ -325,6 +326,11 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
             SDL_Delay(1);
         }
         LOG_INFO(Frontend, "Window closed by user");
+        // lbppc (A10): the shader cache's queued writes go to disk first (at most 3 s; what is
+        // left is dropped whole: each permutation is one write, its metadata last).
+        if (!Storage::DataBase::Instance().Drain(std::chrono::milliseconds(3000))) {
+            std::printf("Pipeline cache: writes still queued at exit were dropped\n");
+        }
         std::fflush(stdout);
         std::_Exit(0);
     });
