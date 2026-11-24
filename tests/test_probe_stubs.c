@@ -10,3 +10,6 @@ __attribute__((weak)) int runtime_sfo_value(const char *path, const char *key, c
     if (text && text_size) text[0] = 0;
     return 0; // no param.sfo in tests
 }
+// The GPU library's #43 watch hooks (probe.c): nothing to watch in tests.
+__attribute__((weak)) void lbppc_watch_set(uint64_t address) { (void)address; }
+__attribute__((weak)) void lbppc_read_trap_set(uint64_t address, uint64_t size) { (void)address; (void)size; }
