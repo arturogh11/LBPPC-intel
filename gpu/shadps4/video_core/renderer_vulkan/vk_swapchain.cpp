@@ -18,13 +18,13 @@
 #include "video_core/renderer_vulkan/vk_present_timing.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
+#include "video_core/buffer_cache/lbppc_drawpos.h"
 #ifdef _WIN32
 #include <cstring>
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <vk_mem_alloc.h>
-#include "video_core/buffer_cache/lbppc_drawpos.h"
 #endif
 
 namespace Vulkan {
