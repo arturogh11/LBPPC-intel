@@ -103,6 +103,19 @@ def locate(game, wanted, update=None):
     return found
 
 
+TRAILER_MAGIC = b'BLPSPVH1'  # video_core/cache_integrity.h: 8 bytes magic + u64 hash of the code
+TRAILER_SIZE = 16
+
+
+def strip_trailer(blob):
+    """A meta without the code check's trailer the collecting build's cache added: the list holds
+    the metadata only (the player's code is translated from their own files, so the collector's
+    code hash would refuse it), and two caches' metas compare by their fields, not their code."""
+    if len(blob) >= TRAILER_SIZE and blob[-TRAILER_SIZE:-TRAILER_SIZE + 8] == TRAILER_MAGIC:
+        return blob[:-TRAILER_SIZE]
+    return blob
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('game')
@@ -122,6 +135,7 @@ def main():
             if name.endswith('_vs'):  # a vertex shader's attribute V#s (RegisterAttribSharps)
                 sharps.setdefault(name[:-3], blob)
                 continue
+            blob = strip_trailer(blob)
             versions.add(('meta',) + struct.unpack_from('<II', blob, 0))
             if name in metas and metas[name] != blob:
                 dropped.add((cache, name))

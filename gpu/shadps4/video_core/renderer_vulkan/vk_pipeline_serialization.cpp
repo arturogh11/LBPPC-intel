@@ -515,7 +515,9 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
 size_t PipelineCache::ChoosePermIndex(u64 pgm_hash, const Program* program,
                                       const Shader::StageSpecialization& spec, bool& cacheable) {
     auto& storage = Storage::DataBase::Instance();
-    const bool look = storage.IsOpened() && !EmulatorSettings.IsPipelineCacheArchived();
+    // A reader (another game holds the folder) saves nothing, so its indices need no disk check.
+    const bool look =
+        storage.IsOpened() && storage.IsWriter() && !EmulatorSettings.IsPipelineCacheArchived();
     const auto choice = CachePairing::ChooseIndex(
         [&](size_t i) {
             return program && i < program->modules.size() && program->modules[i].spec.Valid();
@@ -548,8 +550,13 @@ size_t PipelineCache::ChoosePermIndex(u64 pgm_hash, const Program* program,
             Shader::StageSpecialization disk_spec{};
             disk_spec.info = &disk_info;
             disk_spec.Deserialize(ar);
-            return CachePairing::Classify(true, perm_idx_ar == i && disk_spec == spec,
-                                          named_by_key);
+            // operator== indexes the other's lists by this one's sizes: a meta from another
+            // shader layout (or damaged) must not be read past its lists.
+            const bool same_sizes = disk_spec.buffers.size() == spec.buffers.size() &&
+                                    disk_spec.images.size() == spec.images.size() &&
+                                    disk_spec.samplers.size() == spec.samplers.size();
+            return CachePairing::Classify(
+                true, perm_idx_ar == i && same_sizes && disk_spec == spec, named_by_key);
         });
     cacheable = choice.cacheable;
     return choice.index;
@@ -890,6 +897,9 @@ void PipelineCache::InstallShaderList() {
     if (!list_env || !*list_env || !app0 || !*app0) {
         return;
     }
+    if (!Storage::DataBase::Instance().IsWriter()) {
+        return; // another game holds the cache folder: nothing here would be saved
+    }
     const auto list = ReadWholeFile(list_env);
     if (list.size() < 20 || std::memcmp(list.data(), "LBPSLST2", 8) != 0) {
         std::printf("Shaders: no shader list at %s\n", list_env);
@@ -931,7 +941,12 @@ void PipelineCache::InstallShaderList() {
     std::vector<std::pair<std::string, std::vector<u8>>> metas, keys;
     for (u32 n = r.Get<u32>(); r.ok && n--;) {
         auto name = r.Str();
-        metas.emplace_back(std::move(name), r.Blob());
+        auto blob = r.Blob();
+        // lbppc (#68): a list collected from a cache this build wrote has the collector's code
+        // trailer; the code here is translated from the player's files, so the list's meta is
+        // the bare fields (loaded unchecked) and gets the player's code's trailer when saved.
+        CacheIntegrity::StripTrailer(blob);
+        metas.emplace_back(std::move(name), std::move(blob));
     }
     for (u32 n = r.Get<u32>(); r.ok && n--;) {
         auto name = r.Str();
@@ -1099,6 +1114,9 @@ void PipelineCache::InstallShaderList() {
 }
 
 void PipelineCache::InstallListedProgram(const Shader::ShaderParams& params) {
+    if (!Storage::DataBase::Instance().IsWriter()) {
+        return;
+    }
     const auto it = list_metas.find(params.hash);
     if (it == list_metas.end()) {
         return;
@@ -1298,10 +1316,10 @@ void PipelineCache::WarmUp() {
     const std::string cached_build(build_data.begin(), build_data.end());
     if (!Storage::DataBase::Instance().IsWriter() &&
         (fresh || cached_build != build)) {
-        // lbppc (A10): another game holds this folder and this one may not clear it: a cache for
-        // another build (or GPU) is not loaded, everything compiles in play.
-        std::printf("Pipeline cache: not loaded (another game holds it, and it is not for this "
-                    "build)\n");
+        // lbppc (A10): another game holds this folder (or it is read-only) and this one may not
+        // clear it: a cache for another build (or GPU) is not loaded, everything compiles in play.
+        std::printf("Pipeline cache: not loaded (%s, and it is not for this build)\n",
+                    Storage::DataBase::Instance().NotWriterReason());
         return;
     }
     if (!fresh && cached_build != build) {

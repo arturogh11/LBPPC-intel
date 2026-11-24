@@ -45,6 +45,7 @@ bool ar_is_read_only{true};
 // lbppc (A10): the one process that writes this cache folder (see CachePairing::WriterLock).
 CachePairing::WriterLock writer_lock{};
 bool cache_writer{true};
+CachePairing::LockState lock_state{CachePairing::LockState::Writer};
 
 // bbport: cache statistics (BB_CACHE_STATS=1). Counted on the loading threads, so atomics.
 struct CacheStats {
@@ -236,11 +237,21 @@ void DataBase::Open() {
         std::filesystem::create_directories(cache_root, error);
         auto lock_path = cache_root / game_info.GameSerial();
         lock_path += ".lock";
-        cache_writer = writer_lock.Acquire(lock_path);
+        // A game still closing holds it for a moment: waited for, up to 5 s.
+        lock_state = writer_lock.AcquireWaiting(lock_path, 5000, 100, [](int ms) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        });
+        cache_writer = lock_state == CachePairing::LockState::Writer;
         if (!cache_writer) {
-            std::printf("Pipeline cache: another game is using %s: this one reads it and saves "
-                        "nothing to it\n",
-                        cache_root.string().c_str());
+            if (lock_state == CachePairing::LockState::Busy) {
+                std::printf("Pipeline cache: another game is using %s: this one reads it and "
+                            "saves nothing to it\n",
+                            cache_root.string().c_str());
+            } else {
+                std::printf("Pipeline cache: cannot write in %s (read-only folder or no "
+                            "permission): the cache is read and nothing is saved to it\n",
+                            cache_root.string().c_str());
+            }
             std::fflush(stdout);
             if (EmulatorSettings.IsPipelineCacheArchived()) {
                 return; // an archive is rewritten by its writer: not opened at all
@@ -466,6 +477,14 @@ std::filesystem::path DataBase::DriverCachePath() const {
 
 bool DataBase::IsWriter() const {
     return cache_writer;
+}
+
+const char* DataBase::NotWriterReason() const {
+    if (cache_writer) {
+        return "";
+    }
+    return lock_state == CachePairing::LockState::Busy ? "another game holds it"
+                                                       : "its folder cannot be written";
 }
 
 void DataBase::Clear() {

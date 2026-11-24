@@ -158,6 +158,8 @@ file(GLOB_RECURSE BB_SHADER_BUILD_SOURCES CONFIGURE_DEPENDS
     shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.*
     shadps4/video_core/renderer_vulkan/vk_compute_pipeline.*
     shadps4/video_core/renderer_vulkan/vk_shader_util.*
+    shadps4/video_core/cache_pairing.h shadps4/video_core/cache_integrity.h
+    shadps4/video_core/cache_storage.cpp
     shadps4/common/serdes.h)
 list(SORT BB_SHADER_BUILD_SOURCES)
 set(BB_SHADER_BUILD_HASHES "")

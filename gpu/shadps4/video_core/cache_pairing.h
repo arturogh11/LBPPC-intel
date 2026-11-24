@@ -29,11 +29,13 @@
 #include "common/hash.h"
 
 #ifdef _WIN32
+#include <cstdlib>
 #include <fcntl.h>
 #include <io.h>
 #include <share.h>
 #include <sys/stat.h>
 #else
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
@@ -146,14 +148,18 @@ struct FileEntry {
 /// The files the size cap removes, in the order to remove them: leftover temporary files (the
 /// caller holds the writer lock, so none is being written), then whole permutations (metadata,
 /// its attribute record, its code) and pipeline keys, oldest first (a permutation's age is its
-/// newest file's), until the folder is 10% under the cap. The profile/build/list marks and the
-/// driver's cache are never removed. limit 0: no cap.
+/// newest file's), until those files are 10% under the cap. The profile/build/list marks and the
+/// driver's cache are never removed and not counted. limit 0: no cap.
 [[nodiscard]] inline std::vector<std::string> PlanPrune(const std::vector<FileEntry>& files,
                                                         u64 limit) {
     std::vector<std::string> out;
     u64 total = 0;
     for (const auto& f : files) {
-        total += f.size;
+        // The kept files (the driver's cache can be most of the folder) are never removed, so
+        // they do not count: counted, a cap under their size emptied every permutation.
+        if (Parse(f.name).kind != Kind::Keep) {
+            total += f.size;
+        }
     }
     for (const auto& f : files) {
         if (Parse(f.name).kind == Kind::Temp) {
@@ -253,6 +259,13 @@ template <class InMemory, class OnDisk>
     return {i, false};
 }
 
+/// What WriterLock::Acquire found.
+enum class LockState {
+    Writer,     ///< this process holds the folder (or the file system has no locks: writes anyway)
+    Busy,       ///< another process holds it
+    Unwritable, ///< the lock file cannot be made or opened (a read-only folder, no permission)
+};
+
 /// A file only one process holds at a time (closed with the process, also when it is killed):
 /// the cache folder's writer. Another game started on the same cache reads it but writes nothing,
 /// so two writers never number the same permutation differently or interleave a pair.
@@ -265,21 +278,49 @@ public:
         Release();
     }
 
-    /// True when this process now holds `path` (created if missing).
+    /// Tries once to hold `path` (created if missing). The handle is not inherited by child
+    /// processes, so a process the game starts never keeps the folder held after the game ends.
     template <class Path>
-    bool Acquire(const Path& path) {
+    LockState Acquire(const Path& path) {
         Release();
 #ifdef _WIN32
-        fd = _wsopen(path.wstring().c_str(), _O_RDWR | _O_CREAT | _O_BINARY, _SH_DENYRW,
-                     _S_IREAD | _S_IWRITE);
+        fd = _wsopen(path.wstring().c_str(), _O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT,
+                     _SH_DENYRW, _S_IREAD | _S_IWRITE);
+        if (fd >= 0) {
+            return LockState::Writer;
+        }
+        // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33): another process has it open.
+        return _doserrno == 32 || _doserrno == 33 ? LockState::Busy : LockState::Unwritable;
 #else
         fd = ::open(path.string().c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if (fd < 0) {
+            return LockState::Unwritable;
+        }
+        int r;
+        do {
+            r = ::flock(fd, LOCK_EX | LOCK_NB);
+        } while (r != 0 && errno == EINTR);
+        if (r != 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
             ::close(fd);
             fd = -1;
+            return LockState::Busy;
         }
+        // Any other error (a file system without flock: some network shares) is not another
+        // game: the folder is written as before the lock existed.
+        return LockState::Writer;
 #endif
-        return fd >= 0;
+    }
+
+    /// Acquire, tried again while another process holds the folder (a game still closing), every
+    /// `step` for at most `wait`. sleep(step) is the caller's (tests pass a no-op).
+    template <class Path, class Sleep>
+    LockState AcquireWaiting(const Path& path, int wait_ms, int step_ms, Sleep&& sleep) {
+        LockState state = Acquire(path);
+        for (int waited = 0; state == LockState::Busy && waited < wait_ms; waited += step_ms) {
+            sleep(step_ms);
+            state = Acquire(path);
+        }
+        return state;
     }
 
     void Release() {

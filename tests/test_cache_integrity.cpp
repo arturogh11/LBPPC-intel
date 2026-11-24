@@ -86,6 +86,30 @@ int main() {
     assert(std::equal(list_blob.begin(), list_blob.end(), played.begin()));
     assert(ParseTrailer(played.data() + list_blob.size(), TrailerSize) == SpirvHash(b));
 
+    // A second AppendTrailer replaces the first (the list's meta re-saved, a meta healed).
+    auto twice = list_blob;
+    AppendTrailer(twice, SpirvHash(a));
+    AppendTrailer(twice, SpirvHash(b));
+    assert(twice == played);
+    assert(TrailerOf(twice, list_blob.size()) == SpirvHash(b));
+
+    // A list built from a cache this build wrote carries the collector's trailer: stripped, the
+    // list's meta is the bare fields (not checked against the collector's code), and a meta saved
+    // from it carries only the player's own code's trailer.
+    auto collected = list_blob;
+    AppendTrailer(collected, SpirvHash(a)); // the collector's SPIR-V
+    assert(EndsWithTrailer(collected.data(), collected.size()));
+    assert(StripTrailer(collected));
+    assert(collected == list_blob);
+    assert(!StripTrailer(collected)); // nothing more to strip
+    assert(!EndsWithTrailer(nullptr, 0));
+    auto bare = MetaBody(0x66, 10);
+    assert(!StripTrailer(bare) && bare.size() == 10); // shorter than a trailer: kept
+    auto player = collected;
+    AppendTrailer(player, SpirvHash(b));
+    assert(player.size() == list_blob.size() + TrailerSize);
+    assert(Check(TrailerOf(player, list_blob.size()), b) == Verdict::Match);
+
     std::printf("cache-integrity-test: all checks passed\n");
     return 0;
 }

@@ -40,7 +40,30 @@ inline bool SpirvLooksValid(std::span<const std::uint32_t> words) {
     return words.size() >= 5 && words[0] == SpirvMagic;
 }
 
+/// True when the blob ends with a trailer (16 bytes starting with the magic).
+inline bool EndsWithTrailer(const std::uint8_t* data, std::size_t size) {
+    if (!data || size < TrailerSize) {
+        return false;
+    }
+    std::uint64_t magic = 0;
+    std::memcpy(&magic, data + size - TrailerSize, 8);
+    return magic == TrailerMagic;
+}
+
+/// Removes a trailer the blob ends with (a meta collected from a cache into the shader list, or
+/// one about to get a new trailer); true when one was removed.
+inline bool StripTrailer(std::vector<std::uint8_t>& meta) {
+    if (!EndsWithTrailer(meta.data(), meta.size())) {
+        return false;
+    }
+    meta.resize(meta.size() - TrailerSize);
+    return true;
+}
+
+/// Ends the meta with a trailer for spv_hash; a trailer it already ends with is replaced, not
+/// stacked (two trailers would read as "no trailer" and the meta's fields would look damaged).
 inline void AppendTrailer(std::vector<std::uint8_t>& meta, std::uint64_t spv_hash) {
+    StripTrailer(meta);
     const std::size_t at = meta.size();
     meta.resize(at + TrailerSize);
     std::memcpy(meta.data() + at, &TrailerMagic, 8);

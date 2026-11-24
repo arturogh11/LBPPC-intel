@@ -364,8 +364,11 @@ void TestPrune() {
                                  {MetaName(PermHash(Program, 0)) + "_vs.meta", 10, 4},
                                  {SpvName(Program, 0, Version) + ".spv", 40, 3},
                                  {"g_1.key", 6, 9}};
-    const auto plan = PlanPrune(files, 100);
+    // Counted: temp 30 + permutation 60 + key 6 (the kept 600 bytes are not).
+    assert(PlanPrune(files, 100).size() == 1); // 66 after the temp file: under the cap
+    const auto plan = PlanPrune(files, 50);
     assert(std::count(plan.begin(), plan.end(), "x.spv.tmp") == 1);
+    assert(std::count(plan.begin(), plan.end(), "g_1.key") == 0); // 6 left: under 45
     for (const auto* keep : {"profile.bin", "build.bin", "driver.vkcache"}) {
         assert(std::count(plan.begin(), plan.end(), keep) == 0);
     }
@@ -374,6 +377,11 @@ void TestPrune() {
     const auto spv = std::find(plan.begin(), plan.end(), files[6].name);
     assert(meta != plan.end() && spv != plan.end() && meta < spv);
     assert(PlanPrune(files, 0).size() == 1); // no cap: temporary files only
+    // A driver's cache bigger than the cap no longer empties every permutation.
+    std::vector<FileEntry> big_driver{{"driver.vkcache", 5000, 1},
+                                      {MetaName(PermHash(Program, 1)) + ".meta", 10, 2},
+                                      {SpvName(Program, 1, Version) + ".spv", 40, 2}};
+    assert(PlanPrune(big_driver, 1000).empty());
 }
 
 // The shader list's "already cached": code alone, or another write's, was taken as this meta's.
@@ -396,10 +404,31 @@ void TestWriterLock() {
     const auto path = std::filesystem::temp_directory_path() / "lbppc-cache-pairing-test.lock";
     {
         WriterLock first, second;
-        assert(first.Acquire(path));
-        assert(!second.Acquire(path));
-        first.Release();
-        assert(second.Acquire(path));
+        assert(first.Acquire(path) == LockState::Writer);
+        assert(second.Acquire(path) == LockState::Busy);
+        assert(!second.Held());
+        // Waiting: tries every step for the wait, then gives up still Busy.
+        int sleeps = 0;
+        assert(second.AcquireWaiting(path, 5000, 100, [&](int) { ++sleeps; }) == LockState::Busy);
+        assert(sleeps == 50);
+        // The first game closes while the second waits: the second becomes the writer.
+        sleeps = 0;
+        assert(second.AcquireWaiting(path, 5000, 100, [&](int) {
+            if (++sleeps == 3) {
+                first.Release();
+            }
+        }) == LockState::Writer);
+        assert(sleeps == 3 && second.Held());
+    }
+    // A folder the lock file cannot be made in is not "another game".
+    {
+        WriterLock lock;
+        const auto missing = std::filesystem::temp_directory_path() /
+                             "lbppc-cache-pairing-no-such-dir" / "sub" / "x.lock";
+        int sleeps = 0;
+        assert(lock.AcquireWaiting(missing, 5000, 100, [&](int) { ++sleeps; }) ==
+               LockState::Unwritable);
+        assert(sleeps == 0 && !lock.Held());
     }
     std::error_code ec;
     std::filesystem::remove(path, ec);

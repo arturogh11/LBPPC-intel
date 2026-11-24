@@ -44,6 +44,8 @@ public:
                   const std::string& meta_name, std::vector<u8>&& meta);
     /// lbppc (A10): false when another game holds this cache folder (nothing is saved then).
     [[nodiscard]] bool IsWriter() const;
+    /// Why IsWriter() is false, for messages ("" when it is the writer).
+    [[nodiscard]] const char* NotWriterReason() const;
 
     void Load(BlobType type, const std::string& name, std::vector<u8>& data);
     void Load(BlobType type, const std::string& name, std::vector<u32>& data);
