@@ -223,6 +223,55 @@ A13 (2026-11-24, RTX 4090, pod, route save copy, runs out/runs/a13a-h; numbers o
   3. Not checked: grabbed physics objects and the Create rotation tool. They are not CPU-skinned in a mesh this
      search finds, but the copy and tracker checks above cover any buffer the GPU binds the same way.
 
+A14 (2026-11-24, RTX 4090 at 144 Hz, 3440 wide, pod, route save copy, runs out/runs/a14a-l; numbers only; tools
+out/tools/a14_pacing.py and a14_stretch.py):
+- **The 4-5 ms was ours: the VideoOut thread held the flip for a vblank tick (fixed, on by default).** DrawPresent
+  lines now show each stage after the flip (FlipStage): IRQ 0.04 ms, label 0.04, queued for the VideoOut thread 0.13
+  (PrepareFrame done), then *taken* 1.3-1.6 ms (normal) or 3.2-3.8 ms (late), always at a vblank tick; swap thread
+  and Present under 0.01 ms more. The game sets flip rate 1, and at the 480 Hz vblank of the limited presets
+  (low latency on: BB_VBLANK_HZ=0, 30 FPS limit) a flip was taken only on an even tick, every 4.17 ms. Flips are
+  33.33 ms apart (8 such periods), so the phase drifts slowly and 0.2-16% of frames per stretch waited a whole
+  extra period. Now (driver.cpp) a flip is taken as it comes when the vblank runs at 240 Hz or more and a frame
+  limit is set; LBPPC_FLIP_NOW=0 restores the old way, =1 forces it at any rate. Present after flip: p50 1.73 /
+  p99 2.80 ms (gameplay part of a14a; 4.49 over the whole run) -> p50 0.26 / p99 0.34 ms (a14b, a14l default).
+  Present intervals p1 32.44 / p99 34.27 -> p1 32.72 / p99 33.97, long/short pairs 1 -> 0. 30.0 FPS kept. The low
+  latency off preset (60 Hz vblank, no limit) is unchanged (the flip rate still counts there).
+- **What reaches the screen (LBPPC_PRESENT_WAIT=1, new, off by default):** VK_KHR_present_id + present_wait (4090
+  yes; Radeon iGPU driver 23.40: not supported). "DrawShown:" lines give the time vkWaitForPresentKHR returned; with
+  "DrawGpuDone:" (the frame's GPU work finished) on the same clock. On this PC the return is when the driver took
+  the image, not a scan-out time: intervals are not whole 144 Hz refreshes (p50 1.5 ms off one), also in exclusive
+  fullscreen (a14c), and it returns 0.6-0.9 ms after the frame's GPU work is done. So the monitor's refresh/VRR
+  state could not be read from it; the intervals look like VRR or a driver-side time.
+  - Low latency on (Reflex, the default preset): the frame is presented right after its flip while the GPU still
+    draws it, and it is taken when the GPU finishes: ~10 ms after the present, but every ~2.2 s for exactly 12
+    frames (sometimes 18) ~20 ms (a14f: GPU done p50 9.8 ms normally, 19.6 ms in those stretches; shown after GPU
+    done 0.6 / 0.9 ms). Each stretch starts with a 41-44 ms and ends with a 23-25 ms interval on screen: 1.4-3.4%
+    of intervals differ by more than 1.5 refreshes (a14a 14, a14b 23, a14c 34 of ~1,000). This is GPU work
+    finishing late (the GPU's own timing, likely clocks at this light load), not a wait in our code, and the flip
+    fix does not change it.
+  - Low latency off (a14d) or Reflex off at 30 FPS (a14e): the frame waits ~29.5 ms after its flip (vblank or
+    limiter slot), the GPU is long done, and the screen gets it evenly: p1 30.9 / p99 35.8 ms, 0 long/short pairs,
+    no stretches.
+  - 1-then-3 refresh pairs at 60 Hz, modelled from the present times (phase swept): before the fix 1.1% (1.6% over
+    a13g's whole run), after 0.6%; worst phase 16-17% either way (presents sitting on a vblank edge). This PC's
+    display could not be switched to 60 Hz for a direct check.
+- **Pacing option (LBPPC_PRESENT_PACE, off by default; not with frame generation):** "<ms>": a game frame's present
+  is held until that long after its flip; "gpu": until the GPU finished it.
+  - PACE=24 (a14h): presents at flip + 24.26 ms (p99 24.42), screen intervals p1 31.0 / p99 35.6, stretches 0,
+    long/short pairs 6 of 993 (from one hitch). Added latency ~15 ms against Reflex alone (shown at flip + ~25 ms
+    instead of ~10, or ~20 in a stretch); still ~5 ms less than low latency off. Not safe on by default: the hold
+    must be longer than the frame's GPU time, which depends on the scene and GPU (24 ms covers the 4090 in the
+    pod, p99 GPU 22-24 ms), and it gives back most of what low latency gains.
+  - PACE=gpu (a14g): no help (the screen already follows GPU completion): 21 long/short pairs.
+  - Frame generation (FSR 3.1, a14i with the fix and PACE=24 set, a14k without): pacing stays off, 1 generated +
+    1 shown per game frame, 30.0 game FPS in both. The generated image reaches the screen only ~5 ms before the
+    game's own (intervals 4-7 then 27-30 ms) in both runs: it needs the frame's GPU work too. That is frame
+    generation's existing behaviour with low latency, not this change. DLSS frame generation not run.
+  - Radeon iGPU (BB_GPU_ID=1, a14j): 17.7 FPS (GPU-bound), PrepareFrame waits ~55 ms for a free frame; the flip is
+    taken 0.01 ms after it is queued. No 30 FPS cadence to judge there.
+- For testers on low latency with "slower, then snaps": try LBPPC_PRESENT_PACE=24 (or low latency off) and say
+  whether it goes away. That tells whether the 12-frame GPU stretches are what they see.
+
 ## Splitscreen (#45): what it takes
 
 Not a bug in what exists: the port has exactly one PS4 user and one pad. sceUserServiceGetLoginUserIdList lists
