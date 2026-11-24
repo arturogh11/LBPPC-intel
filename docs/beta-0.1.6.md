@@ -1,4 +1,4 @@
-# LBPPC 0.1.6 beta 2: tester guide
+# LBPPC 0.1.6 beta 3: tester guide
 
 Thank you for testing! This is a test build of the next LBPPC update. It fixes a lot of the problems you reported,
 but nobody has been able to check every fix on a real PC yet. That is your job: try the things below, tell us
@@ -6,7 +6,26 @@ what you see, and send a report.
 
 This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and keep your normal LBPPC around.
 
-**What's new in beta 2** (if you tested beta 1, install beta 2 the same way, in a new folder, and set the game up
+**What's new in beta 3** (install it the same way, in a new folder; no new setup is needed):
+- Frame generation (FSR 3.1 and DLSS): the in-between frames are really in between now. Until beta 2 the FSR 3.1
+  in-between frame was almost a copy of the next frame (only the UI moved), because the picture without the UI had
+  red and blue swapped and the game took nearly all of it for UI. DLSS got the same wrong picture, and its motion
+  vectors were far too long. Switches to turn the fixes off: `LBPPC_FG_HUDLESS_ORDER=copy` (the old picture),
+  `LBPPC_DLSS_FG_MVEC=pixels` (the old DLSS vectors). Also new since beta 2: the picture before the UI is taken at
+  the end of the game's final pass, the depth before the game clears it, and FSR 3.1's own steps wait for each
+  other (`LBPPC_FG_HUDLESS_AT=draw`, `LBPPC_FG_DEPTH_AT=display`, `LBPPC_FSR3_BRIDGE_BARRIERS=0` turn those off).
+- Launcher friends list: no more automatic sign-ins after shadNet refused the account (#80).
+- Set up: a split Google Drive download (eboot.bin missing) now tells you which part is missing (#84).
+- Linux: game files are found whatever their capital letters (#52).
+- Online: name lookups answered from memory, and requests say what failed (#57).
+- Online: levels whose resources the server is missing (Refresh, 404 errors) get them from your own game files
+  (`LBPPC_LOCAL_RESOURCES=0` turns it off) (#72).
+- Intel HD graphics: a guard against the driver's shader compiler crash (#66, #53) (`LBPPC_DRIVER_FAULT_GUARD=0`
+  turns it off).
+- Linux (Wine/Proton): sleeps and thread times fixed (#63) (`LBPPC_WINE_SLEEP=0` turns it off).
+- The wind test switch from beta 2 (`LBPPC_WIND_TEST`) is gone: it changed nothing the game uses.
+
+**What was new in beta 2** (if you tested beta 1, install beta 2 the same way, in a new folder, and set the game up
 again for the Portuguese voices):
 - Switching frame generation inside a level no longer crashes.
 - Save import accepts the `00000001` folder itself.
@@ -14,7 +33,7 @@ again for the Portuguese voices):
 - Portuguese: the story characters speak European Portuguese (new switch `LBPPC_VOICE_PATHS=0` turns it off).
 - FSR frame generation no longer pauses itself after a single stutter, or with V-Sync on a 60 Hz screen.
 - Launcher translations for the new texts, in all launcher languages.
-- The slower-GPU-clock test switch is gone; the wind test switch (`LBPPC_WIND_TEST=80`) is the wind test now.
+- The slower-GPU-clock test switch is gone.
 
 ## 1. Install it next to your normal LBPPC
 
@@ -22,17 +41,17 @@ Do **not** unzip it over your normal LBPPC folder.
 
 1. **Back up your saves first.** Open your normal LBPPC folder and copy the `user` folder somewhere safe
    (for example your Desktop, renamed to `user-backup`). That folder holds your saves and profile.
-2. Unzip `LBPPC-0.1.6-beta2-windows.zip` into a **new** folder, for example `C:\LBPPC-beta`.
+2. Unzip `LBPPC-0.1.6-beta3-windows.zip` into a **new** folder, for example `C:\LBPPC-beta`.
    You will get a folder called `LBPPC` with `LBPPC.exe` inside.
 3. To play with your own saves, copy your `user` folder (a copy, not the original) into the new `LBPPC` folder,
    next to `LBPPC.exe`.
-4. Start `LBPPC.exe` from the new folder. The title bar should say **0.1.6-beta2**.
+4. Start `LBPPC.exe` from the new folder. The title bar should say **0.1.6-beta3**.
 5. Choose your game folder (and the 1.28 update folder, if yours is separate) and let it set up, the same way you
    did the first time. Sign in again on the Online page if you play online.
 
 Your normal LBPPC is not changed. To go back, just start `LBPPC.exe` from your normal folder.
 
-**Linux (AppImage):** run `LBPPC-0.1.6-beta2-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
+**Linux (AppImage):** run `LBPPC-0.1.6-beta3-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
 the same place as before, so back up `~/.local/share/LBPPC/user` before you start it.
 
 ## 2. Test switches (A/B tests)
@@ -86,12 +105,9 @@ again once, the effects in use are built first, and old shader caches are rebuil
 - [ ] If you had #68 before: play the same place. Does it still happen?
 
 ### Particles in strong wind (#43)
-Particles behaving strangely in strong wind. **Experiment: off unless you switch it on.**
-- [ ] Find a place with strong wind and particles. Watch it normally.
-- [ ] A/B: turn on `LBPPC_WIND_TEST=80`, go to the same place (fire, gas, a score bubble).
-      Better, worse (wind the other way?), or the same? The game reads a small wind field back from the GPU
-      every frame; on PC it is all zeros, and we do not yet know whether zero means "no wind".
-- [ ] Also tell us if anything else changed with the switch on (animations, timing, speed).
+Particles behaving strangely in strong wind. **Not fixed yet, no switch.** The wind test switch of beta 2 is
+gone: it changed a copy of the wind field that the game never reads. We are still looking for the real cause.
+- [ ] If you see it, send a report with the level name and a short video.
 - (The slower-GPU-clock switch from beta 1 is gone from `beta.env`: your tests showed it made no difference.
   Thank you!)
 
@@ -100,6 +116,26 @@ Changing frame generation (Off / FSR 3.1 / DLSS) in a level could crash, most of
 **Fixed in beta 2, on, no switch** (we could make it crash here, and it no longer does; it still needs your long
 runs to be sure).
 - [ ] In a level, switch between Off, FSR 3.1 and DLSS several times. Any crash? Send a report if so.
+
+### Frame generation in-between frames (new in beta 3)
+The frames that frame generation adds were nearly copies of the next real frame: on a recording at quarter speed
+only the UI moved in between. Now they are real in-between frames. **On.**
+- [ ] Turn on FSR 3.1 frame generation and play a level with camera movement (or the Stitchem Manor movie).
+      Does motion look smoother than in beta 2? Any ghosting (double edges), flicker or wrong colours?
+- [ ] Same with DLSS frame generation (GeForce RTX 40 or newer). Is it still blotchy? Where?
+- [ ] A/B (only if something looks wrong): `LBPPC_FG_HUDLESS_ORDER=copy` (both FSR and DLSS as in beta 2),
+      `LBPPC_DLSS_FG_MVEC=pixels` (DLSS vectors as in beta 2).
+- [ ] Does frame generation still switch off when you pick up a bubble or a speech bubble shows?
+- Known: with FSR 3.1, fast moving things are blended between the two frames (a little ghosting) rather than moved;
+  better motion vectors are still being worked on.
+
+### Online: missing level resources, names (#72, #57)
+- [ ] Play community levels that showed missing objects or 404 errors on Refresh. Do they load now?
+- [ ] A/B: `LBPPC_LOCAL_RESOURCES=0` (as in beta 2).
+
+### Intel HD graphics, Wine (#66, #53, #63)
+- [ ] Intel HD graphics: does the game get past the start now? `LBPPC_DRIVER_FAULT_GUARD=0` turns the guard off.
+- [ ] Linux with Wine/Proton: smoother timing? `LBPPC_WINE_SLEEP=0` turns the fix off.
 
 ### FSR frame generation pausing itself (new in beta 2)
 FSR frame generation could switch itself off for a while after one stutter, or all the time with V-Sync on a
@@ -166,17 +202,18 @@ extra checks for crash reports. Nothing to test on purpose: just play, and send 
 
 ## 5. Quick checklist
 
-- [ ] Backed up `user`, installed in a new folder, title bar says 0.1.6-beta2
+- [ ] Backed up `user`, installed in a new folder, title bar says 0.1.6-beta3
 - [ ] Set up the game again (voices)
 - [ ] First start: the log says `Game files: all present` (or a note you understand)
 - [ ] Create mode: no crash
 - [ ] Above 1080p: fog without stripes (A/B `LBPPC_SCREEN_CONSTANTS`)
 - [ ] Clear shader cache, then pop-in test (A/B `LBPPC_PIPELINE_WAIT_MS=0`)
-- [ ] Wind particles (A/B `LBPPC_WIND_TEST=80`)
 - [ ] Pod Earth (A/B `LBPPC_MOTION_SENSORS=0`)
 - [ ] Voices in your language
 - [ ] Online sign-in and friends list
 - [ ] Frame generation switched a few times inside a level: no crash
 - [ ] FSR frame generation stays on after a stutter, and with V-Sync on a 60 Hz screen
+- [ ] Frame generation (FSR 3.1, DLSS): smoother, no wrong colours; DLSS not blotchy
+- [ ] Community levels that had 404s on Refresh
 - [ ] Save import (if you have a PS4 save): the `00000001` folder works too
 - [ ] One report per test, with which switch was on
