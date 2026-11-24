@@ -908,6 +908,22 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                             lbppc_final_comp_stack.clear(); // pushes without pops: start over
                         }
                         lbppc_final_comp_stack.push_back(label.starts_with("FinalComp"));
+                        // lbppc diagnostics: LBPPC_MARKER_ORDER=<n>: the game's markers (nesting up to 4) of one
+                        // frame, from the n-th ClearStuffWhileWaitingForMLAA to the next, in submission order.
+                        static const int marker_order_at = [] {
+                            const char* env = std::getenv("LBPPC_MARKER_ORDER");
+                            return env ? std::atoi(env) : 0;
+                        }();
+                        if (marker_order_at > 0) {
+                            static int clears = 0;
+                            if (label.starts_with("ClearStuffWhileWaitingForMLAA")) {
+                                ++clears;
+                            }
+                            if (clears == marker_order_at && lbppc_final_comp_stack.size() <= 4) {
+                                std::printf("Marker order: %*s%.*s\n", int(lbppc_final_comp_stack.size() * 2), "",
+                                            int(label.size()), label.data());
+                            }
+                        }
                         // The scene is drawn; the HTILE clear in this scope empties its depth for the frame's end.
                         if (rasterizer && label.starts_with("ClearStuffWhileWaitingForMLAA")) {
                             rasterizer->LbpSceneEnd();

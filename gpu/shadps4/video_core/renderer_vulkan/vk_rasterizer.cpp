@@ -3581,6 +3581,27 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
             (regs.depth_render_control.depth_clear_enable && regs.depth_control.depth_enable &&
              regs.depth_control.depth_write_enable) ||
             texture_cache.IsMetaCleared(htile_address, slice);
+        // lbppc diagnostics: LBPPC_DEPTH_LOG=<address>: that depth target's clears (first 400).
+        static const u64 depth_log_address = [] {
+            const char* env = std::getenv("LBPPC_DEPTH_LOG");
+            return env ? std::strtoull(env, nullptr, 16) : 0ull;
+        }();
+        if (depth_log_address && image.info.guest_address == depth_log_address && is_depth_clear) {
+            static u32 logged = 0;
+            if (logged++ < 400) {
+                u64 ps = 0;
+                for (const auto* stage : pipeline->GetStages()) {
+                    if (stage && stage->sw_stage == Shader::SwStage::Fragment) ps = stage->pgm_hash;
+                }
+                std::printf("Depth log: cleared by ps %016llx htile %#llx (meta cleared %d) | clear enable %d "
+                            "test %d write %d func %u value %g\n",
+                            (unsigned long long)ps, (unsigned long long)htile_address,
+                            int(texture_cache.IsMetaCleared(htile_address, slice)),
+                            int(regs.depth_render_control.depth_clear_enable),
+                            int(regs.depth_control.depth_enable), int(regs.depth_control.depth_write_enable),
+                            u32(regs.depth_control.depth_func), regs.depth_clear);
+            }
+        }
         const bool is_stencil_clear = regs.depth_render_control.stencil_clear_enable;
         texture_cache.TouchMeta(htile_address, slice, false);
         ASSERT(desc.view_info.range.extent.levels == 1 && !image.binding.needs_rebind);
