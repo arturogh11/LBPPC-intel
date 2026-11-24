@@ -34,5 +34,8 @@ int bb_setjmp(unsigned long long*) { std::abort(); }
 uint64_t runtime_process_time_counter() { return runtime_process_time_us() * 1000; }
 int32_t* runtime_errno() { std::abort(); }
 int runtime_memory_write_backing(uintptr_t, const void*, uint64_t) { std::abort(); }
+// src/probe.c's #43 diagnostics, called from the texture cache (env-gated, never in tests).
+void lbppc_watch_set(uint64_t) {}
+void lbppc_read_trap_set(uint64_t, uint64_t) {}
 }
 

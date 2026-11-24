@@ -364,6 +364,14 @@ add_executable(jpeg-test EXCLUDE_FROM_ALL ../tests/test_jpeg.c ../src/runtime_jp
 target_include_directories(jpeg-test PRIVATE ../src)
 target_compile_options(jpeg-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
+# lbppc: online (#57, #72): the NpManager request table and lookup cache; the FARC resource index.
+add_executable(np-requests-test EXCLUDE_FROM_ALL ../tests/test_np_requests.cpp)
+target_include_directories(np-requests-test PRIVATE bbnet/vendor/shadps4 shadps4)
+target_compile_options(np-requests-test PRIVATE -UNDEBUG -Wall -Wextra)
+add_executable(farc-index-test EXCLUDE_FROM_ALL ../tests/test_farc_index.cpp)
+target_include_directories(farc-index-test PRIVATE bbnet/vendor/shadps4)
+target_compile_options(farc-index-test PRIVATE -UNDEBUG -Wall -Wextra)
+
 add_executable(command-buffer-test EXCLUDE_FROM_ALL ../tests/test_command_buffers.cpp)
 target_compile_options(command-buffer-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(command-buffer-test PRIVATE ..)
