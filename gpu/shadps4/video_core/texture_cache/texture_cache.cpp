@@ -7,6 +7,7 @@
 #include <boost/container/small_vector.hpp>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <set>
 #include <xxhash.h>
 
@@ -1044,7 +1045,16 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc, Vi
             }
             Image& dumped = slot_images[image_id];
             const VAddr a = dumped.info.guest_address;
-            if (armed && (all ? (!dumped.info.props.is_block && done.insert(a).second) : pending.erase(a) > 0)) {
+            // LBPPC_TEX_DUMP_SKIP=<n>: a listed address is dumped at its (n+1)-th use, not its first (#43: the wind
+            // volume of a later frame).
+            static const u32 dump_skip = [] {
+                const char* env = std::getenv("LBPPC_TEX_DUMP_SKIP");
+                return env ? u32(std::strtoul(env, nullptr, 0)) : 0u;
+            }();
+            static std::map<VAddr, u32> uses;
+            const bool skipped = armed && !all && pending.contains(a) && uses[a]++ < dump_skip;
+            if (armed && !skipped &&
+                (all ? (!dumped.info.props.is_block && done.insert(a).second) : pending.erase(a) > 0)) {
                 const char* dir = std::getenv("BB_DUMP_DIR");
                 runtime.DumpImage(&dumped, std::format("{}/tex_{:x}_{}x{}_{}.raw", dir && *dir ? dir : "out/dump", a,
                                                        dumped.info.size.width, dumped.info.size.height,
