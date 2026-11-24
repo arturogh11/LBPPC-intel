@@ -101,6 +101,134 @@ static void DispatchLogCount(u64 hash, u32 x, u32 y, u32 z) {
     std::puts(line.c_str());
 }
 
+// lbppc diagnostics (#43): LBPPC_GAS_STATS=<hash>[,<hash>...] (16 or fewer leading hex digits of compute program
+// hashes): every LBPPC_GAS_STATS_EVERY-th dispatch (default 32) of each listed program, each of its buffer bindings
+// is copied to host memory after the dispatch, in GPU order, without touching guest memory. One line per slot when
+// the copy lands: dispatch index of that program, slot, address, buffer format, float count, mean, mean abs,
+// non-finite, denormal and zero counts, and a hash of the bytes (exact comparison between GPUs). Numbers only.
+struct LbppcGasBinding {
+    u32 slot;
+    VAddr address;
+    const VideoCore::Buffer* buffer;
+    u64 offset;
+    u64 size;
+    bool written;
+    u32 dfmt, nfmt;
+    u64 guest_hash, guest_zero; // guest memory over the binding when it was bound (before the dispatch)
+};
+static thread_local bool lbppc_gas_collect = false;
+static thread_local std::vector<LbppcGasBinding> lbppc_gas_bindings;
+static bool LbppcGasSample(u64 hash, u64& index) {
+    static const std::vector<std::pair<u64, u32>> wanted = [] {
+        std::vector<std::pair<u64, u32>> list;
+        for (const char* c = std::getenv("LBPPC_GAS_STATS"); c && *c;) {
+            const char* start = c;
+            char* end;
+            const u64 value = std::strtoull(c, &end, 16);
+            const u32 digits = u32(end - start);
+            if (digits == 0 || digits > 16) break;
+            list.emplace_back(value << (64 - 4 * digits), 4 * digits);
+            c = *end == ',' ? end + 1 : end;
+            if (*end != ',') break;
+        }
+        return list;
+    }();
+    if (wanted.empty()) return false;
+    static const u64 every = [] {
+        const char* env = std::getenv("LBPPC_GAS_STATS_EVERY");
+        const u64 n = env ? std::strtoull(env, nullptr, 0) : 32;
+        return n ? n : 1;
+    }();
+    // LBPPC_GAS_STATS_MAX=n: only dispatch indices below n are sampled.
+    static const u64 max_index = [] {
+        const char* env = std::getenv("LBPPC_GAS_STATS_MAX");
+        return env ? std::strtoull(env, nullptr, 0) : ~0ull;
+    }();
+    static std::mutex mutex;
+    static std::map<u64, u64> counts;
+    for (const auto& [prefix, bits] : wanted) {
+        if ((hash >> (64 - bits)) == (prefix >> (64 - bits))) {
+            std::scoped_lock lock{mutex};
+            index = counts[hash]++;
+            return index < max_index && index % every == 0;
+        }
+    }
+    return false;
+}
+static void LbppcGasReadback(Runtime& runtime, Scheduler& scheduler, u64 hash, u64 index, u32 groups) {
+    auto& pool = runtime.GetStagingPool();
+    std::vector<std::pair<LbppcGasBinding, u64>> slots; // binding, offset in the staging allocation
+    u64 total = 0;
+    for (const auto& b : lbppc_gas_bindings) {
+        if (!b.buffer || b.size == 0) continue;
+        slots.emplace_back(b, total);
+        total += (b.size + 63) & ~u64(63);
+    }
+    lbppc_gas_bindings.clear();
+    if (total == 0) return;
+    const auto staging = pool.Request(total, VideoCore::MemoryType::HostCached, 64, true);
+    for (const auto& [b, at] : slots) {
+        const vk::BufferCopy copy{.srcOffset = b.offset, .dstOffset = staging.offset + at, .size = b.size};
+        runtime.CopyBuffer(b.buffer, staging.buffer, std::span<const vk::BufferCopy>(&copy, 1));
+    }
+    scheduler.DeferOperation([staging, slots = std::move(slots), hash, index, groups, &pool] {
+        staging.Invalidate();
+        for (const auto& [b, at] : slots) {
+            const u8* bytes = staging.mapped + at;
+            const u64 count = b.size / 4;
+            double sum = 0, abs_sum = 0;
+            u64 nonfinite = 0, denormal = 0, zero = 0;
+            for (u64 i = 0; i < count; ++i) {
+                u32 bits;
+                std::memcpy(&bits, bytes + i * 4, 4);
+                const u32 exponent = (bits >> 23) & 0xff;
+                if (exponent == 0xff) {
+                    ++nonfinite;
+                    continue;
+                }
+                if (exponent == 0) {
+                    if (bits & 0x7fffff) ++denormal; else ++zero;
+                }
+                float f;
+                std::memcpy(&f, &bits, 4);
+                sum += f;
+                abs_sum += std::fabs(f);
+            }
+            const u64 finite = count - nonfinite;
+            std::string words;
+            // Mostly-zero slots (lists rather than grids?): the first four non-zero words and their indices.
+            if (b.size > 64 && zero * 100 >= count * 99) {
+                u32 shown = 0;
+                for (u64 i = 0; i < count && shown < 4; ++i) {
+                    u32 w;
+                    std::memcpy(&w, bytes + i * 4, 4);
+                    if (w & 0x7fffffff) {
+                        words += fmt::format(" [{}]{:08x}", i, w);
+                        ++shown;
+                    }
+                }
+            }
+            if (b.size <= 64) {
+                for (u64 i = 0; i < count; ++i) {
+                    u32 w;
+                    std::memcpy(&w, bytes + i * 4, 4);
+                    words += fmt::format(" {:08x}", w);
+                }
+            }
+            std::printf("Gas stats: %016llx #%llu g%u b%u at %#llx w%d f%u/%u n%llu mean %.7g abs %.7g nf %llu "
+                        "dn %llu z %llu h %016llx gh %016llx gz %llu%s\n",
+                        (unsigned long long)hash, (unsigned long long)index, groups, b.slot,
+                        (unsigned long long)b.address, int(b.written), b.dfmt, b.nfmt,
+                        (unsigned long long)count, finite ? sum / double(finite) : 0.0,
+                        finite ? abs_sum / double(finite) : 0.0, (unsigned long long)nonfinite,
+                        (unsigned long long)denormal, (unsigned long long)zero,
+                        (unsigned long long)XXH3_64bits(bytes, b.size), (unsigned long long)b.guest_hash,
+                        (unsigned long long)b.guest_zero, words.c_str());
+        }
+        pool.FreeDeferred(staging);
+    });
+}
+
 static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     // TODO(roamic): Add support for multiple viewports and geometry shaders when ViewportIndex
     // is encountered and implemented in the recompiler.
@@ -1977,9 +2105,15 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         return;
     }
 
+    u64 gas_index = 0;
+    lbppc_gas_collect = LbppcGasSample(cs.pgm_hash, gas_index);
+    lbppc_gas_bindings.clear();
     if (!BindResources(pipeline)) {
+        lbppc_gas_collect = false;
         return;
     }
+    const bool gas_readback = lbppc_gas_collect;
+    lbppc_gas_collect = false;
 
     if (needs_barrier) {
         runtime.FlushBarriers();
@@ -2004,6 +2138,10 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     DebugState.IncDispatch();
 
     ResetBindings(true);
+    // After ResetBindings: the dispatch's buffer accesses are tracked, so the copies get their barrier.
+    if (gas_readback) {
+        LbppcGasReadback(runtime, scheduler, cs.pgm_hash, gas_index, dim_x * dim_y * dim_z);
+    }
     scheduler.KickRecording();
 }
 
@@ -3061,6 +3199,25 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                 push_data.AddOffset(binding.buffer, adjust);
                 buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
                 bound_buffers.emplace_back(buffer, offset, size, desc.is_written);
+                if (lbppc_gas_collect) {
+                    // Guest memory only where the GPU holds no newer data (a read there would fault into a
+                    // download on this thread): gh 0 / gz all ones = not read.
+                    u64 guest_hash = 0, guest_zero = ~0ull;
+                    if (memory->IsValidGpuMapping(vsharp.base_address, 0) &&
+                        !buffer_cache.IsRegionGpuModified(vsharp.base_address, size)) {
+                        const auto* guest = reinterpret_cast<const u8*>(vsharp.base_address);
+                        guest_hash = XXH3_64bits(guest, size);
+                        guest_zero = 0;
+                        for (u64 i = 0; i + 4 <= size; i += 4) {
+                            u32 w;
+                            std::memcpy(&w, guest + i, 4);
+                            guest_zero += (w & 0x7fffffff) == 0;
+                        }
+                    }
+                    lbppc_gas_bindings.push_back({buffer_index, vsharp.base_address, buffer, offset, size,
+                                                  desc.is_written, u32(vsharp.GetDataFmt()),
+                                                  u32(vsharp.GetNumberFmt()), guest_hash, guest_zero});
+                }
                 static const bool keep_images = std::getenv("LBPPC_NO_BUFFER_IMAGE_INVALIDATE") != nullptr;
                 // lbppc: LBP3 overwrites render targets' memory with a compute shader that binds no images (run.py).
                 // The images are kept, so remember it: BeginRenderingFull applies it as a clear where it matters.
