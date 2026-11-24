@@ -334,6 +334,48 @@ static void test_mouse_to_axis(void) {
     puts("PASS: mouse_to_axis (output-value lerp: steady state, responsiveness, 180 reversal, saturation)");
 }
 
+/* #71 (rotation tool jumps): a mouse moving at a constant speed gives a steady stick value whatever the game's read
+ * pattern. The window thread adds motion at ~1 ms pumps and every read drains it; the game reads 2-3 times a frame at
+ * irregular times (two reads 0.2-0.3 ms apart, then a long gap). Whole pixels only, as the deltas arrive. The value
+ * at every read once settled stays within 12% of the even-reads value: no read takes a burst that jumps the stick. */
+static int mouse_read_pattern_spread(const double *offsets_ms, int reads, double px_per_ms, int *lo, int *hi) {
+    MouseParams mouse={.deadzone_offset=0.5f,.speed=1.0f,.speed_offset=0.125f,.stick=2};
+    reset_mouse_filter();
+    double pumped_to=0.0, owed=0.0, last=-1.0;
+    int x=0, y=0;
+    *lo=1000; *hi=-1000;
+    for (int frame=0;frame<200;++frame)
+        for (int r=0;r<reads;++r) {
+            const double t=frame*33.333+offsets_ms[r];
+            while (pumped_to+1.0<=t) { pumped_to+=1.0; owed+=px_per_ms; } /* one pump a millisecond */
+            const double dx=floor(owed);
+            owed-=dx;
+            double dt=last<0 ? 33.0 : t-last;
+            if (dt<1.0) dt=1.0; /* as sample_host clamps */
+            if (dt>100.0) dt=100.0;
+            last=t;
+            mouse_to_axis((float)dx,0.0f,dt,&mouse,&x,&y);
+            if (frame>=30) { if (x<*lo) *lo=x; if (x>*hi) *hi=x; }
+        }
+    return x;
+}
+static void test_mouse_read_pattern(void) {
+    static const double even[]={0.0,11.1,22.2}, pair_gap[]={0.0,0.3,16.0}, pair_late[]={0.0,0.2,30.0};
+    static const double speeds[]={0.5,2.0};
+    for (int s=0;s<2;++s) {
+        int lo, hi, elo, ehi;
+        mouse_read_pattern_spread(even,3,speeds[s],&elo,&ehi);
+        const int steady=(elo+ehi)/2;
+        assert(steady>20);
+        const double *patterns[]={pair_gap,pair_late};
+        for (int p=0;p<2;++p) {
+            mouse_read_pattern_spread(patterns[p],3,speeds[s],&lo,&hi);
+            assert(lo>=steady*88/100 && hi<=steady*112/100);
+        }
+    }
+    puts("PASS: #71 mouse stick: steady at every read for irregular read patterns (within 12%)");
+}
+
 /* T5: mouse buttons and wheel through the full binding path -- bbgpu_mouse_take, captured vs.
  * not, the index-vs-mask distinction (NAM-002/API note) and the wheel's bit layout. */
 static void test_mouse_buttons_and_wheel(void) {
@@ -481,6 +523,7 @@ int main(void) {
     test_socd_and_release_delay();
     test_digital_stick_shape();
     test_mouse_to_axis();
+    test_mouse_read_pattern();
     test_mouse_buttons_and_wheel();
 
     char path[]="/tmp/bbport-pad-test-XXXXXX";
@@ -541,6 +584,28 @@ int main(void) {
     SDL_UpdateJoysticks();
     SDL_UpdateGamepads();
     assert(pad_read_state(1,&data)==0 && data.touch_count==1 && data.touches[0].x==480);
+    /* #71 (climbing teleport): a controller stick held still reads the same at every read, however close together or
+     * far apart the game's reads are (2-3 a frame, irregular), and the first read after it is let go is centred: no
+     * held or replayed deflection that could move Sackboy further after release. */
+    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,20000));
+    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTY,-12000));
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
+    {
+        static const int gaps_us[]={0,300,16000,1000,0,33000,200,8000};
+        PadData first;
+        assert(pad_read_state(1,&first)==0 && first.left_x>128 && first.left_y<128);
+        for (int i=0;i<40;++i) {
+            if (gaps_us[i%8]) usleep(gaps_us[i%8]);
+            assert(pad_read_state(1,&data)==0 && data.left_x==first.left_x && data.left_y==first.left_y);
+        }
+    }
+    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,0));
+    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTY,0));
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
+    assert(pad_read_state(1,&data)==0 && data.left_x==128 && data.left_y==128);
+    puts("PASS: #71 controller stick: same value at every read, centred on the first read after release");
     SDL_CloseJoystick(joystick);
     if (gamepad) SDL_CloseGamepad(gamepad);
     gamepad=NULL;
