@@ -1548,6 +1548,21 @@ static void wind_zero_stores_install(void) {
  * game at 0x933389 as (the sim's field +0, -15.0) times its step argument (0.0083333): -0.125. LBPPC_FLUID_A_ZERO=1
  * makes that multiply a zero (vxorps), so the job adds only b*T: shows whether this term is the particles' drift. */
 static void fluid_a_zero_install(void) {
+    /* LBPPC_FLUID_A=<float> (#43 A7 forcing test): a is that value instead. The multiply and its store to the
+     * local (vmulss xmm0,xmm0,[rbx]; vmovss [rbp-0xc],xmm0; 9 bytes) become mov dword [rbp-0xc],imm32 and a
+     * 2-byte nop; the call below reloads xmm0 from that local. */
+    const char *force=getenv("LBPPC_FLUID_A");
+    if (force && *force) {
+        enum { AT=0x933389 };
+        static const unsigned char before[]={0xc5,0xfa,0x59,0x03, 0xc5,0xfa,0x11,0x45,0xf4};
+        if (memcmp(image+AT,before,sizeof(before))) { fprintf(stderr,"Fluid a: unexpected game code, not applied\n"); return; }
+        const float a=strtof(force,NULL);
+        unsigned char patch[9]={0xc7,0x45,0xf4,0,0,0,0, 0x66,0x90};
+        memcpy(patch+3,&a,4);
+        memcpy(image+AT,patch,sizeof(patch));
+        printf("Fluid a: %g\n",(double)a);
+        return;
+    }
     const char *spec=getenv("LBPPC_FLUID_A_ZERO");
     if (!spec || spec[0]!='1') return;
     enum { SITE=0x933389 };
@@ -2566,13 +2581,18 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
         VirtualProtect((void *)read_trap_lo,(SIZE_T)(read_trap_hi-read_trap_lo),PAGE_READWRITE,&old);
         if (read_trap_exact()) {
             const uintptr_t at=(uintptr_t)record->ExceptionInformation[1], rip=(uintptr_t)info->ContextRecord->Rip;
-            static uintptr_t sites[16]; static LONG nsites, inside, outside;
+            /* LBPPC_TRAP_SITES=n (A7): name up to n distinct instructions (default 16, at most 128). */
+            static uintptr_t sites[128]; static LONG nsites, inside, outside, max_sites=-1;
+            if (max_sites<0) {
+                const long n=getenv("LBPPC_TRAP_SITES") ? strtol(getenv("LBPPC_TRAP_SITES"),NULL,0) : 16;
+                max_sites=n<1 ? 16 : n>128 ? 128 : n;
+            }
             const int in=at>=read_trap_exact_lo && at<read_trap_exact_hi;
             InterlockedIncrement(in ? &inside : &outside);
             if (in) {
                 LONG i=0;
                 while (i<nsites && sites[i]!=rip) ++i;
-                if (i==nsites && i<16) {
+                if (i==nsites && i<max_sites) {
                     sites[i]=rip; nsites=i+1;
                     char line[600], where[MAX_PATH+64];
                     describe_address(where,sizeof(where),rip);

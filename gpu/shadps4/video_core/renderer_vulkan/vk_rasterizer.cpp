@@ -34,6 +34,7 @@
 extern std::atomic<int> lbppc_particle_depth; // amdgpu/liverpool.cpp (diagnostics, #43)
 extern std::atomic<u64> lbppc_particle_draws[2];
 extern std::atomic<int> lbppc_pass_depth; // amdgpu/liverpool.cpp (LBPPC_PASS_LOG diagnostics)
+extern "C" void lbppc_read_trap_set(uint64_t address, uint64_t size); // probe.c (diagnostics, #43)
 // LBPPC_VOLUME_READERS (#43): the linear 64x32x16 volume's memory, for its buffer readers.
 static VAddr lbppc_volume_reader_range[2] = {};
 // LBPPC_BUFFER_RANGE=address:size (#43): each program binding a buffer or image over that guest range is named
@@ -1135,7 +1136,10 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                 u64 key;
                 std::vector<std::array<float, 3>> pos;
             };
-            static std::vector<SlotDraw> prev_slots, cur_slots;
+            static std::vector<SlotDraw> prev2_slots, prev_slots, cur_slots;
+            // Per key (A7): the median per-slot second difference over three frames (an acceleration per
+            // frame^2: gravity in the game's design gives a steady value, drift at a constant speed gives 0).
+            static std::map<u64, std::array<double, 4>> accel_by_key; // key -> sum x, y, z, draws
             static u64 particle_frame = 0;
             static double wind_sum[3] = {}, plume_sum[3] = {};
             static u64 wind_n = 0, wind_still = 0, plume_n = 0;
@@ -1143,6 +1147,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
             if (now - last_draw > std::chrono::milliseconds(8)) {
                 prev_centroids = std::move(cur_centroids);
                 cur_centroids.clear();
+                prev2_slots = std::move(prev_slots);
                 prev_slots = std::move(cur_slots);
                 cur_slots.clear();
                 ++particle_frame;
@@ -1163,6 +1168,13 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                                         s[4] / s[3]);
                         }
                     }
+                    for (const auto& [key, s] : accel_by_key) {
+                        if (s[3] >= 50) {
+                            std::printf("Particle accel key %016llx: draws %.0f, slot median %.4f %.4f %.4f\n",
+                                        (unsigned long long)key, s[3], s[0] / s[3], s[1] / s[3], s[2] / s[3]);
+                        }
+                    }
+                    accel_by_key.clear();
                     wind_sum[0] = wind_sum[1] = wind_sum[2] = 0;
                     plume_sum[0] = plume_sum[1] = plume_sum[2] = 0;
                     wind_n = wind_still = plume_n = 0;
@@ -1183,7 +1195,9 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                          dfmt != AmdGpu::DataFormat::Format32_32_32_32)) {
                         continue;
                     }
-                    const u32 n = std::min<u32>(sharp.num_records, 512);
+                    // Only the vertices this draw uses (A7): the particle streams are a 65534-record ring with a
+                    // new base per draw, and a draw has 4-160 vertices; the slots after them are other draws'.
+                    const u32 n = std::min<u32>({sharp.num_records, 512u, is_indexed ? 512u : u32(regs.num_indices)});
                     if (!n || !memory->IsValidGpuMapping(sharp.base_address, u64(n) * stride)) {
                         continue;
                     }
@@ -1205,18 +1219,44 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
             cur_centroids.push_back(centroid);
             {
                 const u64 key = hashes[0] ^ (hashes[1] * 31);
-                if (index < prev_slots.size() && prev_slots[index].key == key && !slot_pos.empty() &&
-                    prev_slots[index].pos.size() == slot_pos.size()) {
+                // The slots both frames have (particles that spawn or die change the count).
+                const size_t common = index < prev_slots.size() && prev_slots[index].key == key
+                                          ? std::min(prev_slots[index].pos.size(), slot_pos.size())
+                                          : 0;
+                if (common >= 4) {
                     double median[3];
                     bool finite = true;
-                    std::vector<float> d(slot_pos.size());
+                    std::vector<float> d(common);
                     for (int c = 0; c < 3 && finite; ++c) {
-                        for (size_t k = 0; k < slot_pos.size(); ++k) {
+                        for (size_t k = 0; k < common; ++k) {
                             d[k] = slot_pos[k][c] - prev_slots[index].pos[k][c];
                         }
                         std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
                         median[c] = d[d.size() / 2];
                         finite = std::isfinite(median[c]) && std::fabs(median[c]) < 1e4;
+                    }
+                    const size_t common2 =
+                        index < prev2_slots.size() && prev2_slots[index].key == key
+                            ? std::min(common, prev2_slots[index].pos.size())
+                            : 0;
+                    if (finite && common2 >= 4) {
+                        double accel[3];
+                        bool ok = true;
+                        std::vector<float> a(common2);
+                        for (int c = 0; c < 3 && ok; ++c) {
+                            for (size_t k = 0; k < common2; ++k) {
+                                a[k] = slot_pos[k][c] - 2 * prev_slots[index].pos[k][c] +
+                                       prev2_slots[index].pos[k][c];
+                            }
+                            std::nth_element(a.begin(), a.begin() + a.size() / 2, a.end());
+                            accel[c] = a[a.size() / 2];
+                            ok = std::isfinite(accel[c]) && std::fabs(accel[c]) < 1e4;
+                        }
+                        if (ok) {
+                            auto& s = accel_by_key[key];
+                            for (int c = 0; c < 3; ++c) s[c] += accel[c];
+                            s[3] += 1;
+                        }
                     }
                     if (finite) {
                         const bool still = median[0] == 0 && median[1] == 0 && median[2] == 0;
@@ -1234,6 +1274,39 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                                 std::fabs(p[0]) + std::fabs(p[1]) + std::fabs(p[2]) < 1e6) {
                                 for (int c = 0; c < 3; ++c) plume_sum[c] += p[c];
                                 ++plume_n;
+                            }
+                        }
+                    }
+                }
+                // LBPPC_PARTICLE_TRAP=<key hex>[:seconds] (#43 A7, with LBPPC_READ_TRAP_EXACT=1): from `seconds`
+                // (default 70) after the first particle draw, every 10 s, this key's position stream (the draw's
+                // first float stream) is handed to the exact read trap, so the CPU code that writes the particles'
+                // vertices is named with its stack.
+                static const char* trap_spec = std::getenv("LBPPC_PARTICLE_TRAP");
+                if (trap_spec && !slot_pos.empty()) {
+                    static const u64 trap_key = std::strtoull(trap_spec, nullptr, 16);
+                    static const char* colon = std::strchr(trap_spec, ':');
+                    static const auto trap_from =
+                        now + std::chrono::seconds(colon ? std::strtoul(colon + 1, nullptr, 0) : 70);
+                    static auto trap_next = trap_from;
+                    if (key == trap_key && now >= trap_next) {
+                        trap_next = now + std::chrono::seconds(10);
+                        if (const auto& fetch = pipeline->GetFetchShader(); fetch) {
+                            const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
+                            for (const auto& a : fetch->attributes) {
+                                const auto sharp = a.GetSharp(vs_info);
+                                if (!sharp.base_address || sharp.GetStride() < 12 ||
+                                    sharp.GetNumberFmt() != AmdGpu::NumberFormat::Float) {
+                                    continue;
+                                }
+                                const u64 size = u64(slot_pos.size()) * sharp.GetStride();
+                                std::printf("Particle trap: key %016llx stream %#llx stride %u records %u, slot 0 "
+                                            "%.3f %.3f %.3f\n",
+                                            (unsigned long long)key, (unsigned long long)sharp.base_address,
+                                            u32(sharp.GetStride()), u32(sharp.num_records), slot_pos[0][0],
+                                            slot_pos[0][1], slot_pos[0][2]);
+                                lbppc_read_trap_set(sharp.base_address, size);
+                                break;
                             }
                         }
                     }
