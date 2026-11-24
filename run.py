@@ -35,7 +35,7 @@ RESTART_EXIT_CODE = 75  # the in-game menu's Apply and restart (probe.c runtime_
 # comment, an empty value means the default). Only LBPPC_ and BB_ names are taken; they win over the launcher's.
 # The log's header names every one of these that is set, from beta.env or elsewhere.
 TEST_SWITCHES = ('LBPPC_GPU_CLOCK_MHZ', 'LBPPC_MOTION_SENSORS', 'LBPPC_PIPELINE_WAIT_MS', 'LBPPC_SCREEN_CONSTANTS',
-                 'LBPPC_VOICE_HASH_FIX', 'LBPPC_VOICE_FALLBACK', 'LBPPC_SORT_KEYS_FIX')
+                 'LBPPC_VOICE_HASH_FIX', 'LBPPC_VOICE_FALLBACK', 'LBPPC_SORT_KEYS_FIX', 'LBPPC_FLUID_A')
 
 
 def load_test_switches():

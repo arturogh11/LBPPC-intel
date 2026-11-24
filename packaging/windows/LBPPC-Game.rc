@@ -20,11 +20,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "LBPPC"
             VALUE "FileDescription", "LBPPC (LittleBigPlanet 3)"
-            VALUE "FileVersion", "0.1.6-beta3"
+            VALUE "FileVersion", "0.1.6-beta4"
             VALUE "InternalName", "LBPPC-Game"
             VALUE "OriginalFilename", "LBPPC-Game.exe"
             VALUE "ProductName", "LBPPC"
-            VALUE "ProductVersion", "0.1.6-beta3"
+            VALUE "ProductVersion", "0.1.6-beta4"
             VALUE "LegalCopyright", "GPL-3.0-or-later. Not affiliated with Sony Interactive Entertainment."
         END
     END

@@ -1,4 +1,4 @@
-# LBPPC 0.1.6 beta 3: tester guide
+# LBPPC 0.1.6 beta 4: tester guide
 
 Thank you for testing! This is a test build of the next LBPPC update. It fixes a lot of the problems you reported,
 but nobody has been able to check every fix on a real PC yet. That is your job: try the things below, tell us
@@ -6,7 +6,16 @@ what you see, and send a report.
 
 This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and keep your normal LBPPC around.
 
-**What's new in beta 3** (install it the same way, in a new folder; no new setup is needed):
+**What's new in beta 4** (install it the same way, in a new folder; no new setup is needed):
+- A crash right at boot (`Game exited with 0x...` a few seconds after start, at `LBPPC-Game.exe+0x4c2b2`) is fixed.
+- Red/green picture (#68, #82, #46): the shader cache could pair one effect's settings with another effect's code,
+  and the picture then showed the anti-aliasing edge mask (red and green) until the cache was deleted. The cache
+  now checks every effect's code when it loads it and never saves such a pair. The shader cache is rebuilt once
+  on the first start of beta 4, so the first minutes may stutter.
+- Frame generation: the black bars of cutscenes no longer get huge wrong motion.
+- New A/B switch for smoke and gas that hug the floor (#43): `LBPPC_FLUID_A=0` (see section 4).
+
+**What was new in beta 3**:
 - Frame generation (FSR 3.1 and DLSS): the in-between frames are really in between now. Until beta 2 the FSR 3.1
   in-between frame was almost a copy of the next frame (only the UI moved), because the picture without the UI had
   red and blue swapped and the game took nearly all of it for UI. DLSS got the same wrong picture, and its motion
@@ -41,17 +50,17 @@ Do **not** unzip it over your normal LBPPC folder.
 
 1. **Back up your saves first.** Open your normal LBPPC folder and copy the `user` folder somewhere safe
    (for example your Desktop, renamed to `user-backup`). That folder holds your saves and profile.
-2. Unzip `LBPPC-0.1.6-beta3-windows.zip` into a **new** folder, for example `C:\LBPPC-beta`.
+2. Unzip `LBPPC-0.1.6-beta4-windows.zip` into a **new** folder, for example `C:\LBPPC-beta`.
    You will get a folder called `LBPPC` with `LBPPC.exe` inside.
 3. To play with your own saves, copy your `user` folder (a copy, not the original) into the new `LBPPC` folder,
    next to `LBPPC.exe`.
-4. Start `LBPPC.exe` from the new folder. The title bar should say **0.1.6-beta3**.
+4. Start `LBPPC.exe` from the new folder. The title bar should say **0.1.6-beta4**.
 5. Choose your game folder (and the 1.28 update folder, if yours is separate) and let it set up, the same way you
    did the first time. Sign in again on the Online page if you play online.
 
 Your normal LBPPC is not changed. To go back, just start `LBPPC.exe` from your normal folder.
 
-**Linux (AppImage):** run `LBPPC-0.1.6-beta3-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
+**Linux (AppImage):** run `LBPPC-0.1.6-beta4-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
 the same place as before, so back up `~/.local/share/LBPPC/user` before you start it.
 
 ## 2. Test switches (A/B tests)
@@ -103,11 +112,16 @@ We found a possible cause: an effect that failed to build stayed broken for the 
 again once, the effects in use are built first, and old shader caches are rebuilt once. **On, no switch.**
 - [ ] The first start after installing can take a little longer (shader caches are rebuilt once). That is normal.
 - [ ] If you had #68 before: play the same place. Does it still happen?
+- **Red/green picture (#68, #82, #46, new in beta 4):** the shader cache now checks each effect's code against
+  the settings it was saved with, and the cache is rebuilt once on the first start (the first minutes may stutter).
+  - [ ] If the red/green picture still happens: click **Make a report**, and also copy the log lines that start
+        with `Pipeline cache:` (Show log) into your message.
 
-### Particles in strong wind (#43)
-Particles behaving strangely in strong wind. **Not fixed yet, no switch.** The wind test switch of beta 2 is
-gone: it changed a copy of the wind field that the game never reads. We are still looking for the real cause.
-- [ ] If you see it, send a report with the level name and a short video.
+### Particles, smoke and gas in strong wind (#43)
+Particles behaving strangely in strong wind, smoke and gas that hug the floor. **Not fixed yet.** New A/B switch
+in beta 4: `LBPPC_FLUID_A=0` removes the gas clouds' built-in downward pull.
+- [ ] If you see it, send a report with the level name and a short video, and say which GPU and driver you have.
+- [ ] A/B: play the same place with `LBPPC_FLUID_A=0` turned on. Does the smoke or gas still hug the floor?
 - (The slower-GPU-clock switch from beta 1 is gone from `beta.env`: your tests showed it made no difference.
   Thank you!)
 
@@ -202,13 +216,15 @@ extra checks for crash reports. Nothing to test on purpose: just play, and send 
 
 ## 5. Quick checklist
 
-- [ ] Backed up `user`, installed in a new folder, title bar says 0.1.6-beta3
+- [ ] Backed up `user`, installed in a new folder, title bar says 0.1.6-beta4
 - [ ] Set up the game again (voices)
 - [ ] First start: the log says `Game files: all present` (or a note you understand)
 - [ ] Create mode: no crash
 - [ ] Above 1080p: fog without stripes (A/B `LBPPC_SCREEN_CONSTANTS`)
 - [ ] Clear shader cache, then pop-in test (A/B `LBPPC_PIPELINE_WAIT_MS=0`)
 - [ ] Pod Earth (A/B `LBPPC_MOTION_SENSORS=0`)
+- [ ] Smoke or gas hugging the floor (A/B `LBPPC_FLUID_A=0`)
+- [ ] No red/green picture (if you had it: report plus the `Pipeline cache:` lines)
 - [ ] Voices in your language
 - [ ] Online sign-in and friends list
 - [ ] Frame generation switched a few times inside a level: no crash
