@@ -83,7 +83,9 @@ void main() {
     const vec3 mv_color = sky ? vec3(0.0, 0.0, 0.3) : vec3(0.5) + vec3(motion / 128.0, 0.0);
     imageStore(color_img, pixel, vec4(mix(current.rgb, mv_color, 0.75), current.a));
 #else
-    vec2 result = motion;
+    // lbppc: depth 0 is not scene geometry: LBP3 leaves its letterbox rows (cutscenes) at 0, which read as
+    // the near plane and got ~1500 px camera vectors. Those rows stay put on screen.
+    vec2 result = depth <= 0.0 ? vec2(0.0) : motion;
     if ((mode & 1u) != 0u) {
         const vec4 object_motion = texelFetch(object_tex, pixel, 0);
         // A later ordinary draw may have covered this pixel without touching the motion
