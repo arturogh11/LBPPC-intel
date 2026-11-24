@@ -694,6 +694,17 @@ static void position_log(uint64_t game) {
         last_step[i]=moved;
         memcpy(last[i],f,sizeof(f));
         have[i]=1;
+        if (i==0) {
+            /* For LBPPC_DRAWPOS (gpu/shadps4/video_core/buffer_cache/lbppc_drawpos.h): the entry, then the head. */
+            struct drawpos_entry { uint64_t step; float p[3]; };
+            extern struct drawpos_entry lbppc_drawpos_ring[16];
+            extern uint64_t lbppc_drawpos_head;
+            struct drawpos_entry *e=&lbppc_drawpos_ring[step%16];
+            __atomic_store_n(&e->step,0,__ATOMIC_RELEASE);
+            memcpy(e->p,f,sizeof(f));
+            __atomic_store_n(&e->step,(uint64_t)step,__ATOMIC_RELEASE);
+            __atomic_store_n(&lbppc_drawpos_head,(uint64_t)step,__ATOMIC_RELEASE);
+        }
     }
 }
 /* lbppc: an SPU job in spu.prx (0x8f30) sorts a draw list: float sort keys with u32 values, sorted in place by

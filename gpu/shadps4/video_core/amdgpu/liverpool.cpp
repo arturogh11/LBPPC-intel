@@ -24,6 +24,7 @@
 #include "core/memory.h"
 #include "core/platform.h"
 #include "video_core/amdgpu/liverpool.h"
+#include "video_core/buffer_cache/lbppc_drawpos.h"
 #include "bbport_write_log.h"
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/renderdoc.h"
@@ -335,6 +336,9 @@ void RunDmaData(Vulkan::Rasterizer& rasterizer, const u8* data) {
 }
 
 void SignalFlip(Vulkan::Rasterizer& rasterizer, const u8*) {
+    if (LbppcDrawPos::Enabled()) {
+        LbppcDrawPos::FlipB();
+    }
     rasterizer.WaitDeferredSignals();
     Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxFlip);
 }
@@ -872,6 +876,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                     // special NOP packets. For convenience lets assume that it does.
                     // bbport: after the writes before it (the buffer label: WriteData, which
                     // may still be queued on the draw recording thread).
+                    if (LbppcDrawPos::Enabled()) {
+                        LbppcDrawPos::FlipA();
+                    }
                     if (rasterizer) {
                         rasterizer->RunInOrder(&SignalFlip, header, sizeof(u32),
                                                BbToggle::PipelinedMemoryWrites);

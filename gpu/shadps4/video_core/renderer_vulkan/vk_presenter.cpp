@@ -40,6 +40,7 @@
 #include <thread>
 #include <vector>
 #include <vk_mem_alloc.h>
+#include "video_core/buffer_cache/lbppc_drawpos.h"
 #ifdef MemoryBarrier
 #undef MemoryBarrier // bbport: winnt.h macro (through fmt), clashes with vk::MemoryBarrier
 #endif
@@ -1070,7 +1071,16 @@ void Presenter::UpdateFrameGenLimit(bool wanted, double present_ms) {
 }
 
 bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last) {
-    if (!swapchain.AcquireNextImage()) {
+    // lbppc (#71, LBPPC_DRAWPOS): where the present's time goes (DrawPresent lines).
+    const bool timing = LbppcDrawPos::Enabled();
+    if (timing) {
+        LbppcDrawPos::PresentStage(0);
+    }
+    const bool acquired = swapchain.AcquireNextImage();
+    if (timing) {
+        LbppcDrawPos::PresentStage(1);
+    }
+    if (!acquired) {
         {
             std::scoped_lock submit_lock{Scheduler::submit_mutex}; // lbppc: as for the frame generation switch
             swapchain.Recreate(window.GetWidth(), window.GetHeight());
@@ -1217,11 +1227,20 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last) {
         info.AddSignal(frame->present_done);
     }
 
+    if (timing) {
+        LbppcDrawPos::PresentStage(2);
+    }
     scheduler.Flush(info);
+    if (timing) {
+        LbppcDrawPos::PresentStage(3);
+    }
 
     // Present to swapchain.
     {
         std::scoped_lock submit_lock{Scheduler::submit_mutex};
+        if (timing) {
+            LbppcDrawPos::PresentStage(4);
+        }
         const u64 latency_id = last ? present_latency_id : 0;
         LowLatency::PresentStart(latency_id);
         if (!swapchain.Present(present_scheduler.ExecutionQueue(), latency_id) && window.GetWidth() != 0 && window.GetHeight() != 0) {

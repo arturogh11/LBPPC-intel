@@ -23,6 +23,7 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <vk_mem_alloc.h>
+#include "video_core/buffer_cache/lbppc_drawpos.h"
 #endif
 
 namespace Vulkan {
@@ -451,6 +452,9 @@ bool Swapchain::Present(vk::Queue queue, u64 present_id) {
     };
 
     auto result = (queue ? queue : instance.GetPresentQueue()).presentKHR(present_info);
+    if (LbppcDrawPos::Enabled()) {
+        LbppcDrawPos::Presented();
+    }
     if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR) {
         needs_recreation = true;
     } else {

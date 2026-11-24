@@ -17,6 +17,7 @@
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/buffer_cache/lbppc_drawpos.h"
 #include "video_core/buffer_cache/memory_tracker.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -176,6 +177,9 @@ void BufferCache::RunGuestCopy(const BbCopy::Item& item) {
     auto* cache = static_cast<BufferCache*>(item.context);
     auto* dst = reinterpret_cast<u8*>(item.destination);
     cache->memory->CopySparseMemory(item.source, dst, item.size);
+    if (LbppcDrawPos::Enabled()) {
+        LbppcDrawPos::ScanC(item.source, dst, item.size);
+    }
     auto* buffer = reinterpret_cast<Buffer*>(item.extra);
     buffer->Flush(dst - buffer->mapped_data.data(), item.size);
 }
@@ -438,6 +442,20 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     if (stats) {
         PrintBufferStats();
         NoteHotUse(device_addr, size);
+    }
+    // lbppc (#71, LBPPC_DRAWPOS=1): guest memory at bind time, before any upload below.
+    if (LbppcDrawPos::Enabled() && !is_written && size <= 64_MB && !IsRegionGpuModified(device_addr, size)) {
+        const bool stream = size <= STREAM_THRESHOLD;
+        LbppcDrawPos::ScanB(
+            device_addr, size,
+            [](void* cache, u64 addr, void* out, size_t bytes) {
+                static_cast<BufferCache*>(cache)->memory->CopySparseMemory(addr, static_cast<u8*>(out), bytes);
+            },
+            stream ? nullptr
+                   : +[](void* cache, u64 addr, u64 bytes) {
+                         return !static_cast<BufferCache*>(cache)->IsRegionCpuModified(addr, bytes);
+                     },
+            this);
     }
     // For read-only buffers use device local stream buffer to reduce renderpass breaks.
     if (!is_written && size <= STREAM_THRESHOLD && !IsRegionGpuModified(device_addr, size)) {
@@ -732,6 +750,9 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
             BbCopy::Async([group, memory = memory, staging] {
                 for (const auto& copy : *group) {
                     memory->CopySparseMemory(copy.source, copy.destination, copy.size);
+                    if (LbppcDrawPos::Enabled()) {
+                        LbppcDrawPos::ScanC(copy.source, copy.destination, copy.size);
+                    }
                 }
                 staging.Flush();
             });
