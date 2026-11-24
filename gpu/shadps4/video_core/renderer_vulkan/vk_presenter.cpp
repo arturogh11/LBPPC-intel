@@ -484,7 +484,19 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // as raw 32-bit pixels (menus and movies included; the upscaler dumps scene frames only).
     static const char* frame_dump_trigger = std::getenv("BB_FRAME_DUMP_TRIGGER");
     static int frame_dump_index = 0;
-    const bool frame_dump = frame_dump_trigger && std::remove(frame_dump_trigger) == 0;
+    // lbppc diagnostics: BB_FRAME_DUMP_COUNT=<n>: each trigger dumps n frames in a row (frame generation checks).
+    static const int frame_dump_count = [] {
+        const char* env = std::getenv("BB_FRAME_DUMP_COUNT");
+        return env ? std::max(1, std::atoi(env)) : 1;
+    }();
+    static int frame_dump_more = 0;
+    bool frame_dump = frame_dump_trigger && std::remove(frame_dump_trigger) == 0;
+    if (frame_dump) {
+        frame_dump_more = frame_dump_count - 1;
+    } else if (frame_dump_more > 0) {
+        --frame_dump_more;
+        frame_dump = true;
+    }
     // bbport: scaled upscaler presets: the output-size display buffer drawn by the port.
     TemporalUpscaler::Display display{};
     const bool upscaled = rasterizer->GetUpscaler().DisplayOverride(cpu_address, display);
@@ -659,6 +671,12 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         }
         DumpRaw(instance, draw_scheduler, cmdbuf, frame->image, vk::ImageLayout::eGeneral,
                 frame->width, frame->height, "output", frame_dump_index);
+        // lbppc: the picture before the UI the generated frame was composed with (frame generation checks).
+        if (frame->generated_count && !FrameGenerator::OverlapWanted() && hudless_frame.image &&
+            hudless_frame.width == frame->width && hudless_frame.height == frame->height) {
+            DumpRaw(instance, draw_scheduler, cmdbuf, hudless_frame.image, vk::ImageLayout::eGeneral,
+                    frame->width, frame->height, "hudless", frame_dump_index);
+        }
         ++frame_dump_index;
     }
 

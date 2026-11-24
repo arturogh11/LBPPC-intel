@@ -580,6 +580,31 @@ u32 FrameGenerator::Generate(vk::CommandBuffer& cmdbuf, vk::Image color, vk::Ima
     if (provider != BbSettings::FrameGenOff && had_capture && !outputs.empty() && width && height) {
         holds.store(true, std::memory_order_release); // before any provider context is made
     }
+    // lbppc diagnostics: BB_FPS_LOG=1: why frames had no generated frame before them, every 5 s.
+    static const bool fg_trace = [] {
+        const char* env = std::getenv("BB_FPS_LOG");
+        return env && env[0] == '1';
+    }();
+    if (fg_trace) {
+        static u32 counts[5] = {};
+        static u32 resets = 0, no_camera = 0;
+        resets += reset ? 1 : 0;
+        no_camera += capture_camera.has_matrices ? 0 : 1;
+        static auto window = now;
+        ++counts[provider == BbSettings::FrameGenOff ? 0
+                 : !had_capture                      ? 1
+                 : outputs.empty()                   ? 2
+                 : (!width || !height)               ? 3
+                                                     : 4];
+        if (now - window >= std::chrono::seconds(5)) {
+            window = now;
+            std::printf("Frame generation inputs: off %u, no scene capture %u, none wanted (limit 0) %u, "
+                        "no size %u, generating %u; reset %u, no camera matrices %u\n",
+                        counts[0], counts[1], counts[2], counts[3], counts[4], resets, no_camera);
+            std::fill(std::begin(counts), std::end(counts), 0u);
+            resets = no_camera = 0;
+        }
+    }
     if (provider == BbSettings::FrameGenOff || !had_capture || outputs.empty() || !width ||
         !height) {
         // A frame without the game's scene (menu, movie, loading), or none wanted (paused for

@@ -151,6 +151,17 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
                         (unsigned long long)image.info.guest_address, download_size,
                         (unsigned long long)image.info.guest_size, (unsigned long long)zeros, sum[0] / n,
                         sum[1] / n, sum[2] / n, sum[3] / n, image.info.pitch);
+            // The other images over the same memory (a volume drawn as slices may be a separate image).
+            ForEachImageInRegion(image.info.guest_address, image.info.guest_size, [&](ImageId other_id, Image& other) {
+                std::printf("Dispatch log:   image %u at %#llx size %#llx %ux%ux%u layers %u volume %d tiled %d fmt %d "
+                            "gpu-modified %d%s\n",
+                            u32(other_id.index), (unsigned long long)other.info.guest_address,
+                            (unsigned long long)other.info.guest_size, other.info.size.width, other.info.size.height,
+                            other.info.size.depth, other.info.resources.layers, int(other.info.props.is_volume),
+                            int(other.info.props.is_tiled), int(other.info.pixel_format),
+                            int(True(other.flags & ImageFlagBits::GpuModified)),
+                            other_id == image_id ? " (this one)" : "");
+            });
         }
         // lbppc test (#43): LBPPC_WIND_TEST=<hex byte>: a downloaded volume reaches guest memory as that byte.
         static const int wind_test = [] {

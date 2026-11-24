@@ -33,6 +33,8 @@
 
 extern std::atomic<int> lbppc_particle_depth; // amdgpu/liverpool.cpp (diagnostics, #43)
 extern std::atomic<u64> lbppc_particle_draws[2];
+extern std::atomic<int> lbppc_pass_depth; // amdgpu/liverpool.cpp (LBPPC_PASS_LOG diagnostics)
+static std::atomic<u64> lbppc_pass_draws[2]{}; // draws issued in the logged passes, and recorded
 
 namespace Vulkan {
 
@@ -984,6 +986,9 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
     if (lbppc_particle_depth.load(std::memory_order_relaxed) > 0) {
         lbppc_particle_draws[0].fetch_add(1, std::memory_order_relaxed);
     }
+    if (lbppc_pass_depth.load(std::memory_order_relaxed) > 0) {
+        lbppc_pass_draws[0].fetch_add(1, std::memory_order_relaxed);
+    }
     // lbppc diagnostics (#43): LBPPC_DISPATCH_LOG also counts particle draws (non-indexed quad lists) every 10 s.
     if (DispatchLogEnabled() && !is_indexed &&
         Regs().primitive_type == AmdGpu::PrimitiveType::QuadList) {
@@ -1121,20 +1126,20 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     lbp_draw_matrix = false;
     if (LbpCamera::Enabled() && regs.color_buffers[0] &&
         FrameCapture::IsDisplayBuffer(regs.color_buffers[0].Address())) {
-        if (lbp_camera.HasScene()) {
-            LbpCamera::Result camera;
-            if (lbp_camera.EndFrame(camera)) {
-                const auto& depth = texture_cache.GetImage(camera.depth);
-                camera_motion->SetCamera(camera.view, camera.inv_view, camera.proj,
-                                         {depth.info.size.width, depth.info.size.height},
-                                         camera.continuous);
-                camera_motion->OnGBufferPass(camera.depth);
-                upscaler->CaptureFrameGenNow();
-            }
+        lbp_display_image = cb_descs[0].first;
+        if (lbp_scene_ended) {
+            // The camera and frame generation's depth were taken at the game's marker (LbpSceneEnd).
+            lbp_scene_ended = false;
+            lbp_hudless_pending = true;
+        } else if (lbp_camera.HasScene()) {
+            LbpEndScene();
             lbp_hudless_pending = true;
         } else {
             frame_start = false;
-            if (lbp_hudless_pending) {
+            // With the game's markers the picture before the UI is taken where FinalComp ends (LbpFinalCompEnd):
+            // its second draw (a full-screen pass) came after this point, and the UI composition then counted
+            // 68-78% of the frame as UI, so the generated frames showed this frame unchanged.
+            if (lbp_hudless_pending && !lbp_final_comp_markers) {
                 lbp_hudless_pending = false;
                 upscaler->CaptureHudlessNow(cb_descs[0].first);
             }
@@ -1185,6 +1190,69 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         return;
     }
     const auto state = BeginRendering(pipeline);
+    // lbppc diagnostics: LBPPC_PASS_LOG=<marker text> (with BB_DRAW_PIPE=0): the render state of draws inside the
+    // game's passes of that name: targets, depth test, reduced (scene proxy) or native, depth attachment.
+    if (lbppc_pass_depth.load(std::memory_order_relaxed) > 0) {
+        static std::map<std::pair<u64, u64>, u64> seen;
+        u64 hashes[2] = {};
+        for (const auto* stage : pipeline->GetStages()) {
+            if (stage && stage->sw_stage == Shader::SwStage::Vertex) hashes[0] = stage->pgm_hash;
+            if (stage && stage->sw_stage == Shader::SwStage::Fragment) hashes[1] = stage->pgm_hash;
+        }
+        const u64 n = seen[{hashes[0], hashes[1]}]++;
+        lbppc_pass_draws[1].fetch_add(1, std::memory_order_relaxed);
+        static auto window = std::chrono::steady_clock::now();
+        if (std::chrono::steady_clock::now() - window >= std::chrono::seconds(5)) {
+            window = std::chrono::steady_clock::now();
+            std::printf("Pass log: draws issued %llu, recorded %llu, programs %zu\n",
+                        (unsigned long long)lbppc_pass_draws[0].exchange(0),
+                        (unsigned long long)lbppc_pass_draws[1].exchange(0), seen.size());
+        }
+        if (n < 20 || n % 300 == 0) {
+            const auto& dc = regs.depth_control;
+            const auto& da = state.depth_stencil_attachment;
+            std::string depth = "-";
+            if (db_desc.first) {
+                const auto& d = texture_cache.GetImage(db_desc.first);
+                depth = fmt::format("{:#x} {}x{} {} proxy {}", d.info.guest_address, d.info.size.width,
+                                    d.info.size.height, vk::to_string(d.info.pixel_format),
+                                    d.scene_proxy ? 1 : 0);
+            }
+            std::string color = "-";
+            if (cb_descs[0].first) {
+                const auto& c = texture_cache.GetImage(cb_descs[0].first);
+                color = fmt::format("{:#x} {}x{}x{} layers {} slice {} uid {} proxy {}", c.info.guest_address,
+                                    c.info.size.width, c.info.size.height, c.info.size.depth,
+                                    c.info.resources.layers, cb_descs[0].second.view_info.range.base.layer,
+                                    c.image_uid, c.scene_proxy ? 1 : 0);
+            }
+            // The fragment program's first constant buffer, as guest memory holds it now.
+            for (const auto sw : {Shader::SwStage::Vertex, Shader::SwStage::Fragment}) {
+                const auto* info = pipeline->GetStages()[u32(sw)];
+                if (!info) continue;
+                u32 shown = 0;
+                for (const auto& resource : info->buffers) {
+                    if (resource.IsSpecial() || shown >= 3) continue;
+                    const auto buffer = resource.GetSharp(*info);
+                    if (!buffer.Valid() || buffer.base_address == 0 || buffer.GetSize() < 16) continue;
+                    ++shown;
+                    float c[4];
+                    std::memcpy(c, reinterpret_cast<const void*>(buffer.base_address), sizeof(c));
+                    std::printf("Pass log:   %s buffer at %#llx size %#x stride %u: %g %g %g %g\n",
+                                sw == Shader::SwStage::Vertex ? "vs" : "ps",
+                                (unsigned long long)buffer.base_address, buffer.GetSize(),
+                                u32(buffer.GetStride()), c[0], c[1], c[2], c[3]);
+                }
+            }
+            std::printf("Pass log: #%llu vs %016llx ps %016llx mrt %#x color %s depth %s | test %u write %u func %u "
+                        "| attached %u clear %u | reduced %u state %ux%u ui %u blend %u\n",
+                        (unsigned long long)n, (unsigned long long)hashes[0], (unsigned long long)hashes[1],
+                        pipeline->GetGraphicsKey().mrt_mask, color.c_str(), depth.c_str(), u32(dc.depth_enable),
+                        u32(dc.depth_write_enable), u32(dc.depth_func), u32(da.has_depth),
+                        u32(da.depth_clear), push_data.scene_size != 0 ? 1u : 0u, u32(state.width),
+                        u32(state.height), u32(ui_pass.active), u32(regs.blend_control[0].enable));
+        }
+    }
 
     if (!inputs_resolved) {
         ResolveVertexBuffers(pipeline, draw_prepared);
@@ -2821,6 +2889,24 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                      : CachedImageDescEntry(tsharp, image_desc);
         // BB_SCENE_DEBUG: proxied scene targets this binding reads at the native size, and why.
         const auto debug_native = [&](const VideoCore::Image& image) {
+            // lbppc diagnostics: LBPPC_IMAGE_LOG=<program hash>: the images that program binds (first 24).
+            static const u64 image_log_hash = [] {
+                const char* env = std::getenv("LBPPC_IMAGE_LOG");
+                return env ? std::strtoull(env, nullptr, 16) : 0ull;
+            }();
+            static u32 image_logged = 0;
+            if (image_log_hash && stage.pgm_hash == image_log_hash && image_logged++ < 24) {
+                std::printf("Image log: %016llx binding %u %#llx %ux%ux%u layers %u volume %d tiled %d %s written %d "
+                            "gpu-modified %d cpu-dirty %d uid %llu\n",
+                            (unsigned long long)stage.pgm_hash, image_index,
+                            (unsigned long long)image.info.guest_address, image.info.size.width,
+                            image.info.size.height, image.info.size.depth, image.info.resources.layers,
+                            int(image.info.props.is_volume), int(image.info.props.is_tiled),
+                            vk::to_string(image.info.pixel_format).c_str(), int(image_desc.is_written),
+                            int(True(image.flags & VideoCore::ImageFlagBits::GpuModified)),
+                            int(True(image.flags & VideoCore::ImageFlagBits::CpuDirty)),
+                            (unsigned long long)image.image_uid);
+            }
             // lbppc: with BB_SCENE_DEBUG_ALL, every image each pass reads (size, address).
             static const bool debug_reads = std::getenv("BB_SCENE_DEBUG_ALL") != nullptr;
             if (scene_debug_frame && debug_reads) {
@@ -4095,6 +4181,59 @@ void Rasterizer::UpdateColorBlendingState(const GraphicsPipeline* pipeline) cons
     dynamic_state.SetBlendConstants(regs.blend_constants);
     dynamic_state.SetColorWriteMasks(pipeline->GetGraphicsKey().write_masks);
     dynamic_state.SetAttachmentFeedbackLoopEnabled(attachment_feedback_loop);
+}
+
+void Rasterizer::LbpEndScene() {
+    LbpCamera::Result camera;
+    if (lbp_camera.EndFrame(camera)) {
+        const auto& depth = texture_cache.GetImage(camera.depth);
+        camera_motion->SetCamera(camera.view, camera.inv_view, camera.proj,
+                                 {depth.info.size.width, depth.info.size.height}, camera.continuous);
+        camera_motion->OnGBufferPass(camera.depth);
+        upscaler->CaptureFrameGenNow();
+    }
+}
+
+void Rasterizer::LbpSceneEnd() {
+    // LBPPC_FG_DEPTH_AT=display: the camera and depth taken at the first display draw, as before 0.1.6.
+    static const bool at_display = [] {
+        const char* env = std::getenv("LBPPC_FG_DEPTH_AT");
+        return env && std::strcmp(env, "display") == 0;
+    }();
+    if (at_display || !LbpCamera::Enabled()) {
+        return;
+    }
+    DrainDrawPipe();
+    if (!lbp_camera.HasScene()) {
+        return;
+    }
+    static bool reported = false;
+    if (!reported) {
+        reported = true;
+        std::printf("Frame generation: the scene's depth is taken before the game clears it (marker)\n");
+    }
+    LbpEndScene();
+    lbp_scene_ended = true;
+}
+
+void Rasterizer::LbpFinalCompEnd() {
+    // LBPPC_FG_HUDLESS_AT=draw: the picture before the UI taken at the second display draw, as before 0.1.6.
+    static const bool at_draw = [] {
+        const char* env = std::getenv("LBPPC_FG_HUDLESS_AT");
+        return env && std::strcmp(env, "draw") == 0;
+    }();
+    if (at_draw || !LbpCamera::Enabled()) {
+        return;
+    }
+    DrainDrawPipe();
+    if (!lbp_final_comp_markers) {
+        lbp_final_comp_markers = true;
+        std::printf("Frame generation: the picture before the UI is taken where the game's FinalComp ends\n");
+    }
+    if (lbp_hudless_pending && lbp_display_image) {
+        lbp_hudless_pending = false;
+        upscaler->CaptureHudlessNow(lbp_display_image);
+    }
 }
 
 void Rasterizer::ScopeMarkerBegin(const std::string_view& str, bool from_guest) {

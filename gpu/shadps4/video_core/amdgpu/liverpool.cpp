@@ -35,6 +35,14 @@ std::atomic<int> lbppc_particle_depth{0};
 std::atomic<u64> lbppc_particle_draws[2]{};
 static const bool lbppc_particle_markers = std::getenv("LBPPC_PARTICLE_LOG") != nullptr;
 static std::vector<bool> lbppc_marker_stack;
+// lbppc diagnostics: LBPPC_PASS_LOG=<text>: how deep the graphics stream is in debug-marker scopes whose name holds
+// that text (e.g. GasClouds); the rasterizer logs the render state of draws inside them (with BB_DRAW_PIPE=0).
+std::atomic<int> lbppc_pass_depth{0};
+static const char* lbppc_pass_markers = std::getenv("LBPPC_PASS_LOG");
+static std::vector<bool> lbppc_pass_stack;
+// lbppc: which open marker scopes are the game's "FinalComp" (frame generation's picture before the UI is taken
+// where it ends: Rasterizer::LbpFinalCompEnd).
+static std::vector<bool> lbppc_final_comp_stack;
 
 namespace AmdGpu {
 
@@ -892,6 +900,27 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                                         (unsigned long long)lbppc_particle_draws[1].load());
                         }
                     }
+                    {
+                        const auto marker_sz = nop->header.count.Value() * 2;
+                        const std::string_view label{
+                            reinterpret_cast<const char*>(&nop->data_block[1]), marker_sz};
+                        if (lbppc_final_comp_stack.size() > 1024) {
+                            lbppc_final_comp_stack.clear(); // pushes without pops: start over
+                        }
+                        lbppc_final_comp_stack.push_back(label.starts_with("FinalComp"));
+                        // The scene is drawn; the HTILE clear in this scope empties its depth for the frame's end.
+                        if (rasterizer && label.starts_with("ClearStuffWhileWaitingForMLAA")) {
+                            rasterizer->LbpSceneEnd();
+                        }
+                    }
+                    if (lbppc_pass_markers && *lbppc_pass_markers) {
+                        const auto marker_sz = nop->header.count.Value() * 2;
+                        const std::string_view label{
+                            reinterpret_cast<const char*>(&nop->data_block[1]), marker_sz};
+                        const bool match = label.find(lbppc_pass_markers) != std::string_view::npos;
+                        lbppc_pass_stack.push_back(match);
+                        lbppc_pass_depth.fetch_add(match ? 1 : 0, std::memory_order_relaxed);
+                    }
                     if (guest_markers_enabled) {
                         const auto marker_sz = nop->header.count.Value() * 2;
                         const std::string_view label{
@@ -917,6 +946,19 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                             lbppc_particle_depth.fetch_sub(1, std::memory_order_relaxed);
                         }
                         lbppc_marker_stack.pop_back();
+                    }
+                    if (!lbppc_final_comp_stack.empty()) {
+                        const bool final_comp = lbppc_final_comp_stack.back();
+                        lbppc_final_comp_stack.pop_back();
+                        if (final_comp && rasterizer) {
+                            rasterizer->LbpFinalCompEnd();
+                        }
+                    }
+                    if (lbppc_pass_markers && !lbppc_pass_stack.empty()) {
+                        if (lbppc_pass_stack.back()) {
+                            lbppc_pass_depth.fetch_sub(1, std::memory_order_relaxed);
+                        }
+                        lbppc_pass_stack.pop_back();
                     }
                     if (guest_markers_enabled) {
                         rasterizer->ScopeMarkerEnd(true);
