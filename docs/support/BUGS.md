@@ -166,6 +166,32 @@ From the timing side, in our code:
   the step before with "JUMP". If the video shows a teleport and the Pos lines move smoothly, it is drawing (A); if a
   Pos line says JUMP, it is the simulation (B). Launch L1 below; testers can do the same (beta.env line below).
 
+A12 (2026-11-24, beta4 code, RTX 4090, route save copy):
+- **No climbing spot reached.** 4 launches (out/runs/c12a-d), about 50 min. The manor route (map, one right) goes into
+  a level starting at x -9904, y 14529. An explorer that reads the live Pos lines learned cliffs and deaths and jumped
+  before them. Its best was x -464; R1 + up at walls never climbed. That level's climbable mesh (if it has one) is
+  further on, or story level 2 is another map entry. L1 still needs a person or a save next to the mesh.
+- **The simulation is smooth wherever it was measured.** Over 19,236 world steps the step time is p50 33.3 ms,
+  p99 34.5 ms, and nothing depends on it. A full-stick run moves exactly 32.0 units every step. Slopes, falls and
+  landings change speed gradually. Swinging on a grabbed object in the pod (earlier run c1) moves smoothly step to
+  step. Every "JUMP" mark was a respawn or a running start. The tester's own words fit drawing (A) better: "shows the
+  character climbing at a slower pace than they actually climb and then snaps", "most stuff processed by physics",
+  "grabbing moving swingy objects". Climbing itself is not measured.
+- **The input path is ruled out (tested).** A controller stick is read fresh at every read. In tests/test_pad.c, a
+  stick held still gives the same value at 40 reads 0-33 ms apart, and the first read after it is let go is centred,
+  so a held stick is never replayed. With the mouse as a stick, every read takes the motion since the last read and
+  scales it to its time gap. A simulation of the game's irregular reads (two reads 0.2-0.3 ms apart, then a gap; 1 ms
+  pumps; whole pixels) stays within 12% of steady at every read (test_mouse_read_pattern). A rotation-tool jump
+  therefore does not come from mouse deltas counted twice or kept from one read to the next. The one held input is
+  keyboard-only and by design: stick_release_delay_ms (default 60) keeps a key's direction for about 2 world steps
+  after release. That is a small slide after letting go of a key, not a teleport. Testers on a keyboard can set it to
+  0 in input.ini to compare.
+- Clocks: sceKernelGetProcessTime/Counter are monotonic µs/ns from one host clock; the TSC is raw with a measured rate.
+  Neither can step backwards or jump.
+- No code fix was made: no timing cause was found in our layer. Next: L1 by a tester (Debug page, Player positions,
+  with a video). If the Pos lines stay smooth while the video snaps, the cause is the drawn position of physics
+  objects (A, the render pipeline's "CPU writes after submit" question).
+
 ## Splitscreen (#45): what it takes
 
 Not a bug in what exists: the port has exactly one PS4 user and one pad. sceUserServiceGetLoginUserIdList lists
