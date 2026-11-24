@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include <mutex>
+#include <vector>
 #include <cstdio>
 #include <thread>
 
@@ -21,6 +25,34 @@
 extern std::unique_ptr<Vulkan::Presenter> presenter;
 
 namespace Libraries::VideoOut {
+
+// lbppc diagnostics (#43): LBPPC_VBLANK_LOG=1: every 5 s, how often the game asked for the vblank and flip
+// status and waited for a vblank, with the first callers' return addresses (does game time follow vblanks?).
+namespace {
+enum VblankApi { GetVblank, GetFlip, WaitVblank, ApiCount };
+void NoteVblankApi(VblankApi api, const void* caller) {
+    static const bool enabled = std::getenv("LBPPC_VBLANK_LOG") != nullptr;
+    if (!enabled) {
+        return;
+    }
+    static std::mutex mutex;
+    static u64 counts[ApiCount] = {};
+    static std::vector<const void*> callers[ApiCount];
+    static auto window = std::chrono::steady_clock::now();
+    std::scoped_lock lock{mutex};
+    ++counts[api];
+    if (callers[api].size() < 4 && std::ranges::find(callers[api], caller) == callers[api].end()) {
+        callers[api].push_back(caller);
+        std::printf("Vblank log: api %d new caller %p\n", int(api), caller);
+    }
+    if (std::chrono::steady_clock::now() - window >= std::chrono::seconds(5)) {
+        window = std::chrono::steady_clock::now();
+        std::printf("Vblank log: 5 s: GetVblankStatus %llu, GetFlipStatus %llu, WaitVblank %llu\n",
+                    (unsigned long long)counts[0], (unsigned long long)counts[1], (unsigned long long)counts[2]);
+        counts[0] = counts[1] = counts[2] = 0;
+    }
+}
+} // namespace
 
 static std::unique_ptr<VideoOutDriver> driver;
 
@@ -268,6 +300,7 @@ s32 PS4_SYSV_ABI sceVideoOutGetFlipStatus(s32 handle, FlipStatus* status) {
         std::unique_lock lock{port->port_mutex};
         *status = port->flip_status;
     }
+    NoteVblankApi(GetFlip, __builtin_return_address(0));
 
     LOG_TRACE(Lib_VideoOut,
               "count = {}, processTime = {}, tsc = {}, submitTsc = {}, flipArg = {}, gcQueueNum = "
@@ -292,6 +325,7 @@ s32 PS4_SYSV_ABI sceVideoOutGetVblankStatus(int handle, SceVideoOutVblankStatus*
 
     std::unique_lock lock{port->vo_mutex};
     *status = port->vblank_status;
+    NoteVblankApi(GetVblank, __builtin_return_address(0));
     return ORBIS_OK;
 }
 
@@ -405,6 +439,7 @@ s32 PS4_SYSV_ABI sceVideoOutWaitVblank(s32 handle) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
     }
 
+    NoteVblankApi(WaitVblank, __builtin_return_address(0));
     std::unique_lock lock{port->vo_mutex};
     const auto prev_counter = port->vblank_status.count;
     port->vblank_cv.wait(lock, [&]() { return prev_counter != port->vblank_status.count; });

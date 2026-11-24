@@ -34,6 +34,8 @@
 extern std::atomic<int> lbppc_particle_depth; // amdgpu/liverpool.cpp (diagnostics, #43)
 extern std::atomic<u64> lbppc_particle_draws[2];
 extern std::atomic<int> lbppc_pass_depth; // amdgpu/liverpool.cpp (LBPPC_PASS_LOG diagnostics)
+// LBPPC_VOLUME_READERS (#43): the linear 64x32x16 volume's memory, for its buffer readers.
+static VAddr lbppc_volume_reader_range[2] = {};
 static std::atomic<u64> lbppc_pass_draws[2]{}; // draws issued in the logged passes, and recorded
 
 namespace Vulkan {
@@ -1104,6 +1106,71 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
             ++entry.first;
             entry.second += regs.num_indices;
             const auto now = std::chrono::steady_clock::now();
+            // Drift: the centroid of each particle draw's first float stream (32-bit float x, y, z, up to 512
+            // vertices) against the same-numbered particle draw of the previous frame (a frame = draws less than
+            // 8 ms apart); mean change per frame, signed and absolute, every 10 s with the drift line.
+            static std::vector<std::array<double, 3>> prev_centroids, cur_centroids;
+            static auto last_draw = now;
+            static double drift_sum[3] = {}, drift_abs[3] = {};
+            static u64 drift_n = 0, cpu_streams = 0, gpu_streams = 0;
+            if (now - last_draw > std::chrono::milliseconds(8)) {
+                prev_centroids = std::move(cur_centroids);
+                cur_centroids.clear();
+            }
+            last_draw = now;
+            std::array<double, 3> centroid{NAN, NAN, NAN};
+            if (const auto& fetch = pipeline->GetFetchShader(); fetch) {
+                const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
+                for (const auto& a : fetch->attributes) {
+                    const auto sharp = a.GetSharp(vs_info);
+                    const u32 stride = u32(sharp.GetStride());
+                    const auto dfmt = sharp.GetDataFmt();
+                    if (!sharp.base_address || stride < 12 || sharp.GetNumberFmt() != AmdGpu::NumberFormat::Float ||
+                        (dfmt != AmdGpu::DataFormat::Format32_32_32 &&
+                         dfmt != AmdGpu::DataFormat::Format32_32_32_32)) {
+                        continue;
+                    }
+                    const u32 n = std::min<u32>(sharp.num_records, 512);
+                    if (!n || !memory->IsValidGpuMapping(sharp.base_address, u64(n) * stride)) {
+                        continue;
+                    }
+                    (buffer_cache.IsRegionGpuModified(sharp.base_address, u64(n) * stride) ? gpu_streams
+                                                                                            : cpu_streams)++;
+                    double s[3] = {};
+                    for (u32 k = 0; k < n; ++k) {
+                        float f[3];
+                        std::memcpy(f, reinterpret_cast<const void*>(sharp.base_address + u64(k) * stride), 12);
+                        for (int c = 0; c < 3; ++c) s[c] += f[c];
+                    }
+                    centroid = {s[0] / n, s[1] / n, s[2] / n};
+                    break;
+                }
+            }
+            const size_t index = cur_centroids.size();
+            cur_centroids.push_back(centroid);
+            if (index < prev_centroids.size() && std::isfinite(centroid[0]) &&
+                std::isfinite(prev_centroids[index][0])) {
+                double d[3];
+                for (int c = 0; c < 3; ++c) d[c] = centroid[c] - prev_centroids[index][c];
+                if (std::fabs(d[0]) + std::fabs(d[1]) + std::fabs(d[2]) < 1e5) {
+                    for (int c = 0; c < 3; ++c) {
+                        drift_sum[c] += d[c];
+                        drift_abs[c] += std::fabs(d[c]);
+                    }
+                    ++drift_n;
+                }
+            }
+            if (now - window >= std::chrono::seconds(10) && drift_n) {
+                const double n = double(drift_n);
+                std::printf("Particle drift: %llu pairs, per frame mean %.3f %.3f %.3f, mean abs %.3f %.3f %.3f "
+                            "(streams cpu %llu gpu %llu)\n",
+                            (unsigned long long)drift_n, drift_sum[0] / n, drift_sum[1] / n, drift_sum[2] / n,
+                            drift_abs[0] / n, drift_abs[1] / n, drift_abs[2] / n, (unsigned long long)cpu_streams,
+                            (unsigned long long)gpu_streams);
+                drift_sum[0] = drift_sum[1] = drift_sum[2] = 0;
+                drift_abs[0] = drift_abs[1] = drift_abs[2] = 0;
+                drift_n = cpu_streams = gpu_streams = 0;
+            }
             if (now - window >= std::chrono::seconds(10)) {
                 window = now;
                 for (auto& [key, counts] : seen) {
@@ -1182,6 +1249,32 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     // bbport: vertex and index buffers are resolved while the helper binds textures (their
     // commands are recorded after BeginRendering, as before).
     draw_inputs = {pipeline, draw_prepared, index_offset, is_indexed, true, false};
+    // lbppc diagnostics (#43): LBPPC_VOLUME_DRAW_LOG=<hex address>: draws into the colour target at that address
+    // (the wind volume's slices) are logged with their state and vertex data; LBPPC_VOLUME_DRAW_DUMP=<n> dumps the
+    // target (BB_DUMP_DIR/voldraw_<addr>.raw) right after the n-th run of such draws, in GPU order.
+    static const VAddr volume_draw_addr = [] {
+        const char* env = std::getenv("LBPPC_VOLUME_DRAW_LOG");
+        return env ? VAddr(std::strtoull(env, nullptr, 16)) : VAddr(0);
+    }();
+    static u32 volume_draw_runs = 0;
+    static bool volume_draw_last = false;
+    static VideoCore::ImageId volume_draw_image{};
+    const bool volume_draw = volume_draw_addr && regs.color_buffers[0] &&
+                             regs.color_buffers[0].Address() == volume_draw_addr;
+    if (volume_draw_addr && volume_draw_last && !volume_draw) {
+        volume_draw_last = false;
+        static const u32 dump_run = [] {
+            const char* env = std::getenv("LBPPC_VOLUME_DRAW_DUMP");
+            return env ? u32(std::strtoul(env, nullptr, 0)) : ~0u;
+        }();
+        if (volume_draw_runs == dump_run && volume_draw_image) {
+            const char* dir = std::getenv("BB_DUMP_DIR");
+            runtime.DumpImage(&texture_cache.GetImage(volume_draw_image),
+                              std::format("{}/voldraw_{:x}.raw", dir && *dir ? dir : "out/dump", volume_draw_addr));
+            std::printf("Volume draw: dumped after run %u\n", volume_draw_runs);
+        }
+        ++volume_draw_runs;
+    }
     const bool bound = BindResources(pipeline);
     bind_prepared = nullptr; // indirect draws and dispatches bind without prepared sharps
     const bool inputs_resolved = draw_inputs.resolved;
@@ -1254,6 +1347,85 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                         u32(state.height), u32(ui_pass.active), u32(regs.blend_control[0].enable),
                         u32(dc.stencil_enable), u32(dc.depth_bounds_enable), regs.depth_bounds_min,
                         regs.depth_bounds_max);
+        }
+    }
+    if (volume_draw) {
+        volume_draw_last = true;
+        volume_draw_image = cb_descs[0].first;
+        const u32 run = volume_draw_runs;
+        if (run < 2 || run % 100 == 0) {
+            std::string cb1 = "-";
+            if (regs.color_buffers[1]) {
+                cb1 = fmt::format("{:#x} slice {}..{} fmt {} image {}", regs.color_buffers[1].Address(),
+                                  regs.color_buffers[1].BaseSlice(), regs.color_buffers[1].NumSlices(),
+                                  u32(regs.color_buffers[1].GetDataFmt()),
+                                  cb_descs[1].first ? texture_cache.GetImage(cb_descs[1].first).image_uid : 0u);
+            }
+            u32 uid = 0, depth = 0;
+            if (cb_descs[0].first) {
+                const auto& c = texture_cache.GetImage(cb_descs[0].first);
+                uid = c.image_uid;
+                depth = c.info.size.depth;
+            }
+            const auto& vr = cb_descs[0].second.view_info.range;
+            std::printf("Volume draw: run %u slice %u..%u (view layer %u count %u, image uid %u depth %u) cb1 %s | "
+                        "target mask %#x shader mask %#x export %#x mode %u blend %u | prim %u indices %u indexed %u "
+                        "| %ux%u\n",
+                        run, regs.color_buffers[0].BaseSlice(), regs.color_buffers[0].NumSlices(), vr.base.layer,
+                        vr.extent.layers, uid, depth, cb1.c_str(), regs.color_target_mask.raw,
+                        regs.color_shader_mask.raw, regs.color_export_format.raw,
+                        u32(regs.color_control.mode), u32(regs.blend_control[0].enable),
+                        u32(regs.primitive_type), regs.num_indices, u32(is_indexed), u32(state.width),
+                        u32(state.height));
+            if (const auto& fetch = pipeline->GetFetchShader(); fetch && regs.color_buffers[0].BaseSlice() == 0) {
+                const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
+                for (const auto& a : fetch->attributes) {
+                    const auto sharp = a.GetSharp(vs_info);
+                    std::string vals;
+                    const u32 stride = u32(sharp.GetStride());
+                    for (u32 k = 0; k < 4 && sharp.base_address && stride && k < sharp.num_records; ++k) {
+                        u32 words[4] = {};
+                        std::memcpy(words, reinterpret_cast<const void*>(sharp.base_address + u64(k) * stride),
+                                    std::min<u32>(stride, 16));
+                        vals += fmt::format(" ({:08x} {:08x} {:08x} {:08x})", words[0], words[1], words[2], words[3]);
+                    }
+                    std::printf("Volume draw:   attr %u vgpr %u V# %#llx stride %u records %u dfmt %u nfmt %u "
+                                "gpu-modified %d:%s\n",
+                                a.semantic, a.dest_vgpr, (unsigned long long)sharp.base_address, stride,
+                                sharp.num_records, u32(sharp.GetDataFmt()), u32(sharp.GetNumberFmt()),
+                                int(sharp.base_address && buffer_cache.IsRegionGpuModified(sharp.base_address,
+                                                                                           4 * stride)),
+                                vals.c_str());
+                }
+                std::string inputs;
+                for (u32 i = 0; i < regs.num_interp; ++i) {
+                    const auto& in = regs.ps_inputs[i];
+                    inputs += fmt::format(" [{}: offset {} default {}/{} flat {}]", i, u32(in.input_offset),
+                                          u32(in.use_default), u32(in.default_value), u32(in.flat_shade));
+                }
+                std::printf("Volume draw:   ps inputs %u:%s\n", u32(regs.num_interp), inputs.c_str());
+                for (const auto sw : {Shader::SwStage::Vertex, Shader::SwStage::Fragment}) {
+                    const auto* info = pipeline->GetStages()[u32(sw)];
+                    if (!info) continue;
+                    for (const auto& resource : info->buffers) {
+                        if (resource.IsSpecial()) continue;
+                        const auto buffer = resource.GetSharp(*info);
+                        if (!buffer.Valid() || buffer.base_address == 0) continue;
+                        const u32 n = std::min<u32>(buffer.GetSize() / 4, 32);
+                        std::string words;
+                        for (u32 k = 0; k < n; ++k) {
+                            float f;
+                            std::memcpy(&f, reinterpret_cast<const void*>(buffer.base_address + 4 * k), 4);
+                            words += fmt::format(" {:g}", f);
+                        }
+                        std::printf("Volume draw:   %s constants %#llx gpu-modified %d:%s\n",
+                                    sw == Shader::SwStage::Vertex ? "vs" : "ps",
+                                    (unsigned long long)buffer.base_address,
+                                    int(buffer_cache.IsRegionGpuModified(buffer.base_address, 4 * n)),
+                                    words.c_str());
+                    }
+                }
+            }
         }
     }
 
@@ -2591,6 +2763,21 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
         } else {
             const auto vsharp =
                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
+            // lbppc diagnostics (#43): LBPPC_VOLUME_READERS=1: buffers over a 64x32x16 volume's memory.
+            if (lbppc_volume_reader_range[0] && vsharp.base_address &&
+                vsharp.base_address < lbppc_volume_reader_range[1] &&
+                vsharp.base_address + vsharp.GetSize() > lbppc_volume_reader_range[0]) {
+                static std::set<std::pair<u64, u32>> said;
+                if (said.insert({stage.pgm_hash, buffer_index}).second) {
+                    std::printf("Volume reader: buffer %s %016llx slot %u at %#llx size %#x stride %u written %d "
+                                "(volume %#llx)\n",
+                                stage.sw_stage == Shader::SwStage::Compute ? "cs" : "gfx",
+                                (unsigned long long)stage.pgm_hash, buffer_index,
+                                (unsigned long long)vsharp.base_address, u32(vsharp.GetSize()),
+                                u32(vsharp.GetStride()), int(desc.is_written),
+                                (unsigned long long)lbppc_volume_reader_range[0]);
+                }
+            }
             if (vsharp.GetSize() == 864 && gbuffer_draw &&
                 memory->IsValidGpuMapping(vsharp.base_address, 0)) {
                 camera_motion->OnConstants(reinterpret_cast<const float*>(vsharp.base_address));
@@ -2898,12 +3085,73 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
         // BB_SCENE_DEBUG: proxied scene targets this binding reads at the native size, and why.
         const auto debug_native = [&](const VideoCore::Image& image) {
             // lbppc diagnostics: LBPPC_IMAGE_LOG=<program hash>: the images that program binds (first 24).
-            static const u64 image_log_hash = [] {
-                const char* env = std::getenv("LBPPC_IMAGE_LOG");
-                return env ? std::strtoull(env, nullptr, 16) : 0ull;
+            // (several hashes, comma separated: each one's first 24 binds; the dump is the first one's)
+            static const std::vector<u64> image_log_hashes = [] {
+                std::vector<u64> hashes;
+                for (const char* c = std::getenv("LBPPC_IMAGE_LOG"); c && *c;) {
+                    char* end = nullptr;
+                    const u64 v = std::strtoull(c, &end, 16);
+                    if (end == c) break;
+                    hashes.push_back(v);
+                    c = *end == ',' ? end + 1 : end;
+                }
+                return hashes;
             }();
+            static const u64 image_log_first = image_log_hashes.empty() ? 0ull : image_log_hashes[0];
+            const u64 image_log_hash =
+                std::ranges::find(image_log_hashes, stage.pgm_hash) != image_log_hashes.end() ? stage.pgm_hash
+                                                                                               : image_log_first;
+            static std::map<u64, u32> image_logged_per;
             static u32 image_logged = 0;
-            if (image_log_hash && stage.pgm_hash == image_log_hash && image_logged++ < 24) {
+            // LBPPC_IMAGE_LOG_DUMP=<n>: after n logged binds, each binding's image is dumped once as that program
+            // binds it (BB_DUMP_DIR/imglog_<binding>_<addr>_<W>x<H>.raw), in GPU order.
+            static const u32 image_dump_after = [] {
+                const char* env = std::getenv("LBPPC_IMAGE_LOG_DUMP");
+                return env ? u32(std::strtoul(env, nullptr, 0)) : ~0u;
+            }();
+            static std::set<u32> image_dumped;
+            // lbppc diagnostics (#43): LBPPC_VOLUME_READERS=1: each program that binds a 64x32x16 volume (the wind
+            // volume and its linear copy), once per program, binding and address.
+            static const bool volume_readers = std::getenv("LBPPC_VOLUME_READERS") != nullptr;
+            if (volume_readers && image.info.props.is_volume && image.info.size.width == 64 &&
+                image.info.size.height == 32 && image.info.size.depth == 16) {
+                static std::set<std::tuple<u64, u32, VAddr>> readers;
+                if (!image.info.props.is_tiled) {
+                    lbppc_volume_reader_range[0] = image.info.guest_address;
+                    lbppc_volume_reader_range[1] = image.info.guest_address + image.info.guest_size;
+                }
+                if (readers.insert({stage.pgm_hash, image_index, image.info.guest_address}).second) {
+                    std::printf("Volume reader: %s %016llx binding %u %#llx tiled %d written %d T# dfmt %u nfmt %u "
+                                "dst_sel %u%u%u%u type %u\n",
+                                stage.sw_stage == Shader::SwStage::Compute ? "cs" : "gfx",
+                                (unsigned long long)stage.pgm_hash, image_index,
+                                (unsigned long long)image.info.guest_address, int(image.info.props.is_tiled),
+                                int(image_desc.is_written), u32(tsharp.GetDataFmt()), u32(tsharp.GetNumberFmt()),
+                                u32(tsharp.dst_sel_x), u32(tsharp.dst_sel_y), u32(tsharp.dst_sel_z),
+                                u32(tsharp.dst_sel_w), u32(tsharp.GetType()));
+                }
+            }
+            u32& image_logged_n = image_log_hash == image_log_first ? image_logged : image_logged_per[image_log_hash];
+            // The other listed programs dump their bindings at their next binds after the first one dumped (the
+            // same frame when they run after it).
+            static bool image_dump_started = false;
+            static std::set<std::pair<u64, u32>> image_dumped_other;
+            const bool dump_now =
+                image_log_hash && stage.pgm_hash == image_log_hash &&
+                (image_log_hash == image_log_first
+                     ? image_logged >= image_dump_after && image_dumped.insert(image_index).second
+                     : image_dump_started && image_dumped_other.insert({image_log_hash, image_index}).second);
+            if (dump_now) {
+                image_dump_started = true;
+                const char* dir = std::getenv("BB_DUMP_DIR");
+                runtime.DumpImage(const_cast<VideoCore::Image*>(&image),
+                                  std::format("{}/imglog_{:x}_{}_{:x}_{}x{}.raw", dir && *dir ? dir : "out/dump",
+                                              image_log_hash >> 48, image_index, image.info.guest_address,
+                                              image.info.size.width, image.info.size.height));
+                std::printf("Image log: dumped %016llx binding %u (%s)\n", (unsigned long long)image_log_hash,
+                            image_index, vk::to_string(image.info.pixel_format).c_str());
+            }
+            if (image_log_hash && stage.pgm_hash == image_log_hash && image_logged_n++ < 24) {
                 std::printf("Image log: %016llx binding %u %#llx %ux%ux%u layers %u volume %d tiled %d %s written %d "
                             "gpu-modified %d cpu-dirty %d uid %llu\n",
                             (unsigned long long)stage.pgm_hash, image_index,
@@ -2914,6 +3162,11 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                             int(True(image.flags & VideoCore::ImageFlagBits::GpuModified)),
                             int(True(image.flags & VideoCore::ImageFlagBits::CpuDirty)),
                             (unsigned long long)image.image_uid);
+                // The T#'s own format and component selects (#c gas: which channel a depth texture is read from).
+                std::printf("Image log:   T# dfmt %u nfmt %u dst_sel %u%u%u%u base level %u array %u depth-desc %d\n",
+                            u32(tsharp.GetDataFmt()), u32(tsharp.GetNumberFmt()), u32(tsharp.dst_sel_x),
+                            u32(tsharp.dst_sel_y), u32(tsharp.dst_sel_z), u32(tsharp.dst_sel_w),
+                            u32(tsharp.base_level), u32(tsharp.base_array), int(image_desc.is_depth));
             }
             // lbppc: with BB_SCENE_DEBUG_ALL, every image each pass reads (size, address).
             static const bool debug_reads = std::getenv("BB_SCENE_DEBUG_ALL") != nullptr;

@@ -536,7 +536,17 @@ void Runtime::CopyIntoRows(VideoCore::Image* src, VideoCore::Image* dst, u32 dst
 void Runtime::DumpImage(VideoCore::Image* image, const std::string& path) {
     const u32 w = image->info.size.width, h = image->info.size.height;
     const u32 d = image->info.props.is_volume ? std::max(image->info.size.depth, 1u) : 1u;
-    const VkDeviceSize size = VkDeviceSize(w) * h * d * std::max(image->info.num_bits / 8, 1u);
+    // A depth image is dumped as its depth aspect alone (a copy names one aspect): 4 bytes a texel (D32, D24
+    // in the low 24 bits), 2 for D16.
+    const bool depth = bool(image->aspect_mask & vk::ImageAspectFlagBits::eDepth);
+    const vk::ImageAspectFlags aspect = depth ? vk::ImageAspectFlags{vk::ImageAspectFlagBits::eDepth}
+                                              : image->aspect_mask;
+    const u32 texel = depth ? (image->info.pixel_format == vk::Format::eD16Unorm ||
+                                       image->info.pixel_format == vk::Format::eD16UnormS8Uint
+                                   ? 2u
+                                   : 4u)
+                            : std::max(image->info.num_bits / 8, 1u);
+    const VkDeviceSize size = VkDeviceSize(w) * h * d * texel;
     const VkBufferCreateInfo buffer_ci{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                                        .size = size,
                                        .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
@@ -555,7 +565,7 @@ void Runtime::DumpImage(VideoCore::Image* image, const std::string& path) {
                 vk::AccessFlagBits2::eTransferRead)) {
         FlushBarriers();
     }
-    scheduler.Record([src = image->GetImage(), aspect = image->aspect_mask, buffer, w,
+    scheduler.Record([src = image->GetImage(), aspect, buffer, w,
                       h, d](vk::CommandBuffer cmdbuf) {
         cmdbuf.copyImageToBuffer(src, vk::ImageLayout::eTransferSrcOptimal, buffer,
                                  vk::BufferImageCopy{.imageSubresource = {aspect, 0, 0, 1},
