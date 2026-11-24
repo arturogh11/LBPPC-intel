@@ -36,6 +36,19 @@ extern std::atomic<u64> lbppc_particle_draws[2];
 extern std::atomic<int> lbppc_pass_depth; // amdgpu/liverpool.cpp (LBPPC_PASS_LOG diagnostics)
 // LBPPC_VOLUME_READERS (#43): the linear 64x32x16 volume's memory, for its buffer readers.
 static VAddr lbppc_volume_reader_range[2] = {};
+// LBPPC_BUFFER_RANGE=address:size (#43): each program binding a buffer or image over that guest range is named
+// once per program and slot (the fluid sim's grids: is any of them GPU-written?).
+static bool LbppcBufferRangeHit(VAddr base, u64 size) {
+    static const std::pair<VAddr, VAddr> range = [] {
+        const char* env = std::getenv("LBPPC_BUFFER_RANGE");
+        if (!env) return std::pair<VAddr, VAddr>{0, 0};
+        char* end;
+        const VAddr lo = std::strtoull(env, &end, 0);
+        const u64 n = *end == ':' ? std::strtoull(end + 1, nullptr, 0) : 0;
+        return std::pair<VAddr, VAddr>{lo, lo + n};
+    }();
+    return range.first && base && base < range.second && base + size > range.first;
+}
 static std::atomic<u64> lbppc_pass_draws[2]{}; // draws issued in the logged passes, and recorded
 
 namespace Vulkan {
@@ -2867,6 +2880,16 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                                 (unsigned long long)lbppc_volume_reader_range[0]);
                 }
             }
+            if (LbppcBufferRangeHit(vsharp.base_address, vsharp.GetSize())) {
+                static std::set<std::tuple<u64, u32, VAddr>> said_range;
+                if (said_range.size() < 120 &&
+                    said_range.insert({stage.pgm_hash, buffer_index, vsharp.base_address}).second)
+                    std::printf("Buffer range: buffer %s %016llx slot %u at %#llx size %#x written %d\n",
+                                stage.sw_stage == Shader::SwStage::Compute ? "cs" : "gfx",
+                                (unsigned long long)stage.pgm_hash, buffer_index,
+                                (unsigned long long)vsharp.base_address, u32(vsharp.GetSize()),
+                                int(desc.is_written));
+            }
             if (vsharp.GetSize() == 864 && gbuffer_draw &&
                 memory->IsValidGpuMapping(vsharp.base_address, 0)) {
                 camera_motion->OnConstants(reinterpret_cast<const float*>(vsharp.base_address));
@@ -3224,6 +3247,16 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             static std::set<u32> image_dumped;
             // lbppc diagnostics (#43): LBPPC_VOLUME_READERS=1: each program that binds a 64x32x16 volume (the wind
             // volume and its linear copy), once per program, binding and address.
+            if (LbppcBufferRangeHit(image.info.guest_address, image.info.guest_size)) {
+                static std::set<std::pair<u64, u32>> said_range;
+                if (said_range.insert({stage.pgm_hash, image_index}).second)
+                    std::printf("Buffer range: image %s %016llx binding %u at %#llx size %#llx %ux%ux%u written %d\n",
+                                stage.sw_stage == Shader::SwStage::Compute ? "cs" : "gfx",
+                                (unsigned long long)stage.pgm_hash, image_index,
+                                (unsigned long long)image.info.guest_address,
+                                (unsigned long long)image.info.guest_size, image.info.size.width,
+                                image.info.size.height, image.info.size.depth, int(image_desc.is_written));
+            }
             static const bool volume_readers = std::getenv("LBPPC_VOLUME_READERS") != nullptr;
             if (volume_readers && image.info.props.is_volume && image.info.size.width == 64 &&
                 image.info.size.height == 32 && image.info.size.depth == 16) {

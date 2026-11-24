@@ -411,6 +411,20 @@ void lbppc_read_trap_set(uint64_t address, uint64_t size) {
     read_trap_hi=((uintptr_t)(address+size)+4095)&~(uintptr_t)4095;
     VirtualProtect((void *)read_trap_lo,(SIZE_T)(read_trap_hi-read_trap_lo),PAGE_NOACCESS,&old);
 }
+/* lbppc diagnostics (#43): LBPPC_TRAP_RANGE=address:size[:seconds] (with LBPPC_READ_TRAP_EXACT=1): that guest range
+ * is trapped from `seconds` (default 60) after start and re-armed every 10 s, so each distinct instruction that
+ * reads or writes it is named once, with the image addresses on its stack. */
+static DWORD WINAPI trap_range_thread(LPVOID arg) {
+    (void)arg;
+    char *e=(char *)getenv("LBPPC_TRAP_RANGE");
+    const uint64_t address=strtoull(e,&e,0);
+    const uint64_t size=*e==':' ? strtoull(e+1,&e,0) : 0;
+    const unsigned long seconds=*e==':' ? strtoul(e+1,NULL,0) : 60;
+    if (!address || !size) return 0;
+    Sleep((DWORD)seconds*1000);
+    for (;;) { lbppc_read_trap_set(address,size); Sleep(10000); }
+    return 0;
+}
 #else
 void lbppc_read_trap_set(uint64_t address, uint64_t size) { (void)address; (void)size; }
 #endif
@@ -967,6 +981,12 @@ static ABI void hook_log(uint64_t offset, uint64_t a, uint64_t b, uint64_t slot,
                       (unsigned long long)frame[-8],(unsigned long long)frame[-9],(unsigned long long)frame[-10],
                       (unsigned long long)frame[-12],(unsigned long long)frame[-13],(unsigned long long)frame[-14],
                       (unsigned long long)frame[-15]);
+    /* BB_HOOK_XMM=1: the low floats of xmm0-xmm3 at the site (saved by the stub below its registers). */
+    if (getenv("BB_HOOK_XMM")) {
+        const float *x=(const float *)((((uintptr_t)frame-120)&~(uintptr_t)15)-256);
+        len+=snprintf(line+len,sizeof(line)-len," | xmm0-3 %.9g(%08x) %.9g(%08x) %.9g %.9g",(double)x[0],
+                      *(const uint32_t *)&x[0],(double)x[4],*(const uint32_t *)&x[4],(double)x[8],(double)x[12]);
+    }
     /* BB_HOOK_PEEK=reg,offset,index_reg,n (register slots as in BB_HOOK_FILTER): q=*(reg+offset); prints q+index*8
        and the n qwords there. */
     if (getenv("BB_HOOK_PEEK")) {
@@ -1524,9 +1544,22 @@ static void wind_zero_stores_install(void) {
     image[SITE+7]=0x66; image[SITE+8]=0x90; /* je -> 2-byte nop */
     printf("Wind zero stores: on\n");
 }
+/* lbppc test (#43, A6): the fluid force job's constant term a (spu.prx +0xc090: cell += a + b*T) is built by the
+ * game at 0x933389 as (the sim's field +0, -15.0) times its step argument (0.0083333): -0.125. LBPPC_FLUID_A_ZERO=1
+ * makes that multiply a zero (vxorps), so the job adds only b*T: shows whether this term is the particles' drift. */
+static void fluid_a_zero_install(void) {
+    const char *spec=getenv("LBPPC_FLUID_A_ZERO");
+    if (!spec || spec[0]!='1') return;
+    enum { SITE=0x933389 };
+    static const unsigned char original[]={0xc5,0xfa,0x59,0x03}, zero[]={0xc5,0xf8,0x57,0xc0};
+    if (memcmp(image+SITE,original,sizeof(original))) { fprintf(stderr,"Fluid a zero: unexpected game code, not applied\n"); return; }
+    memcpy(image+SITE,zero,sizeof(zero));
+    printf("Fluid a zero: on\n");
+}
 static void sim_divide_install(void) {
     spu_nan_guard_install();
     wind_zero_stores_install();
+    fluid_a_zero_install();
     if (getenv("LBPPC_ARENA_MON")) CloseHandle(CreateThread(NULL,0,arena_monitor,NULL,0,NULL));
     const char *spec=getenv("LBPPC_SIM_DIVIDE");
     if (!spec) return;
@@ -2527,6 +2560,9 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
     if (code==EXCEPTION_ACCESS_VIOLATION && record->NumberParameters>=2 && read_trap_hi &&
         record->ExceptionInformation[1]>=read_trap_lo && record->ExceptionInformation[1]<read_trap_hi) {
         DWORD old;
+        /* LBPPC_TRAP_RANGE over GPU-written memory: the GPU tracker sees the access first (it copies the GPU's
+           data back), so the trap does not hide it from the game or from the means below. */
+        if (gpu_enabled && getenv("LBPPC_TRAP_RANGE")) bbgpu_handle_fault(info,(void *)record->ExceptionInformation[1]);
         VirtualProtect((void *)read_trap_lo,(SIZE_T)(read_trap_hi-read_trap_lo),PAGE_READWRITE,&old);
         if (read_trap_exact()) {
             const uintptr_t at=(uintptr_t)record->ExceptionInformation[1], rip=(uintptr_t)info->ContextRecord->Rip;
@@ -2538,11 +2574,22 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
                 while (i<nsites && sites[i]!=rip) ++i;
                 if (i==nsites && i<16) {
                     sites[i]=rip; nsites=i+1;
-                    char line[400], where[MAX_PATH+64];
+                    char line[600], where[MAX_PATH+64];
                     describe_address(where,sizeof(where),rip);
-                    const int len=snprintf(line,sizeof(line),"Read trap exact: %s at +%#llx of the range by %s "
-                                           "(thread %lu)\n",record->ExceptionInformation[0] ? "write" : "read",
-                                           (unsigned long long)(at-read_trap_exact_lo),where,GetCurrentThreadId());
+                    int len=snprintf(line,sizeof(line),"Read trap exact: %s at +%#llx of the range by %s "
+                                     "(thread %lu)",record->ExceptionInformation[0] ? "write" : "read",
+                                     (unsigned long long)(at-read_trap_exact_lo),where,GetCurrentThreadId());
+                    /* The first image addresses on the stack (the guest code that led here). */
+                    const uint64_t *sp=(const uint64_t *)(uintptr_t)info->ContextRecord->Rsp;
+                    for (int k=0,found=0; k<256 && found<6 && len>0 && len<(int)sizeof(line)-24; ++k) {
+                        uint64_t v; SIZE_T got;
+                        if (!ReadProcessMemory(GetCurrentProcess(),sp+k,&v,8,&got)) break;
+                        if (image && v-(uintptr_t)image<image_size_hint) {
+                            len+=snprintf(line+len,sizeof(line)-len," g%llx",(unsigned long long)(v-(uintptr_t)image));
+                            ++found;
+                        }
+                    }
+                    if (len>0 && len<(int)sizeof(line)-1) line[len++]='\n';
                     DWORD w; WriteFile(GetStdHandle(STD_ERROR_HANDLE),line,(DWORD)len,&w,NULL);
                 }
             }
@@ -2569,6 +2616,19 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
                 fprintf(stderr,"Wind grid: decode +%#llx scale %g, grids %#llx: mean %.5f %.5f %.5f, mean abs %.5f %.5f %.5f\n",
                         (unsigned long long)(rip-(uintptr_t)image),(double)scale,(unsigned long long)x->Rsi,
                         mean[0],mean[1],mean[2],mabs[0],mabs[1],mabs[2]);
+            }
+            /* LBPPC_TRAP_RANGE: each access to the range's first float, the mean and mean absolute value of the
+               whole range as floats (before a write lands), and who made it. */
+            static LONG range_means;
+            if (at==read_trap_exact_lo && getenv("LBPPC_TRAP_RANGE") && InterlockedIncrement(&range_means)<=300) {
+                const float *g=(const float *)read_trap_exact_lo;
+                const size_t n=(size_t)(read_trap_exact_hi-read_trap_exact_lo)/4;
+                double s=0, a=0;
+                for (size_t k=0;k<n;++k) { s+=g[k]; a+=fabs(g[k]); }
+                char where[MAX_PATH+64];
+                describe_address(where,sizeof(where),rip);
+                fprintf(stderr,"Trap range mean: %s by %s: mean %.5f, mean abs %.5f, first %g\n",
+                        record->ExceptionInformation[0] ? "write" : "read",where,s/(double)n,a/(double)n,(double)g[0]);
             }
             const LONG f=InterlockedIncrement(&read_trap_faults);
             if (f%2000==0) fprintf(stderr,"Read trap exact: %ld accesses inside, %ld outside so far\n",inside,outside);
@@ -2615,7 +2675,7 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
             wanted=h[0]==want || h[1]==want;
         }
         if (wanted && InterlockedIncrement(&watch_hits)<=watch_max) {
-            char line[512], where[MAX_PATH+64], from[MAX_PATH+64];
+            char line[1024], where[MAX_PATH+64], from[MAX_PATH+64];
             describe_address(where,sizeof(where),(uintptr_t)info->ContextRecord->Rip);
             DWORD64 dr6=info->ContextRecord->Dr6;
             DWORD64 slot=dr6&1 ? info->ContextRecord->Dr0 : dr6&2 ? info->ContextRecord->Dr1 :
@@ -2634,7 +2694,20 @@ static LONG CALLBACK vectored_fault(EXCEPTION_POINTERS *info) {
                 --n;
                 const uint64_t *sp=(const uint64_t *)(uintptr_t)cx->Rsp;
                 int found=0;
-                for (int k=0; k<512 && found<6; ++k) {
+                /* BB_WATCH_STACK=n above 6: that many (up to 24). */
+                const int want=atoi(getenv("BB_WATCH_STACK"))>6 ? atoi(getenv("BB_WATCH_STACK")) : 6;
+                /* The frame-pointer chain first (guest code keeps rbp frames): the real callers, not stale slots. */
+                uint64_t fp=cx->Rbp;
+                n+=snprintf(line+n,sizeof(line)-n," | rbp chain");
+                for (int k=0; k<8 && n<(int)sizeof(line)-24; ++k) {
+                    uint64_t pair[2]; SIZE_T got;
+                    if (!fp || !ReadProcessMemory(GetCurrentProcess(),(void *)(uintptr_t)fp,pair,16,&got)) break;
+                    if (!image || pair[1]-(uintptr_t)image>=image_size_hint) break;
+                    n+=snprintf(line+n,sizeof(line)-n," g%llx",(unsigned long long)(pair[1]-(uintptr_t)image));
+                    fp=pair[0];
+                }
+                n+=snprintf(line+n,sizeof(line)-n," | stack");
+                for (int k=0; k<1024 && found<want && found<24; ++k) {
                     uint64_t v; SIZE_T got;
                     if (!ReadProcessMemory(GetCurrentProcess(),sp+k,&v,8,&got)) break;
                     if (image && v-(uintptr_t)image<image_size_hint && n<(int)sizeof(line)-24) {
@@ -3175,6 +3248,7 @@ int main(int argc, char **argv) {
         watch_address=getenv("BB_WATCH_ADDR") ? strtoull(getenv("BB_WATCH_ADDR"),NULL,0) : 0;
         CloseHandle(CreateThread(NULL,0,watch_all_threads,NULL,0,NULL));
     }
+    if (getenv("LBPPC_TRAP_RANGE") && read_trap_exact()) CloseHandle(CreateThread(NULL,0,trap_range_thread,NULL,0,NULL));
     /* The launcher passes 0 when its Debug switch is off. */
     if (getenv("LBPPC_PROFILE") && strcmp(getenv("LBPPC_PROFILE"),"0")) CloseHandle(CreateThread(NULL,0,profile_threads,NULL,0,NULL));
     if (getenv("LBPPC_MXCSR_CENSUS"))
