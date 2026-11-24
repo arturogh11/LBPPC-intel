@@ -1245,12 +1245,15 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                 }
             }
             std::printf("Pass log: #%llu vs %016llx ps %016llx mrt %#x color %s depth %s | test %u write %u func %u "
-                        "| attached %u clear %u | reduced %u state %ux%u ui %u blend %u\n",
+                        "| attached %u clear %u | reduced %u state %ux%u ui %u blend %u | stencil %u bounds %u "
+                        "%g..%g\n",
                         (unsigned long long)n, (unsigned long long)hashes[0], (unsigned long long)hashes[1],
                         pipeline->GetGraphicsKey().mrt_mask, color.c_str(), depth.c_str(), u32(dc.depth_enable),
                         u32(dc.depth_write_enable), u32(dc.depth_func), u32(da.has_depth),
                         u32(da.depth_clear), push_data.scene_size != 0 ? 1u : 0u, u32(state.width),
-                        u32(state.height), u32(ui_pass.active), u32(regs.blend_control[0].enable));
+                        u32(state.height), u32(ui_pass.active), u32(regs.blend_control[0].enable),
+                        u32(dc.stencil_enable), u32(dc.depth_bounds_enable), regs.depth_bounds_min,
+                        regs.depth_bounds_max);
         }
     }
 
