@@ -288,6 +288,59 @@ Remaining, ranked:
 3. Steps 2/3 of the brief, for the gas only: d3f1's output against what f8ca/93470a9e read in the next frame, and
    compute-queue order against the CPU's scratch writes into the same pool.
 
+## Results (A8, 2026-11-24, Radeon iGPU (BB_GPU_ID=1, AMD proprietary 23.40) vs RTX 4090, movie route a5w.plan; logs out/runs/a8*)
+
+New diagnostic, off by default: **LBPPC_GAS_STATS=<hash prefixes, comma-separated>** (+ LBPPC_GAS_STATS_EVERY=n,
+default 32; LBPPC_GAS_STATS_MAX=n). For every n-th dispatch of a listed compute program, each buffer slot is copied to
+host memory after the dispatch in GPU order (guest memory is not touched) and one "Gas stats" line gives the
+program's dispatch index, slot, float count, mean, mean abs, non-finite / denormal / zero counts, a hash of the GPU
+copy, and the hash of guest memory at bind time where the GPU holds no newer data. Runs: a8r1/a8n1 (with the wind
+grid, particle lines, every 32nd dispatch), a8r2/a8r3 and a8n2/a8n3 (every dispatch, indices 0-63). The Radeon runs
+at 18-20 FPS against the 4090's 30 FPS cap, so in the same 126 s it reaches d3f1 dispatch 640 against about 1,400.
+
+What the numbers show:
+- **Dispatch indices line up between GPUs.** The n-th dispatch of each program is the same sim step on both: the four
+  sims take turns in the same order, and the per-index means agree. Addresses do not line up (pooled memory).
+- **Uploads are right.** For every CPU-written input (the 0x40000-byte grids b2-b8 of 93470a9e/f8ca5fa4, d3f1's input
+  b1, the constants b0) the GPU copy's hash equals guest memory's hash at bind time, on both GPUs.
+- **Exact hashes differ between any two runs, even on the same GPU.** The CPU-written inputs at dispatch 0 already
+  differ between two 4090 runs (thread timing). An exact first-differing-program search is therefore not possible
+  from live runs. It would need a replay with frozen inputs. The comparison below is statistical, against the spread
+  between runs on the same GPU.
+- **d3f1bde4 (the projection) does the same thing on both GPUs.** Mean abs of its output over its input, per axis
+  (indices 0-63): 4090 0.8052/0.8829/0.9171 and 0.8020/0.8828/0.9173; Radeon 0.8040/0.8825/0.9165 and
+  0.7940/0.8938/0.9167. Signed mean out = signed mean in on every dispatch, on both.
+- **Signed means (the "wind" direction) agree within the spread between runs.** d3f1 output x/y/z signed mean, indices
+  0-63: 4090 +3.31e-3/-4.21e-4/+7.1e-5 and +3.39e-3/-4.73e-4/+6.9e-5; Radeon +3.28e-3/-3.67e-4/+1.04e-4 and
+  +3.20e-3/-4.40e-4/+7.3e-5 (mean abs about 1-2.5e-2). 8e534fb4's y grid: -0.1240/-0.1240 vs -0.1239/-0.1239. Over the
+  whole movie (a8n1/a8r1, matched indices up to 640): x +3.4e-4 vs +2.9e-4, z -4.0e-5 vs -2.7e-5 (7 samples each:
+  noise). Radeon's mean abs is 1-9% higher in a8n1/a8r1, but its CPU-written input is higher by the same factor, and
+  a8n2 vs a8n3 on the 4090 alone differ by up to 8%.
+- **Wind grid** (a8r1/a8n1): the same on both GPUs, y -0.1245/-0.1251 vs -0.1245/-0.1244 in the two set pairs.
+- The written b9 slot of 93470a9e/f8ca5fa4 (0x8200-0x8800 bytes, in a heap region away from the grid pool) has about
+  100-200 ordinary floats at its start and is otherwise mostly zero, with a few huge or non-finite words. The
+  non-finite count changes from run to run on both GPUs (4090: 0 or 589; Radeon: 598 or 1162 at f8ca index 2). Its
+  read-only b1 (0x40000 bytes, same region) is CPU-written, mostly zero and not float data. So the slots are larger
+  than what the program writes, and the rest is stale memory. They are not evidence of a GPU difference.
+
+**Verdict (step 1): on this PC's AMD iGPU, the GPU gas solve gives the same numbers as on the 4090, within the
+spread between runs.** No compute program in the solve was found to behave differently, so steps 2-3 (narrowing, a
+fix) did not apply. Launches: six, about 15 minutes.
+
+What remains, ranked:
+1. Intel only, or AMD discrete / other driver versions. Nothing can be checked on this PC; it needs a tester. Cheapest
+   A/B, no dumps leaving their PC: LBPPC_FLUID_A=0 (removes the gas's constant downward force; A6/A7). If "low to the
+   floor" goes away, the testers see the gas sim, working as the game sets it. If not, it is something else (particles
+   or the gas draw passes).
+2. The gas draw passes (680522e4, 6931948a, 7c15a902, f790) and their depth/volume sampling on those GPUs. The solve is
+   the same, so what differs would be in how the gas is drawn. LBPPC_GAS_STATS covers only buffer slots; image and
+   sampler paths in those passes are unchecked.
+3. Frame rate. The sim takes one fixed step per frame (a = -15 x 0.0083333, A6). On a GPU running at 18-20 FPS the gas
+   evolves at two thirds of the speed it does at 30 FPS in real time. That is slower, not a wind, and unlikely to be
+   the report.
+4. A replay of d3f1/93470a9e/f8ca5fa4 with frozen inputs (synthetic or capture-based) on both GPUs, for an exact
+   per-program comparison. This is only worth doing if a tester A/B points at the solve.
+
 ## Loose ends seen on the way (not ranked)
 
 - 0x3d2889 was called "an interpreter's instruction fetch". If game code fetches bytecode from the pages next
