@@ -6,6 +6,7 @@
 #include <vector>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <time.h>
 #ifndef _WIN32
 #include <sys/resource.h>
@@ -24,6 +25,7 @@
 #include "core/libraries/videoout/videoout_error.h"
 #include "imgui/renderer/imgui_core.h"
 #include "video_core/amdgpu/liverpool.h"
+#include "video_core/buffer_cache/lbppc_drawpos.h"
 #include "video_core/renderer_vulkan/vk_low_latency.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -297,6 +299,9 @@ int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex
 void VideoOutDriver::Flip(const Request& req) {
     // Update HDR status before presenting, then present the frame (bbport: on the swap thread).
     RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr] {
+        if (LbppcDrawPos::Enabled()) {
+            LbppcDrawPos::FlipStage(5);
+        }
         presenter->SetHDR(hdr);
         presenter->Present(frame);
     });
@@ -579,6 +584,8 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
     // bbport: the game frame this flip shows, for the latency markers (vk_low_latency.h).
     if (frame) {
         frame->latency_id = is_eop && index != -1 ? Vulkan::LowLatency::RenderSubmitEnd() : 0;
+        frame->flip_time = is_eop && index != -1 ? std::chrono::steady_clock::now()
+                                                 : std::chrono::steady_clock::time_point{};
     }
 
     {
@@ -590,6 +597,9 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
             .index = index,
             .eop = is_eop,
         });
+    }
+    if (is_eop && LbppcDrawPos::Enabled()) {
+        LbppcDrawPos::FlipStage(3);
     }
     request_cv.notify_one();
 }
@@ -649,6 +659,19 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     // bbport: with a frame limit (uncapped presets) a queued flip is presented as soon as it
     // arrives and its slot allows, between vblanks, instead of on the next vblank tick.
     const bool immediate_flips = frame_limit != 0;
+    // lbppc (#71/#38): with a frame limit at the fast (480 Hz) vblank of the limited presets, a flip is taken as it
+    // comes even when the game set a flip rate. The game sets rate 1 (every other vblank), which held each flip
+    // for the next even tick, up to 4.2 ms: presents came 0.3-1.2 or 4-5 ms after the flip (37 / 29 ms pairs on
+    // 1-12% of frames); now 0.26 ms (p99 0.34). The frame limit and low latency pacing keep the rate (30.0 FPS).
+    // At a display-rate vblank the flip rate still counts. LBPPC_FLIP_NOW=0: as before; =1: at any vblank rate.
+    static const bool flip_now = [] {
+        const char* env = std::getenv("LBPPC_FLIP_NOW");
+        if (env && (env[0] == '0' || env[0] == '1')) {
+            return env[0] == '1';
+        }
+        return EmulatorSettings.GetVblankFrequency() >= 240;
+    }();
+    const bool take_any_tick = immediate_flips && flip_now;
 
     while (!token.stop_requested()) {
         timer.Start();
@@ -664,7 +687,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         auto& vblank_status = main_port.vblank_status;
         const auto now = std::chrono::steady_clock::now();
         const bool flip_slot = !frame_limit || now >= next_flip;
-        if (flip_slot && vblank_status.count % (main_port.flip_rate + 1) == 0) {
+        if (flip_slot && (take_any_tick || vblank_status.count % (main_port.flip_rate + 1) == 0)) {
             const auto request = receive_request();
             if (request && frame_limit) {
                 next_flip = next_slot(next_flip);
@@ -678,6 +701,9 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
                     }
                 }
             } else {
+                if (request.eop && LbppcDrawPos::Enabled()) {
+                    LbppcDrawPos::FlipStage(4, 0);
+                }
                 Flip(request);
                 FRAME_END;
             }
@@ -707,7 +733,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             main_port.vblank_cv.notify_all();
         }
 
-        if (!immediate_flips || main_port.flip_rate != 0) {
+        if (!immediate_flips || (main_port.flip_rate != 0 && !take_any_tick)) {
             timer.End();
             continue;
         }
@@ -728,6 +754,9 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             const auto request = receive_request();
             if (request) {
                 next_flip = next_slot(next_flip);
+                if (request.eop && LbppcDrawPos::Enabled()) {
+                    LbppcDrawPos::FlipStage(4, 1);
+                }
                 Flip(request);
                 FRAME_END;
             }

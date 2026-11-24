@@ -55,6 +55,8 @@ struct Frame {
     bool detached_output{};
     u64 latency_id{}; ///< bbport: the submitted game frame shown (LowLatency), 0 for others
     bool pillarbox{}; ///< lbppc: a wide frame without a 3D scene (a movie, a loading screen), shown 16:9
+    /// lbppc (#71): when the game's flip for this frame came (EOP flips), for LBPPC_PRESENT_PACE.
+    std::chrono::steady_clock::time_point flip_time{};
 };
 
 enum SchedulerType {

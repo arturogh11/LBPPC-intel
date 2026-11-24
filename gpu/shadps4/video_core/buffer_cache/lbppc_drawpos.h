@@ -44,6 +44,13 @@ void Presented();
 /// Presenter::PresentImage stages (0 enter, 1 image acquired, 2 commands recorded, 3 submitted, 4 present lock
 /// held); the next DrawPresent line shows the time each took.
 void PresentStage(int stage);
+/// The way from the flip (FlipB) to PresentImage, shown in the next DrawPresent line as ms after the flip: 1 the flip
+/// IRQ handler entered, 2 its display buffer label seen, 3 the request queued for the VideoOut thread (PrepareFrame
+/// done), 4 taken by the VideoOut thread (`how`: 0 at a vblank tick, 1 woken between ticks), 5 the swap thread
+/// started the present, 6 Presenter::Present entered.
+void FlipStage(int stage, int how = 0);
+/// Milliseconds on the clock of the DrawFlip/DrawPresent lines (steady, from its first use).
+double NowMs();
 
 /// Stage A: `bytes` the GPU will read for a draw, copied from guest `address`.
 void ScanA(uint64_t address, const void* data, size_t bytes);

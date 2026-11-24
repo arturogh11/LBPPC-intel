@@ -20,6 +20,7 @@
 #include "core/libraries/videoout/video_out.h"
 #include "core/libraries/videoout/videoout_error.h"
 #include "core/platform.h"
+#include "video_core/buffer_cache/lbppc_drawpos.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 
 extern std::unique_ptr<Vulkan::Presenter> presenter;
@@ -396,6 +397,9 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
     Platform::IrqC::Instance()->RegisterOnce(
         Platform::InterruptId::GfxFlip, [=](Platform::InterruptId irq) {
             ASSERT_MSG(irq == Platform::InterruptId::GfxFlip, "An unexpected IRQ occured");
+            if (LbppcDrawPos::Enabled()) {
+                LbppcDrawPos::FlipStage(1);
+            }
             // bbport: the label write and this IRQ can arrive out of order (the write may still
             // be on its way from the draw recording thread). This stopped the game ("Out of order
             // flip IRQ"). Wait briefly for the label, then flip anyway: at worst a frame is shown
@@ -413,6 +417,9 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
                                     "flipping anyway\n", buf_id);
                     }
                 }
+            }
+            if (LbppcDrawPos::Enabled()) {
+                LbppcDrawPos::FlipStage(2);
             }
             const auto result = driver->SubmitFlip(port, buf_id, flip_arg, true);
             ASSERT_MSG(result, "EOP flip submission failed");

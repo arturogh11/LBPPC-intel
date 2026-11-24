@@ -325,6 +325,11 @@ public:
         return present_id;
     }
 
+    /// lbppc (#71): VK_KHR_present_wait is enabled (only with LBPPC_PRESENT_WAIT or LBPPC_PRESENT_PACE).
+    bool IsPresentWaitEnabled() const {
+        return present_wait;
+    }
+
     /// bbport: NVIDIA Reflex (VK_NV_low_latency2) is enabled.
     bool IsNvLowLatencyEnabled() const {
         return nv_low_latency;
@@ -609,6 +614,7 @@ private:
     bool image_view_min_lod{};
     bool shader_clock{};
     bool present_id{};
+    bool present_wait{};
     bool nv_low_latency{};
     bool amd_anti_lag{};
     bool compute_shader_derivatives{};

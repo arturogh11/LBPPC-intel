@@ -15,7 +15,9 @@
 #include "bbport_overlay.h"
 #include "bbport_settings.h"
 #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
+#include "common/thread.h"
 #include "video_core/renderer_vulkan/vk_low_latency.h"
+#include "video_core/renderer_vulkan/vk_present_timing.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/texture_cache/image.h"
@@ -27,8 +29,11 @@
 #include <chrono>
 #include <cmath>
 #include <csetjmp>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <string_view>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -804,6 +809,9 @@ Frame* Presenter::PrepareBlankFrame(bool present_thread) {
 }
 
 void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame) {
+    if (!is_reusing_frame && is_game_frame && LbppcDrawPos::Enabled()) {
+        LbppcDrawPos::FlipStage(6);
+    }
     present_scheduler.SetExecutionQueue(frame->detached_output
         ? instance.GetPresentQueue() : instance.GetGraphicsQueue());
     // Free the frame for reuse
@@ -911,6 +919,37 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     }
     if (shown && !behind()) {
         wait_until(start + step * shown);
+    }
+    // lbppc (#71/#38): LBPPC_PRESENT_PACE (off by default; not with frame generation, which paces its own images).
+    // "gpu": a game frame is presented once the GPU has finished it, not while it still draws (low latency shows
+    // it at once, and the driver then took it ~10 ms later, at times ~20 ms for 12 frames in a row: one 41-44 ms
+    // and one 23-25 ms interval on screen). "<ms>": held until that long after its flip (a fixed delay).
+    static const double pace_ms = [] {
+        const char* env = std::getenv("LBPPC_PRESENT_PACE");
+        if (!env || !env[0] || env[0] == '0') {
+            return 0.0;
+        }
+        const double ms = std::string_view{env} == "gpu" ? -1.0 : std::strtod(env, nullptr);
+        std::printf("Present pacing: %s\n", ms < 0 ? "after the GPU finished the frame" : env);
+        return ms;
+    }();
+    if (pace_ms != 0.0 && !is_reusing_frame && is_game_frame && !frame_gen && !shown &&
+        frame->flip_time != std::chrono::steady_clock::time_point{}) {
+        if (pace_ms < 0.0) {
+            const vk::SemaphoreWaitInfo gpu_done{
+                .semaphoreCount = 1,
+                .pSemaphores = &frame->ready_semaphore,
+                .pValues = &frame->ready_tick,
+            };
+            (void)instance.GetDevice().waitSemaphores(gpu_done, 100'000'000); // at most 100 ms
+        } else {
+            Common::PreciseSleepUntil(frame->flip_time +
+                                      std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                          std::chrono::duration<double, std::milli>(pace_ms)));
+        }
+    }
+    if (!is_reusing_frame && is_game_frame && PresentTiming::Wanted()) {
+        PresentTiming::WatchGpu(instance.GetDevice(), frame->ready_semaphore, frame->ready_tick);
     }
     const auto presented_generated = std::chrono::steady_clock::now();
     present_latency_id = !is_reusing_frame && is_game_frame ? frame->latency_id : 0;

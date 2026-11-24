@@ -15,6 +15,7 @@
 #include "sdl_window.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_low_latency.h"
+#include "video_core/renderer_vulkan/vk_present_timing.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 #ifdef _WIN32
@@ -438,6 +439,11 @@ bool Swapchain::Present(vk::Queue queue, u64 present_id) {
     if (host_present) {
         return PresentHost(queue ? queue : instance.GetPresentQueue());
     }
+    // lbppc (#71): LBPPC_PRESENT_WAIT: every image gets an id, and its display time is logged.
+    const bool timing = instance.IsPresentWaitEnabled();
+    if (timing) {
+        present_id = PresentTiming::NextId(present_id);
+    }
     const vk::PresentIdKHR present_ids = {
         .swapchainCount = 1,
         .pPresentIds = &present_id,
@@ -454,6 +460,9 @@ bool Swapchain::Present(vk::Queue queue, u64 present_id) {
     auto result = (queue ? queue : instance.GetPresentQueue()).presentKHR(present_info);
     if (LbppcDrawPos::Enabled()) {
         LbppcDrawPos::Presented();
+    }
+    if (timing && (result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR)) {
+        PresentTiming::Queued(instance.GetDevice(), swapchain, present_id);
     }
     if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR) {
         needs_recreation = true;
@@ -623,6 +632,9 @@ void Swapchain::Destroy() {
 
     if (swapchain) {
         LowLatency::OnSwapchain({});
+        if (instance.IsPresentWaitEnabled()) {
+            PresentTiming::Forget(swapchain);
+        }
         device.destroySwapchainKHR(swapchain);
     }
 

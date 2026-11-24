@@ -20,6 +20,12 @@ uint64_t lbppc_drawpos_head;
 }
 
 namespace LbppcDrawPos {
+
+double NowMs() {
+    static const auto start = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
 namespace {
 
 constexpr uint32_t kSlots = 64;
@@ -115,11 +121,6 @@ const uint32_t max_lines = [] {
     const char* env = std::getenv("LBPPC_DRAWPOS_MAX");
     return env ? static_cast<uint32_t>(std::strtoul(env, nullptr, 10)) : 20000u;
 }();
-
-double NowMs() {
-    static const auto start = std::chrono::steady_clock::now();
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-}
 
 struct Snapshot {
     uint32_t n;
@@ -349,10 +350,22 @@ void FlipA() {
 
 namespace {
 double present_stage[5];
-}
+// The latest flip's way to the present (FlipStage); [0] is the flip itself. Written in order by the threads it
+// passes, a frame at a time (flips are ~33 ms apart, the way takes a few).
+double flip_stage[7];
+int flip_how;
+} // namespace
 
 void PresentStage(int stage) {
     present_stage[stage] = NowMs(); // the presenter thread only
+}
+
+void FlipStage(int stage, int how) {
+    std::scoped_lock lk{mutex};
+    flip_stage[stage] = NowMs();
+    if (stage == 4) {
+        flip_how = how;
+    }
 }
 
 void Presented() {
@@ -363,16 +376,20 @@ void Presented() {
     std::scoped_lock lk{mutex};
     if (printed < max_lines) {
         ++printed;
+        const double* f = flip_stage;
         std::printf("DrawPresent: at %.2f ms, +%.2f ms, frame %llu; entered %.2f before, acquire %.2f, record %.2f, "
-                    "submit %.2f, lock %.2f, present %.2f\n",
+                    "submit %.2f, lock %.2f, present %.2f; after flip: irq %.2f, label %.2f, queued %.2f, taken %.2f "
+                    "(%s), swap %.2f, present %.2f, image %.2f\n",
                     now, now - last, static_cast<unsigned long long>(frame_b), now - t[0], t[1] - t[0], t[2] - t[1],
-                    t[3] - t[2], t[4] - t[3], now - t[4]);
+                    t[3] - t[2], t[4] - t[3], now - t[4], f[1] - f[0], f[2] - f[0], f[3] - f[0], f[4] - f[0],
+                    flip_how ? "between ticks" : "at a tick", f[5] - f[0], f[6] - f[0], t[0] - f[0]);
     }
     last = now;
 }
 
 void FlipB() {
     std::scoped_lock lk{mutex};
+    flip_stage[0] = NowMs();
     if (Frame* fr = Slot(frame_b)) {
         fr->b_ms = NowMs();
     }

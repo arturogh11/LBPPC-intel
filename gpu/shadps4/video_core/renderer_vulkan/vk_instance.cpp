@@ -28,6 +28,7 @@
 #include "fsr411_vulkan_support.h"
 #endif
 #include "video_core/renderer_vulkan/vk_low_latency.h"
+#include "video_core/renderer_vulkan/vk_present_timing.h"
 
 namespace Vulkan {
 
@@ -287,7 +288,7 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceMutableDescriptorTypeFeaturesEXT,
         vk::PhysicalDeviceDescriptorBufferFeaturesEXT,
         vk::PhysicalDeviceFaultFeaturesEXT, vk::PhysicalDevicePresentIdFeaturesKHR,
-        vk::PhysicalDeviceAntiLagFeaturesAMD>();
+        vk::PhysicalDeviceAntiLagFeaturesAMD, vk::PhysicalDevicePresentWaitFeaturesKHR>();
     features = feature_chain.get().features;
 
     const vk::StructureChain properties_chain = physical_device.getProperties2<
@@ -489,6 +490,17 @@ bool Instance::CreateDevice() {
         amd_anti_lag = !nv_low_latency &&
                        feature_chain.get<vk::PhysicalDeviceAntiLagFeaturesAMD>().antiLag &&
                        add_extension(VK_AMD_ANTI_LAG_EXTENSION_NAME);
+    }
+    // lbppc (#71): LBPPC_PRESENT_WAIT=1 (when each image reached the display) and LBPPC_PRESENT_PACE=1 use
+    // VK_KHR_present_wait (vk_present_timing.h). Only enabled when asked for.
+    if (PresentTiming::Wanted()) {
+        if (!present_id) {
+            present_id = feature_chain.get<vk::PhysicalDevicePresentIdFeaturesKHR>().presentId &&
+                         add_extension(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+        }
+        present_wait = present_id && feature_chain.get<vk::PhysicalDevicePresentWaitFeaturesKHR>().presentWait &&
+                       add_extension(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+        std::printf("Present timing: VK_KHR_present_wait %s\n", present_wait ? "enabled" : "not supported");
     }
     const bool calibrated_timestamps =
         TRACY_GPU_ENABLED ? add_extension(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) : false;
@@ -741,6 +753,9 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceAntiLagFeaturesAMD{
             .antiLag = true,
         },
+        vk::PhysicalDevicePresentWaitFeaturesKHR{
+            .presentWait = true,
+        },
     };
 
     if (!fsr4vk) {
@@ -810,6 +825,9 @@ bool Instance::CreateDevice() {
     }
     if (!amd_anti_lag) {
         device_chain.unlink<vk::PhysicalDeviceAntiLagFeaturesAMD>();
+    }
+    if (!present_wait) {
+        device_chain.unlink<vk::PhysicalDevicePresentWaitFeaturesKHR>();
     }
 
     auto [device_result, dev] = physical_device.createDeviceUnique(device_chain.get());
