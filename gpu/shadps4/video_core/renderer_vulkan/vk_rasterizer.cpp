@@ -2500,6 +2500,11 @@ void Rasterizer::LbpRecordMatrix(const Shader::Info& stage, const float* wvp) {
                                : 0;
     const u64 key = stage.pgm_hash ^ (index_address * 0x9e3779b97f4a7c15ull) ^
                     (u64(regs.num_indices) << 40);
+    // After LbpSceneEnd took this frame's camera, the frame's tail (the Pod's planets, drawn with their own
+    // camera after the depth clear) must not count towards the next frame's camera.
+    if (lbp_scene_ended) {
+        return;
+    }
     lbp_camera.OnSceneDraw(key, wvp, db_desc.first);
 }
 

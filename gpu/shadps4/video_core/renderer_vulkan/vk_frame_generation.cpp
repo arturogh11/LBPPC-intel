@@ -599,8 +599,10 @@ u32 FrameGenerator::Generate(vk::CommandBuffer& cmdbuf, vk::Image color, vk::Ima
         if (now - window >= std::chrono::seconds(5)) {
             window = now;
             std::printf("Frame generation inputs: off %u, no scene capture %u, none wanted (limit 0) %u, "
-                        "no size %u, generating %u; reset %u, no camera matrices %u\n",
-                        counts[0], counts[1], counts[2], counts[3], counts[4], resets, no_camera);
+                        "no size %u, generating %u; reset %u, no camera matrices %u, picture before the UI "
+                        "switched %u times so far\n",
+                        counts[0], counts[1], counts[2], counts[3], counts[4], resets, no_camera,
+                        hudless_changes);
             std::fill(std::begin(counts), std::end(counts), 0u);
             resets = no_camera = 0;
         }
