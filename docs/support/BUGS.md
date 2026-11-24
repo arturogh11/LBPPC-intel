@@ -192,6 +192,37 @@ A12 (2026-11-24, beta4 code, RTX 4090, route save copy):
   with a video). If the Pos lines stay smooth while the video snaps, the cause is the drawn position of physics
   objects (A, the render pipeline's "CPU writes after submit" question).
 
+A13 (2026-11-24, RTX 4090, pod, route save copy, runs out/runs/a13a-h; numbers only):
+- **The drawn position is even, so cause (A) is not seen.** New switch `LBPPC_DRAWPOS=1` (with LBPPC_POS_LOG=1; off by
+  default, diagnostic only). It searches what the GPU reads for player 0's simulated position: stage A constant-ring
+  copies, stage B bound buffers at bind time, and the deferred copies after them. The player's world matrix is never
+  in GPU data as-is (no exact float match in any constant or buffer). Sackboy's mesh is skinned on the CPU into a
+  1 MiB vertex range that rotates between three addresses (inside three 3 MiB buffers, one per frame). The mean of
+  his vertices per frame ("DrawMesh:" lines) is the drawn position.
+  - Run a13f, 394 frames: one sim step per frame on every frame. On the 101 frames with Sackboy at full run (32 units
+    a step), the drawn mesh moved the same as the simulation within -4.4..+6 units. No frame was a step (32)
+    behind or ahead. Drawn minus simulated x has a constant lag (best fit: the position after that step).
+  - Copy check on 38,210 mesh pages: 21,273 had an upload due, and every copy took exactly the bytes seen at bind
+    time (0 changed between bind and copy). The other 16,937 were held clean by the tracker and none was stale
+    (0 changed since their last copy). So neither a CPU write after the bind nor a missed write reaches this mesh.
+- **Presents (LBPPC_DRAWPOS=2: flip and present times only, no searching).** Game flips are even: p1 32.66 ms,
+  p99 33.97 ms, one sim step per flip. One vkQueuePresentKHR per flipped frame (frame generation off), so no doubled
+  or dropped frames at present. The present after the flip is bimodal: usually 0.3-1.2 ms after it, but on 1.1%
+  (a13h) to about 12% (a13g) of frames 4-5 ms after it. Those come in pairs of present intervals about 37 then
+  29 ms (a13g: 74 of 1,200). All of the extra time passes before Presenter::PresentImage is entered (acquire, record,
+  submit and the present lock take under 0.1 ms).
+- Ranking of the causes left:
+  1. Present timing (most likely). On a fixed-refresh display with V-Sync, a 4 ms late present that crosses a vblank
+     shows one frame for one refresh and the next for three. At 30 FPS on 60 Hz, that looks like "slower, then a
+     snap", and the occasional rate (1-12%) fits the reports. What was measured is the CPU present call, not the
+     scan-out time. To confirm: a tester's refresh rate and present mode (V-Sync, VRR), or present timing from
+     VK_KHR_present_wait. A fix would hold each present to a steady cadence after the flip (or with present_wait),
+     behind a switch; not done yet.
+  2. The mesh's own animation. The game simulates and animates at a fixed 30 Hz and draws exactly that step, with
+     no interpolation on our side, so nothing in the port is between the simulation and the mesh.
+  3. Not checked: grabbed physics objects and the Create rotation tool. They are not CPU-skinned in a mesh this
+     search finds, but the copy and tracker checks above cover any buffer the GPU binds the same way.
+
 ## Splitscreen (#45): what it takes
 
 Not a bug in what exists: the port has exactly one PS4 user and one pad. sceUserServiceGetLoginUserIdList lists
