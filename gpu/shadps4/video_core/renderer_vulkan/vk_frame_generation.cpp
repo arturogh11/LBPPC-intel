@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <string>
 
@@ -40,21 +41,34 @@ float Fsr3MotionVectorScale() {
     return scale;
 }
 
-/// The hudless copy viewed like the presenter views the display buffer (`requested`): the
-/// copy's channel order, the requested sRGB decoding.
+/// The hudless copy viewed like the presenter views the display buffer (`requested`).
+/// lbppc: the copy holds the bytes of the game's last scene target, and the display buffer gets
+/// the same bytes: LBP3's FinalComp target is an R8G8B8A8 image whose bytes are in the display
+/// buffer's B8G8R8A8 order (A8R8G8B8 on the PS4). Viewed in its own channel order, red and blue
+/// were swapped against the frame: the UI step then took 44-59% of the pixels for UI and pasted
+/// the current frame over the generated one (96-99% of the generated frame's pixels equal to the
+/// current frame), and DLSS got a picture before the UI that differed from the frame everywhere.
+/// The copy is therefore viewed in the display's channel order. LBPPC_FG_HUDLESS_ORDER=copy
+/// keeps the copy's own order (as before).
 vk::Format HudlessViewFormat(vk::Format storage, vk::Format requested) {
+    static const bool own_order = [] {
+        const char* env = std::getenv("LBPPC_FG_HUDLESS_ORDER");
+        return env && std::strcmp(env, "copy") == 0;
+    }();
     const bool srgb =
         requested == vk::Format::eR8G8B8A8Srgb || requested == vk::Format::eB8G8R8A8Srgb;
-    switch (storage) {
-    case vk::Format::eR8G8B8A8Unorm:
-    case vk::Format::eR8G8B8A8Srgb:
-        return srgb ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
-    case vk::Format::eB8G8R8A8Unorm:
-    case vk::Format::eB8G8R8A8Srgb:
-        return srgb ? vk::Format::eB8G8R8A8Srgb : vk::Format::eB8G8R8A8Unorm;
-    default:
+    const bool rgba8 = storage == vk::Format::eR8G8B8A8Unorm || storage == vk::Format::eR8G8B8A8Srgb;
+    const bool bgra8 = storage == vk::Format::eB8G8R8A8Unorm || storage == vk::Format::eB8G8R8A8Srgb;
+    const bool requested_bgra8 =
+        requested == vk::Format::eB8G8R8A8Unorm || requested == vk::Format::eB8G8R8A8Srgb;
+    const bool requested_rgba8 =
+        requested == vk::Format::eR8G8B8A8Unorm || requested == vk::Format::eR8G8B8A8Srgb;
+    if (!rgba8 && !bgra8) {
         return requested;
     }
+    const bool bgra = own_order || !(requested_bgra8 || requested_rgba8) ? bgra8 : requested_bgra8;
+    return bgra ? (srgb ? vk::Format::eB8G8R8A8Srgb : vk::Format::eB8G8R8A8Unorm)
+                : (srgb ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm);
 }
 
 constexpr vk::ImageUsageFlags InputUsage =
