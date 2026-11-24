@@ -20,3 +20,4 @@ patches here to its working tree when they are not applied yet:
 - `0005-...`: diagnostics, off by default: `LBPPC_FSR3_SCD_LOG=1` prints the scene-change value
   and history every 30th frame and the optical flow's mean vector length; `LBPPC_FSR3_FI_FLAGS`
   sets frame interpolation's context flags (1 = depth inverted fails to create today).
+  `LBPPC_FSR3_FI_DISPATCH_FLAGS` sets its dispatch flags (1 tear lines, 2 reset and scene-change bars).

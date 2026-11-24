@@ -1,5 +1,5 @@
 diff --git a/src/ffx_vk_fsr3_3_1_6_framegen.cpp b/src/ffx_vk_fsr3_3_1_6_framegen.cpp
-index 0b276c8..e84e351 100644
+index 0b276c8..72ed585 100644
 --- a/src/ffx_vk_fsr3_3_1_6_framegen.cpp
 +++ b/src/ffx_vk_fsr3_3_1_6_framegen.cpp
 @@ -12,6 +12,7 @@
@@ -35,7 +35,21 @@ index 0b276c8..e84e351 100644
      if (result == FFX_OK)
          result = ffxFrameInterpolationContextCreate(&context->interpolation, &interpolationDescription);
      if (result != FFX_OK)
-@@ -645,6 +657,90 @@ ffxVkFsr3_3_1_6FrameGenerationContextRecordDispatch(
+@@ -642,9 +654,104 @@ ffxVkFsr3_3_1_6FrameGenerationContextRecordDispatch(
+     dispatch.dilatedMotionVectors = context->dilatedMotionVectors.resource;
+     dispatch.reconstructedPrevDepth = context->reconstructedPreviousDepth.resource;
+     dispatch.distortionField = distortionResource;
++    /* lbppc test: LBPPC_FSR3_FI_DISPATCH_FLAGS=<n>: FI's debug drawing (1 tear lines, 2 reset/scene-change bars). */
++    static const uint32_t debugFlags = [] {
++        const char* env = std::getenv("LBPPC_FSR3_FI_DISPATCH_FLAGS");
++        return env ? static_cast<uint32_t>(std::strtoul(env, nullptr, 0)) : 0u;
++    }();
++    dispatch.flags = debugFlags;
++    if (debugFlags && info->frameId % 30u == 0u) {
++        std::fprintf(stdout, "FSR 3.1 dispatch: frame %llu (prepared %llu) reset %d\n",
++                     (unsigned long long)info->frameId, (unsigned long long)context->frameId, int(dispatch.reset));
++        std::fflush(stdout);
++    }
      const FfxErrorCode result = ffxFrameInterpolationDispatch(&context->interpolation, &dispatch);
      if (result != FFX_OK)
          return result_from_ffx(result);
