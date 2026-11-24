@@ -176,6 +176,64 @@ Gas:
   depth the gas samples (0x1078938000).
 - G1: no #43 fix, so there is nothing to re-check. G2/G4/G5 not run: no route yet with Sackboy standing in gas.
 
+## Results (A6, 2026-11-24, RTX 4090, movie route a5w.plan; logs out/runs/a6*)
+
+Where the force a comes from (write watches and hooks; offsets only):
+- The job's parameter pair is (a, b) = (-0.12499950 = 0xbdffffbd, 1.0). It was the same on all 904 hooked jobs
+  (hook at spu.prx +0xbd92, where the job copies its 0xe0-byte parameter block out of its local store). spu.prx's
+  job manager copies the block in with the guest memcpy from a per-frame job descriptor ring in main memory
+  (the EAs change every frame).
+- The ring entry is written by the eboot's generic job builder 0x7c510 (copy loop at 0x7da60). Its caller 0x8da6d0
+  passes the stream EAs and sizes, a in xmm0 and b in xmm1. Its caller 0x933380 computes **a = (sim field +0) x
+  (float argument)** and b = sim field +0x2d4. Hooked there (a6p5): one sim, field +0 = **-15.0**, argument =
+  **0.0083333** (0x3c088865, the decimal 0.0083333 rounded to float, not 1/120 = 0x3c088889). The argument is
+  constant through the run. The same literal 0.0083333 appears as an immediate store into a struct field (+0x2ac)
+  in a constructor at 0xb5edb0. -15.0 is not loaded rip-relative by any code near the sim (five rodata -15.0
+  constants are used elsewhere). It sits in the sim struct next to 1.0, 0.5, 0.25, 1/64 and 64.0.
+- So **a = -15 x 0.0083333 is a game constant** (a gravity and a fixed step). It does not come from a clock, a
+  frame time, a sys param or any HLE return we supply. That matches E1 (LBPPC_TIME_SCALE did not move it).
+- The second stream T (b x T, the buoyancy term, sim field +0x120) is written on the CPU only by spu.prx's clear
+  (+0x1b9d4) and by the job's own decay (+0xc0b8). That held on both grid sets over the whole movie (a6p4, a6p7;
+  about 1 million trapped accesses). The GPU reads T: compute program f8ca5fa410806334 binds it, read-only. No
+  program writes it. On this route T is about 0, so the force grid is a - (wall masking).
+
+What consumes the grid (LBPPC_BUFFER_RANGE, a6p7/a6p8): compute programs 93470a9e331679a5 and f8ca5fa410806334
+read the x, y, z force grids and T one at a time (slot 6), plus six 0x40000-byte grids. d3f1bde48a49461c writes
+three x/y/z-sized outputs (0x103bbff400, 0x103bc1f400, 0x103bc3f400), and 8e534fb4593c4c58 writes one y-sized
+grid. So the pressure solve runs on the GPU. Its output memory is pooled: spu.prx's sweep job (+0xa8c0), others
+(+0x115e5, +0x1b4ce, +0xcb3a) and guest memcpys read and write the same addresses in the same frame (a6p10). A
+second CPU pass over the y force grid (spu.prx +0xe810) scales faces next to solid cells by a per-cell byte mask
+(walls).
+
+The deciding test, E8: **LBPPC_FLUID_A_ZERO=1** (off by default) replaces the multiply at 0x933389 with a zero,
+so a = 0:
+| Run | Particle wind, all draws x/y/z (key 7f9b) | Wind grid y, the two sets that held -0.1237 |
+|---|---|---|
+| base (A5 a5base1/2, a5g_base) | -4.40/-5.35/+0.85, -3.13/-4.29/+0.75 (-9.6/-19.0, -8.9/-16.7) | -0.1237 / -0.1237 |
+| a6az / a6azg, a = 0 | -4.09/-5.47/+0.64 (-10.8/-18.5) | +0.0001 / -0.0001 |
+
+The grid's constant downward term is gone, but the particle drift is unchanged. **The fluid force grid is not what
+moves the particles that this measure sees.** The y = -0.1237 lead is closed: it is a game constant, and removing it
+does not change the drift.
+
+What remains, ranked:
+1. Check the measure itself. Nothing tried so far moves "Particle wind", including removing the only constant force.
+   Either these particle draws do not sample the fluid at all, or the measure is dominated by emission, camera
+   motion and the movie's own animation. Next: a test that must move the particles if they read the grid (for
+   example a large a, such as 10x, through the same site). If the drift still does not change, find the CPU
+   particle update (the writers of the vertex streams, BB_WATCH on one particle's position) and what it adds per step.
+2. The GPU solve's output in pooled memory. d3f1's results land in memory that CPU jobs also use in the same frame.
+   If our readback lands late (after the label), or a CPU job's write is lost against it, particles would sample
+   stale or foreign data ("Loose ends" below). Check: the mean of d3f1's y output as the particle code reads it,
+   against the GPU's own result for that frame.
+3. Compute-queue timing for f8ca5fa4 / 93470a9e (the render notes saw compute-queue dispatches that wait on
+   CPU-written counters): whether the solve runs before the CPU reads its output.
+
+New diagnostics (off by default): LBPPC_TRAP_RANGE=addr:size[:s] (with LBPPC_READ_TRAP_EXACT=1; names each
+accessor once with its guest stack, prints "Trap range mean"; GPU-written pages go through the GPU tracker first),
+LBPPC_BUFFER_RANGE=addr:size (GPU buffer/image bindings over a range, by program, slot and address), BB_HOOK_XMM=1
+(xmm0-3 at a hook), BB_WATCH_STACK=n (n stack entries plus the rbp chain). Test switch: LBPPC_FLUID_A_ZERO=1.
+
 ## Loose ends seen on the way (not ranked)
 
 - 0x3d2889 was called "an interpreter's instruction fetch". If game code fetches bytecode from the pages next
