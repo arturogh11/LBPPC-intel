@@ -14,6 +14,9 @@ This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and ke
   on the first start of beta 4, so the first minutes may stutter.
 - Frame generation: the black bars of cutscenes no longer get huge wrong motion.
 - New A/B switch for smoke and gas that hug the floor (#43): `LBPPC_FLUID_A=0` (see section 4).
+- Climbing and swinging objects that move slower, then snap (#71, #38): with low latency on, a finished frame
+  could wait an extra few milliseconds before it went to the screen. Frames now reach the screen on time
+  (`LBPPC_FLIP_NOW=0` brings the old timing back). New A/B switch `LBPPC_PRESENT_PACE=24` (see section 4).
 
 **What was new in beta 3**:
 - Frame generation (FSR 3.1 and DLSS): the in-between frames are really in between now. Until beta 2 the FSR 3.1
@@ -125,6 +128,16 @@ in beta 4: `LBPPC_FLUID_A=0` removes the gas clouds' built-in downward pull.
 - (The slower-GPU-clock switch from beta 1 is gone from `beta.env`: your tests showed it made no difference.
   Thank you!)
 
+### Climbing and swinging objects: slower, then snap (#71, #38, new in beta 4)
+With low latency on, a finished frame could wait an extra few milliseconds before it went to the screen, so
+climbing, swinging or physics objects looked slower for a moment and then snapped ahead. Frames now reach the
+screen on time. **On.**
+- [ ] Climb, swing and push physics objects. Do they still move slower, then snap?
+- [ ] A/B (if it still happens): turn on `LBPPC_PRESENT_PACE=24`. It holds each frame a little before it is shown
+      (evens the timing, adds some input delay). Did it help? Tell us your monitor's refresh rate and whether
+      V-Sync, G-Sync or FreeSync is on.
+- [ ] A/B (only if something got worse in beta 4): `LBPPC_FLIP_NOW=0` brings back the old frame timing.
+
 ### Switching frame generation inside a level (crash)
 Changing frame generation (Off / FSR 3.1 / DLSS) in a level could crash, most often going from DLSS to Off.
 **Fixed in beta 2, on, no switch** (we could make it crash here, and it no longer does; it still needs your long
@@ -224,6 +237,7 @@ extra checks for crash reports. Nothing to test on purpose: just play, and send 
 - [ ] Clear shader cache, then pop-in test (A/B `LBPPC_PIPELINE_WAIT_MS=0`)
 - [ ] Pod Earth (A/B `LBPPC_MOTION_SENSORS=0`)
 - [ ] Smoke or gas hugging the floor (A/B `LBPPC_FLUID_A=0`)
+- [ ] Climbing/swinging objects: no slower-then-snap (A/B `LBPPC_PRESENT_PACE=24`; refresh rate and sync)
 - [ ] No red/green picture (if you had it: report plus the `Pipeline cache:` lines)
 - [ ] Voices in your language
 - [ ] Online sign-in and friends list
