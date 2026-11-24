@@ -397,6 +397,11 @@ target_link_libraries(motion-shader-test PRIVATE bbgpu)
 add_executable(ui-composition-test EXCLUDE_FROM_ALL ../tests/test_ui_composition.cpp)
 target_compile_options(ui-composition-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(ui-composition-test PRIVATE ..)
+# lbppc (#68): the pipeline cache's meta/code pairing check, synthetic data: ninja -C out/gpu
+# cache-integrity-test, then run it. No GPU.
+add_executable(cache-integrity-test EXCLUDE_FROM_ALL ../tests/test_cache_integrity.cpp)
+target_compile_options(cache-integrity-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(cache-integrity-test PRIVATE shadps4)
 add_executable(ui-composition-sharp-test EXCLUDE_FROM_ALL ../tests/test_ui_composition_sharp.cpp)
 target_compile_options(ui-composition-sharp-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(ui-composition-sharp-test PRIVATE ..)

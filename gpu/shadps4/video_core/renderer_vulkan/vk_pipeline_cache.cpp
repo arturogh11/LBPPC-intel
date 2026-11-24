@@ -702,8 +702,40 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
                             found->second->build_result != BbCompileLog::kCompilerFault))) {
         const u64 key_hash = std::hash<GraphicsPipelineKey>{}(sel.graphics_key);
         const auto* stale = found->second.get();
-        if (!std::ranges::any_of(async_builds, [&](const AsyncBuild& b) { return b.pipeline == stale; }) &&
-            retried_pipelines.insert(key_hash).second && retried_pipelines.size() <= 256) {
+        const bool building =
+            std::ranges::any_of(async_builds, [&](const AsyncBuild& b) { return b.pipeline == stale; });
+        // lbppc (#68/#82/#46): a cached pipeline that cannot be used is not loaded again at the next
+        // start (its key file goes); if the one made again at use fails as well, the stages' cached
+        // code is suspect too: their metadata goes, so the next start compiles them from the game's
+        // code. (A skipped SMAANeighbourBlend left SMAA's edge texture on screen, red and green
+        // edges on black, on every start until the cache was deleted.) LBPPC_CACHE_HEAL=1: on
+        // (off by default: not yet seen working in the game, where no pipeline was refused).
+        static const bool heal = [] {
+            const char* env = std::getenv("LBPPC_CACHE_HEAL");
+            return env && env[0] == '1';
+        }();
+        if (heal && !building) {
+            if (stale && (stale->origin & 1) && cache_suspects.insert(key_hash).second) {
+                Storage::DataBase::Instance().Remove(Storage::BlobType::PipelineKey,
+                                                     fmt::format("g_{:#018x}", key_hash));
+            } else if (retried_pipelines.contains(key_hash) && cache_suspects.contains(key_hash) &&
+                       cache_healed.insert(key_hash).second) {
+                std::string stages;
+                for (const u64 perm_hash : sel.graphics_key.stage_hashes) {
+                    if (perm_hash) {
+                        Storage::DataBase::Instance().Remove(Storage::BlobType::ShaderMeta,
+                                                             fmt::format("{:#018x}", perm_hash));
+                        stages += fmt::format(" {:016x}", perm_hash);
+                    }
+                }
+                std::printf("GPU: pipeline %016llx from the cache still unusable when made again: its "
+                            "stages' cached code is dropped for the next start:%s\n",
+                            (unsigned long long)key_hash, stages.c_str());
+                std::fflush(stdout);
+            }
+        }
+        if (!building && retried_pipelines.insert(key_hash).second &&
+            retried_pipelines.size() <= 256) {
             std::printf("GPU: pipeline %016llx unusable (%s), made again\n",
                         (unsigned long long)key_hash,
                         !stale ? "empty"

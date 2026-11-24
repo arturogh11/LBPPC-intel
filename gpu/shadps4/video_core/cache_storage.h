@@ -46,6 +46,8 @@ public:
     /// lbppc: waits until every Save so far is written (the first-start shader build saves
     /// blobs that the preload then reads back).
     void Flush();
+    /// lbppc (#68): removes one blob (in turn with the queued writes); folder caches only.
+    void Remove(BlobType type, const std::string& name);
 
     /// bbport: the file for the Vulkan driver's pipeline cache, beside the blobs. It belongs to
     /// the GPU and driver, not to a build: Clear() keeps it.

@@ -275,6 +275,8 @@ private:
     std::unordered_map<u64, Unusable> unusable_since;
     std::unordered_set<u64> unusable_reported;
     std::unordered_set<u64> retried_pipelines; ///< lbppc (#68): made again once (GPU thread)
+    std::unordered_set<u64> cache_suspects; ///< lbppc (#68): unusable as loaded from the cache
+    std::unordered_set<u64> cache_healed;   ///< lbppc (#68): their stages' metadata removed
     void NoteUnusable(const GraphicsPipelineKey& key, const GraphicsPipeline* pipeline);
     /// lbppc (#76): a draw whose pipeline is still building in the background waits for it a
     /// little (a budget per 33 ms, LBPPC_PIPELINE_WAIT_MS), so new things are drawn the first

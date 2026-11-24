@@ -21,6 +21,7 @@
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/recompiler.h"
 #include "shader_recompiler/specialization.h"
+#include "video_core/cache_integrity.h"
 #include "video_core/cache_storage.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
@@ -46,6 +47,26 @@ static std::string ShaderBinaryName(u64 pgm_hash, size_t perm_idx) {
 } // namespace Serialization
 
 namespace Vulkan {
+
+namespace {
+// lbppc (#68): the code RegisterShaderBinary saved last, for the meta saved right after it.
+struct LastBinary {
+    u64 pgm_hash{};
+    size_t perm_idx{};
+    u64 spv_hash{};
+};
+thread_local LastBinary last_binary{};
+u32 cache_entries_refused = 0; // loads run on one thread (the preload, then the GPU thread)
+
+// LBPPC_CACHE_VERIFY=0: cached code is loaded whatever its meta's trailer says (the old way).
+bool CacheVerify() {
+    static const bool on = [] {
+        const char* env = std::getenv("LBPPC_CACHE_VERIFY");
+        return !(env && env[0] == '0');
+    }();
+    return on;
+}
+} // namespace
 
 void RegisterPipelineData(const ComputePipelineKey& key,
                           ComputePipeline::SerializationSupport& sdata) {
@@ -105,14 +126,23 @@ void RegisterShaderMeta(const Shader::Info& info,
     spec.Serialize(ar);
     info.Serialize(ar);
 
+    // lbppc (#68): the code this meta goes with (RegisterShaderBinary just saved it), checked
+    // when the cache is loaded (LoadPipelineStage).
+    auto blob = ar.TakeOff();
+    if (last_binary.pgm_hash == info.pgm_hash && last_binary.perm_idx == perm_idx &&
+        last_binary.spv_hash) {
+        CacheIntegrity::AppendTrailer(blob, last_binary.spv_hash);
+    }
+    last_binary = {};
     Storage::DataBase::Instance().Save(Storage::BlobType::ShaderMeta,
-                                       fmt::format("{:#018x}", perm_hash), ar.TakeOff());
+                                       fmt::format("{:#018x}", perm_hash), std::move(blob));
 }
 
 void RegisterShaderBinary(std::vector<u32>&& spv, u64 pgm_hash, size_t perm_idx) {
     if (!Storage::DataBase::Instance().IsOpened()) {
         return;
     }
+    last_binary = {pgm_hash, perm_idx, CacheIntegrity::SpirvHash(spv)};
 
     Storage::DataBase::Instance().Save(Storage::BlobType::ShaderBinary,
                                        Serialization::ShaderBinaryName(pgm_hash, perm_idx),
@@ -145,7 +175,9 @@ void RegisterAttribSharps(const Shader::Info& info,
 
 bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
                     std::optional<Shader::Gcn::FetchShaderData>& fetch_shader_data,
-                    Shader::StageSpecialization& spec, size_t& perm_idx) {
+                    Shader::StageSpecialization& spec, size_t& perm_idx,
+                    u64* spv_hash = nullptr) {
+    const u8* start = ar.CurrPtr(); // a fresh archive: offset 0
     Serialization::Reader meta{ar};
 
     u32 meta_version{};
@@ -166,6 +198,13 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
 
     spec.Deserialize(ar);
     info.Deserialize(ar);
+    if (spv_hash) {
+        // lbppc (#68): the trailer RegisterShaderMeta adds (0: none, an older meta or the list's).
+        const size_t used = size_t(ar.CurrPtr() - start);
+        *spv_hash = used <= ar.SizeBytes()
+                        ? CacheIntegrity::ParseTrailer(ar.CurrPtr(), ar.SizeBytes() - used)
+                        : 0;
+    }
 
     // Motion vertex shaders embed session-local buffer device addresses. They must be
     // recompiled for the current allocation, never loaded from a previous process.
@@ -385,7 +424,8 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
     Shader::StageSpecialization spec{};
     spec.info = &program->info;
     size_t perm_idx{};
-    if (!LoadShaderMeta(ar, program->info, sel.fetch_shader, spec, perm_idx)) {
+    u64 expected_spv{};
+    if (!LoadShaderMeta(ar, program->info, sel.fetch_shader, spec, perm_idx, &expected_spv)) {
         return false;
     }
 
@@ -395,6 +435,25 @@ bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) 
                                        spv);
     if (spv.empty()) {
         return false;
+    }
+    // lbppc (#68/#82/#46): code that is not SPIR-V, or not the code its meta was written with (a
+    // meta and code from different writes: the write queue cut short at exit, or a pruned half),
+    // is refused; the permutation compiles from the game's code in play and is saved again.
+    if (CacheVerify()) {
+        const auto verdict = CacheIntegrity::Check(expected_spv, spv);
+        if (verdict == CacheIntegrity::Verdict::Mismatch ||
+            verdict == CacheIntegrity::Verdict::NotSpirv) {
+            ++cache_entries_refused;
+            if (cache_entries_refused <= 20) {
+                std::printf("Pipeline cache: shader %016llx permutation %zu refused (%s): compiled "
+                            "in play instead (LBPPC_CACHE_VERIFY=0: load it)\n",
+                            (unsigned long long)program->info.pgm_hash, perm_idx,
+                            verdict == CacheIntegrity::Verdict::NotSpirv
+                                ? "its code is not SPIR-V"
+                                : "its code is not the code its metadata was saved with");
+            }
+            return false;
+        }
     }
 
     // Permutation hash depends on shader variation index. To prevent collisions, we need insert it
@@ -876,7 +935,13 @@ void PipelineCache::InstallShaderList() {
         std::vector<u8> have_meta, have_spv;
         Storage::DataBase::Instance().Load(Storage::BlobType::ShaderMeta, name, have_meta);
         Storage::DataBase::Instance().Load(Storage::BlobType::ShaderBinary, spv_name, have_spv);
-        if (!have_meta.empty() && have_meta != blob) {
+        // (A meta this build wrote in play is the list's blob plus the code check's trailer.)
+        const bool same_with_trailer =
+            have_meta.size() == blob.size() + CacheIntegrity::TrailerSize &&
+            std::equal(blob.begin(), blob.end(), have_meta.begin()) &&
+            CacheIntegrity::ParseTrailer(have_meta.data() + blob.size(),
+                                         CacheIntegrity::TrailerSize) != 0;
+        if (!have_meta.empty() && have_meta != blob && !same_with_trailer) {
             continue; // the cache has its own permutation by this name: not mixed with the list
         }
         list_metas[recorded.pgm_hash].push_back(blob);
@@ -907,10 +972,12 @@ void PipelineCache::InstallShaderList() {
             ++different;
             continue;
         }
-        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderMeta, name,
-                                           std::vector<u8>(blob));
+        std::vector<u8> meta_out(blob); // lbppc (#68): with the code check's trailer
+        CacheIntegrity::AppendTrailer(meta_out, CacheIntegrity::SpirvHash(spv));
         Storage::DataBase::Instance().Save(Storage::BlobType::ShaderBinary, spv_name,
                                            std::move(spv));
+        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderMeta, name,
+                                           std::move(meta_out));
         list_ready.insert(perm_hash);
         ++translated;
     }
@@ -996,12 +1063,13 @@ void PipelineCache::InstallListedProgram(const Shader::ShaderParams& params) {
         if (spv.empty()) {
             continue;
         }
-        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderMeta,
-                                           fmt::format("{:#018x}", perm_hash),
-                                           std::vector<u8>(blob));
+        std::vector<u8> meta_out(blob); // lbppc (#68): with the code check's trailer
+        CacheIntegrity::AppendTrailer(meta_out, CacheIntegrity::SpirvHash(spv));
         Storage::DataBase::Instance().Save(
             Storage::BlobType::ShaderBinary,
             Serialization::ShaderBinaryName(recorded.pgm_hash, perm_idx), std::move(spv));
+        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderMeta,
+                                           fmt::format("{:#018x}", perm_hash), std::move(meta_out));
         list_ready.insert(perm_hash);
         keep_code = true;
         ++translated;
