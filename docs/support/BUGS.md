@@ -204,6 +204,10 @@ launch L6 with two pads.
   (a) and (b); if (b) holds and (a) does not, the relay path is the cause (B2 takes it).
 - **L3 idle freeze (#67).** Pod, do nothing for 5 minutes (the attract movie starts after about 2), then press a
   button. Measure: does the picture freeze; last 50 log lines; Threads: line at the freeze.
+  **Done 2026-11-23 (A3, RTX 4090, 0.1.6-beta3 code):** no freeze. Pod 0-300 s idle, the attract movie played
+  (1 draw/frame at 150 s and 300 s), cross pressed at 341 s: back in the pod (dump mean 43.6, same as before the idle),
+  the next dump 2 s later differs by 2.9 (moving, not frozen); 30.0 FPS in every Frame stats line, 0 faults. Not
+  reproduced here: #67 needs the tester's log (GPU, frame generation setting).
 - **L4 Shark Survival (#4).** Community level "LittleBig Fun Shark Survival [LBP2]" by Latin_Player_20 (online
   search). Die in the water 3 times. Measure: do you respawn; if not, the last 100 log lines. Compare with the
   tester's video (16 MB mp4 in the ticket folder).
