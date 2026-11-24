@@ -439,6 +439,16 @@ if (WIN32)
     target_link_libraries(camera-motion-test PRIVATE onecore)
 endif()
 
+# lbppc: Platform::IrqController signalled and registered from two threads (boot crash at +0x4c2b2):
+# ninja -C out/gpu irq-controller-test, then run it. No GPU.
+add_executable(irq-controller-test EXCLUDE_FROM_ALL ../tests/test_irq_controller.cpp ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(irq-controller-test PRIVATE shim shadps4 ${SHADER_INCLUDE} third_party/gcn/include)
+target_compile_options(irq-controller-test PRIVATE -UNDEBUG -fPIC)
+target_link_libraries(irq-controller-test PRIVATE bbgpu)
+if (WIN32)
+    target_link_libraries(irq-controller-test PRIVATE onecore)
+endif()
+
 # bbport: the generated SRT walker with tables that change between draws (null and bad pointers):
 # ninja -C out/gpu srt-walker-test, then run it. No GPU.
 add_executable(srt-walker-test EXCLUDE_FROM_ALL ../tests/test_srt_walker.cpp ../tests/test_gpu_runtime_stubs.cpp)
