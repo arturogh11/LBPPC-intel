@@ -17,6 +17,9 @@ This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and ke
 - Climbing and swinging objects that move slower, then snap (#71, #38): with low latency on, a finished frame
   could wait an extra few milliseconds before it went to the screen. Frames now reach the screen on time
   (`LBPPC_FLIP_NOW=0` brings the old timing back). New A/B switch `LBPPC_PRESENT_PACE=24` (see section 4).
+- Online (#91): when signing in fails at start (for example the account is still signed in somewhere else, or the
+  server is offline), the game now goes on offline instead of saying "Connecting to servers" for ever
+  (`LBPPC_SIGNIN_FAIL_OFFLINE=0` brings the old wait back).
 
 **What was new in beta 3**:
 - Frame generation (FSR 3.1 and DLSS): the in-between frames are really in between now. Until beta 2 the FSR 3.1
@@ -200,6 +203,13 @@ launcher's friends list quietly try again for up to 90 seconds. **On, no switch.
 - [ ] Play online, quit, start again quickly. Does it sign in (maybe after a short wait)?
 - [ ] Is the friends list in the launcher OK?
 
+### Online: stuck on "Connecting to servers" (#91, new in beta 4)
+When signing in failed at start (the server said the account was already signed in, or the server was offline),
+the game showed "Connecting to the LittleBigPlanet 3 server" and never got past it. Now it goes on offline, as if
+you had chosen to play offline, and signs in later when a retry works. **On.**
+- [ ] If sign-in fails for you: does the game reach the pod and play offline now?
+- [ ] A/B (only if something got worse): `LBPPC_SIGNIN_FAIL_OFFLINE=0` brings back the old wait.
+
 ### Crash fixes
 Three crash fixes, all **on**: a crash right at start on some PCs, a rare crash in the game's event handling, and
 extra checks for crash reports. Nothing to test on purpose: just play, and send a report if the game closes.
@@ -240,7 +250,7 @@ extra checks for crash reports. Nothing to test on purpose: just play, and send 
 - [ ] Climbing/swinging objects: no slower-then-snap (A/B `LBPPC_PRESENT_PACE=24`; refresh rate and sync)
 - [ ] No red/green picture (if you had it: report plus the `Pipeline cache:` lines)
 - [ ] Voices in your language
-- [ ] Online sign-in and friends list
+- [ ] Online sign-in and friends list; a failed sign-in goes on offline (no endless "Connecting")
 - [ ] Frame generation switched a few times inside a level: no crash
 - [ ] FSR frame generation stays on after a stutter, and with V-Sync on a 60 Hz screen
 - [ ] Frame generation (FSR 3.1, DLSS): smoother, no wrong colours; DLSS not blotchy
