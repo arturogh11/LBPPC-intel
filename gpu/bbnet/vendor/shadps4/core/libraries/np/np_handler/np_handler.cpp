@@ -216,6 +216,7 @@ void NpHandler::Initialize() {
                                 host, port));
                 break;
             }
+            TellGameOffline(); // lbppc (#91): no server, no sign-in this run
             return;
         }
     }
@@ -232,6 +233,9 @@ void NpHandler::Initialize() {
 
     if (connected_count == 0) {
         LOG_WARNING(NpHandler, "no users connected to shadNet");
+        // lbppc (#91): the game goes on offline (an "already signed in" retry may still bring it
+        // online: TryReconnect).
+        TellGameOffline();
         return;
     }
 
@@ -548,6 +552,20 @@ bool NpHandler::MarkForReconnect(s32 user_id) {
     return true;
 }
 
+// lbppc (#91): the start's sign-in failed (refused, server offline). With the network up and nobody
+// signed in, LBP3 opened the "signed out" error dialog and sat on "Connecting to the LittleBigPlanet 3
+// server" for ever. Offline play's runtime tells it the cable is unplugged and the player signed out,
+// and it goes on offline: the same here. The game hears SignedOut (now, or at its callback's
+// registration, sceNpRegisterStateCallback) and the network library reports the cable unplugged
+// (netctl.cpp) until a later sign-in succeeds (TryReconnect). LBPPC_SIGNIN_FAIL_OFFLINE=0: neither.
+void NpHandler::TellGameOffline() {
+    EmulatorSettings.SetGameNetDown(true);
+    if (!EmulatorSettings.IsGameNetDown())
+        return;
+    LOG_WARNING(NpHandler, "shadNet sign-in failed: the game goes on offline");
+    FireStateCallback(1, NpManager::OrbisNpState::SignedOut);
+}
+
 bool NpHandler::ScheduleAlreadyInRetry(s32 user_id) {
     if (!m_initialized || !EmulatorSettings.IsShadNetEnabled())
         return false;
@@ -625,6 +643,8 @@ void NpHandler::TryReconnect() {
             m_reconnect.erase(uid);
             LOG_WARNING(NpHandler, "user_id={} reconnected to shadNet{}", uid,
                         told ? "" : " before the game noticed");
+            // lbppc (#91): told offline at the start: the cable is plugged in again (netctl.cpp).
+            EmulatorSettings.SetGameNetDown(false);
         } else if (auto it = m_reconnect.find(uid);
                    it != m_reconnect.end() &&
                    std::chrono::steady_clock::now() >= it->second.already_in_until) {

@@ -408,6 +408,8 @@ private:
     // bbport: a sign-in refused as already signed in: tried again quietly (kAlreadyInQuiet).
     // false: no more quiet retries, the caller reports the failure.
     bool ScheduleAlreadyInRetry(s32 user_id);
+    // lbppc (#91): the start's sign-in failed: the game hears SignedOut, goes on offline.
+    void TellGameOffline();
     void TryReconnect();
     // bbport: SignedOut for drops whose reconnect missed kSignedOutGrace. Its own thread: a
     // reconnect attempt holds the worker for up to a minute and more.

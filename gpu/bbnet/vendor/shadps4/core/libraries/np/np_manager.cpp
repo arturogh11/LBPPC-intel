@@ -919,6 +919,9 @@ s32 PS4_SYSV_ABI sceNpRegisterStateCallback(OrbisNpStateCallback callback, void*
     if (!EmulatorSettings.GetLocalNpUser().empty() ||
         (g_shadnet_enabled && Libraries::Np::NpHandler::GetInstance().IsPsnSignedIn(1))) {
         QueueNpStateEvent(1, OrbisNpState::SignedIn);
+    } else if (EmulatorSettings.IsGameNetDown()) {
+        // lbppc (#91): the sign-in failed before the game listened: it hears SignedOut, as offline.
+        QueueNpStateEvent(1, OrbisNpState::SignedOut);
     }
     return ORBIS_OK;
 }
