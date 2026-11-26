@@ -2298,7 +2298,19 @@ bool TemporalUpscaler::RecordDlss(vk::CommandBuffer cmdbuf, const Dlss::Resource
                                   const Dlss::Resource& depth, u32 w, u32 h, u32 ow, u32 oh,
                                   float frame_ms, bool hdr) {
     Dlss* dlss = Dlss::Get();
-    const Dlss::FeatureDesc desc{w, h, ow, oh, Dlss::QualityForScale(float(ow) / float(w)), hdr};
+    // lbp3 F113 (merge G3): the DLSS model, lbppc.ini dlss_model; LBPPC_F113_DLSS_MODEL (LBP3_F113_DLSS_MODEL)
+    // overrides it: a number or E/F/J/K/L/M. 0 = the driver's choice (the default, as before). A change makes a new
+    // feature (FeatureDesc differs), as a size change does.
+    static const int env_model = [] {
+        const char* e = std::getenv("LBPPC_F113_DLSS_MODEL");
+        if (!e || !e[0]) return -1;
+        if (e[0] >= 'A' && e[0] <= 'O') return e[0] - 'A' + 1;
+        if (e[0] >= 'a' && e[0] <= 'o') return e[0] - 'a' + 1;
+        return std::atoi(e);
+    }();
+    const int model = env_model >= 0 ? env_model : BbSettings::Get().dlss_model.load();
+    const Dlss::FeatureDesc desc{w, h, ow, oh, Dlss::QualityForScale(float(ow) / float(w)), hdr,
+                                 u32(std::clamp(model, 0, 15))};
     bool ok = true;
     if (!dlss->HasFeature(desc)) {
         // The previous feature may still be in use by submitted work; `cmdbuf` stays open.

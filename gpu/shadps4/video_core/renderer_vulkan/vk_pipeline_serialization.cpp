@@ -35,9 +35,11 @@ namespace Serialization {
 // GPU rollback to 1.8.2's code took them back to 7, 7, 5, and a cache another build wrote into
 // the same folder then passed as this build's.
 // Projection jitter needs recompiled vertex shaders, including for existing caches.
-static constexpr u32 ShaderBinaryVersion = 14u; // lbppc: 14, geometry shaders split over invocations
-static constexpr u32 ShaderMetaVersion = 9u;
-static constexpr u32 PipelineKeyVersion = 7u;
+// lbppc merge G1: LittleBigPlanet 3 PC's vendored recompiler (upstream 0fe263a + sgdc3; their
+// binary 20, meta 9, key 6): every version above both trees' so neither build's cache passes.
+static constexpr u32 ShaderBinaryVersion = 21u; // lbppc: 21, merge G1 (14: geometry shaders split)
+static constexpr u32 ShaderMetaVersion = 10u;   // lbppc: 10, merge G1 (their Info layout)
+static constexpr u32 PipelineKeyVersion = 8u;   // lbppc: 8, merge G1
 
 // bbport: shader binaries carry no version of their own, so their names do: a build with another
 // version writes its binaries beside these instead of over them (where a shader's metadata
@@ -220,7 +222,7 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
     // geometry stage comes after the vertex stage: it replaced the vertex shader's fetch shader
     // with none. Preloaded geometry shader pipelines then bound no vertex buffers, and drew
     // their vertices from garbage (LBP3: dark lines across every level, only with a warm cache).
-    if (spec.fetch_shader_data) {
+    if (!spec.fetch_shader_data.Empty()) {
         fetch_shader_data = spec.fetch_shader_data;
     }
     return true;
@@ -831,7 +833,9 @@ std::vector<u32> ShaderCode(const std::vector<u8>& data, u32 footer_at, u64 hash
 /// (Counts, not bytes: the resources hold padding, which differs between two translations that
 /// give the same SPIR-V: 368 of 368 compared were identical to the ones made in play.)
 bool SameResources(const Shader::Info& a, const Shader::Info& b) {
-    return a.ud_mask.mask == b.ud_mask.mask && a.buffers.size() == b.buffers.size() &&
+    // (merge G1: their Info has no ud_mask; the user data registers read are compared by the
+    // flattened buffer size and the resources below.)
+    return a.buffers.size() == b.buffers.size() &&
            a.images.size() == b.images.size() && a.samplers.size() == b.samplers.size() &&
            a.fmasks.size() == b.fmasks.size() &&
            a.srt_info.flattened_bufsize_dw == b.srt_info.flattened_bufsize_dw;
@@ -852,7 +856,7 @@ std::vector<u32> PipelineCache::TranslateRecorded(std::span<const u32> code,
         return {};
     }
     // A vertex shader reads its attributes' V#s from the game's memory: only as recorded.
-    if (spec.fetch_shader_data && !spec.fetch_shader_data->attributes.empty() && !sharps) {
+    if (!spec.fetch_shader_data.attributes.empty() && !sharps) {
         return {};
     }
     // The user data and resource descriptors as recorded (the flattened buffer starts with the
@@ -865,7 +869,8 @@ std::vector<u32> PipelineCache::TranslateRecorded(std::span<const u32> code,
     Shader::Info info{recorded.hw_stage, recorded.sw_stage, params};
     auto runtime_info = spec.runtime_info;
     auto binding = spec.start;
-    Shader::Gcn::g_fetch_shader_override = &spec.fetch_shader_data;
+    const auto recorded_fetch = Shader::Gcn::AsOptional(spec.fetch_shader_data);
+    Shader::Gcn::g_fetch_shader_override = &recorded_fetch;
     Shader::Info::offline_flat_buf = &recorded.flattened_ud_buf;
     Shader::Gcn::g_attrib_sharp_override = sharps;
     std::vector<u32> spv;
@@ -1559,9 +1564,9 @@ void StageSpecialization::Serialize(Serialization::Archive& ar) const {
 
     spec.Write(bitset.to_string());
 
-    if (fetch_shader_data) {
-        spec.Write(sizeof(*fetch_shader_data));
-        fetch_shader_data->Serialize(ar);
+    if (!fetch_shader_data.Empty()) { // merge G1: their StageSpecialization holds it by value
+        spec.Write(sizeof(fetch_shader_data));
+        fetch_shader_data.Serialize(ar);
     } else {
         spec.Write(size_t{0});
     }

@@ -112,6 +112,12 @@ public:
         return key;
     }
 
+    /// lbp3 (merge G1): their MIN/MAX blend rewrite's second draw (vk_blend_rewrite.h) is built by
+    /// their graphics pipeline, which waits for A4 with their pipeline cache: none here.
+    vk::Pipeline SquarePassHandle() const noexcept {
+        return {};
+    }
+
     /// Gets the attributes and bindings for vertex inputs.
     template <typename Attribute, typename Binding>
     void GetVertexInputs(VertexInputs<Attribute>& attributes, VertexInputs<Binding>& bindings,

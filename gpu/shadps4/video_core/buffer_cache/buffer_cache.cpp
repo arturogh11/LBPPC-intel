@@ -7,22 +7,26 @@
 #include <unordered_map>
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <magic_enum/magic_enum.hpp>
-#include "bbport_copy.h"
-#include "bbport_toggles.h"
+#include "lbp3_copy.h"
+#include "lbp3_toggles.h"
 #include "common/alignment.h"
+#include "core/debug_state.h"
 #include "core/memory.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/buffer_cache/lbppc_drawpos.h"
 #include "video_core/buffer_cache/memory_tracker.h"
+#include "video_core/buffer_cache/region_definitions.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
 #include "video_core/texture_cache/texture_cache.h"
 
 #include <vk_mem_alloc.h>
@@ -161,19 +165,71 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
 
 BufferCache::~BufferCache() = default;
 
+void BufferCache::TickFrame() {
+    if (std::exchange(fault_process_pending, false)) {
+        fault_manager->ProcessFaultBuffer();
+    }
+}
+
+namespace {
+// LBP3_PERF_DIAG: CPU write faults and GPU-written bindings per 1 MiB region, every 5 s.
+struct WriteDiag {
+    struct Row { u64 faults, faults_gpu, gpu_binds, gpu_bytes; };
+    std::mutex mutex;
+    std::map<u64, Row> rows;
+    std::chrono::steady_clock::time_point window = std::chrono::steady_clock::now();
+    void Add(VAddr address, bool gpu_write, bool gpu_modified, u64 size) {
+        std::scoped_lock lock{mutex};
+        auto& row = rows[address >> 20];
+        if (gpu_write) {
+            ++row.gpu_binds;
+            row.gpu_bytes += size;
+        } else {
+            ++row.faults;
+            row.faults_gpu += gpu_modified;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now - window < std::chrono::seconds(5)) {
+            return;
+        }
+        std::vector<std::pair<u64, Row>> sorted(rows.begin(), rows.end());
+        std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+            return a.second.faults + a.second.gpu_binds > b.second.faults + b.second.gpu_binds;
+        });
+        std::printf("Write tracking (5 s): region, CPU write faults (on GPU-written pages), GPU-written bindings, MiB\n");
+        for (size_t i = 0; i < sorted.size() && i < 10; ++i) {
+            const auto& r = sorted[i].second;
+            std::printf("  %#012llx: %6llu faults (%llu), %6llu bindings %.1f MiB\n",
+                        (unsigned long long)(sorted[i].first << 20), (unsigned long long)r.faults,
+                        (unsigned long long)r.faults_gpu, (unsigned long long)r.gpu_binds,
+                        r.gpu_bytes / 1048576.0);
+        }
+        rows.clear();
+        window = now;
+    }
+    static WriteDiag& Get() {
+        static WriteDiag diag;
+        return diag;
+    }
+};
+} // namespace
+
 void BufferCache::InvalidateMemory(VAddr device_addr, u64 size, bool assume_locks) {
+    if (Vulkan::WaitDiagnostics::Enabled()) {
+        WriteDiag::Get().Add(device_addr, false, IsRegionGpuModified(device_addr, size), size);
+    }
     memory_tracker->InvalidateRegion(device_addr, size, [this, device_addr, size, assume_locks] {
         ReadMemory(device_addr, size, true, assume_locks);
     });
 }
 
-// bbport: the game fills its per-frame buffers (constants, skinning output) sequentially and
-// every 4 KiB page cost a protection fault (~110k/s in Hunter's Nightmare, a fifth of each
+// lbp3: the game fills its per-frame buffers (constants, skinning output) sequentially and
+// every 4 KiB page cost a protection fault (~110k/s in the test scene, a fifth of each
 // render worker's time in the kernel). A fault unprotects the aligned window around it instead;
 // pages marked CPU-modified without being written only cost an upload when bound.
 // Item: context = BufferCache, source = guest address, destination = host pointer, size,
 // extra = the Buffer whose mapping holds the destination (flushed after the copy).
-void BufferCache::RunGuestCopy(const BbCopy::Item& item) {
+void BufferCache::RunGuestCopy(const Lbp3Copy::Item& item) {
     auto* cache = static_cast<BufferCache*>(item.context);
     auto* dst = reinterpret_cast<u8*>(item.destination);
     cache->memory->CopySparseMemory(item.source, dst, item.size);
@@ -186,21 +242,21 @@ void BufferCache::RunGuestCopy(const BbCopy::Item& item) {
 
 // Small guest copies run on the recording thread (it spins for work: no wakeup, and it is
 // idle most of the time); PoolSmallCopies (toggle 524288) batches them for the copy threads.
-void BufferCache::SmallGuestCopy(const BbCopy::Item& item) {
-    if (scheduler.IsRecordingDeferred() && !BbToggle::Disabled(BbToggle::PoolSmallCopies)) {
+void BufferCache::SmallGuestCopy(const Lbp3Copy::Item& item) {
+    if (scheduler.IsRecordingDeferred() && !Lbp3Toggle::Disabled(Lbp3Toggle::PoolSmallCopies)) {
         scheduler.RecordHostCopy([item] { item.run(item); });
         return;
     }
-    BbCopy::QueueCopy(item);
+    Lbp3Copy::QueueCopy(item);
 }
 
 void BufferCache::ExtendWriteFault(VAddr device_addr) {
     static const u64 window = [] {
-        const char* env = std::getenv("BB_FAULT_WINDOW");
+        const char* env = std::getenv("LBP3_FAULT_WINDOW");
         const u64 kib = env ? std::strtoull(env, nullptr, 10) : 256;
         return std::bit_ceil(std::clamp<u64>(kib, 4, 1024)) * 1024;
     }();
-    if (window <= TRACKER_BYTES_PER_PAGE || BbToggle::Disabled(BbToggle::FaultWindow)) {
+    if (window <= BYTES_PER_PAGE || Lbp3Toggle::Disabled(Lbp3Toggle::FaultWindow)) {
         return;
     }
     memory_tracker->ExtendWriteFault(Common::AlignDown(device_addr, window), window);
@@ -283,7 +339,7 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
         }();
         if (is_write && no_write_readback) {
             gpu_modified_ranges.Subtract(window_start, window_end - window_start);
-            memory_tracker->UnmarkRegionAsGpuModified(window_start, window_end - window_start);
+            memory_tracker->UnmarkRegionAsGpuModified(window_start, window_end - window_start, true);
         } else {
             DownloadMemory(arena, window_start, window_end - window_start);
         }
@@ -325,6 +381,32 @@ void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 siz
         gpu_modified_ranges.ForEachInRange(address, size, add_download);
         gpu_modified_ranges.Subtract(address, size);
     });
+    if (Vulkan::WaitDiagnostics::Enabled()) {
+        // LBP3_PERF_DIAG: synchronous buffer downloads by 1 MiB region, every 5 s.
+        struct Row { u64 calls, bytes, copies; };
+        static std::map<u64, Row> rows;
+        static auto window = std::chrono::steady_clock::now();
+        auto& row = rows[device_addr >> 20];
+        ++row.calls;
+        row.bytes += total_size_bytes;
+        row.copies += copies.size();
+        const auto now = std::chrono::steady_clock::now();
+        if (now - window >= std::chrono::seconds(5)) {
+            std::vector<std::pair<u64, Row>> sorted(rows.begin(), rows.end());
+            std::sort(sorted.begin(), sorted.end(),
+                      [](const auto& a, const auto& b) { return a.second.calls > b.second.calls; });
+            std::printf("Buffer downloads (5 s): %zu regions\n", sorted.size());
+            for (size_t i = 0; i < sorted.size() && i < 8; ++i) {
+                std::printf("  %#012llx: %llu calls, %llu copies, %.1f KiB\n",
+                            (unsigned long long)(sorted[i].first << 20),
+                            (unsigned long long)sorted[i].second.calls,
+                            (unsigned long long)sorted[i].second.copies,
+                            sorted[i].second.bytes / 1024.0);
+            }
+            rows.clear();
+            window = now;
+        }
+    }
     if (total_size_bytes == 0) {
         return;
     }
@@ -351,11 +433,11 @@ void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 siz
         memory->TryWriteBacking(dst_addr, download.mapped + (copy.dstOffset - download.offset),
                                 copy.size);
     }
-    memory_tracker->UnmarkRegionAsGpuModified(device_addr, size);
+    memory_tracker->UnmarkRegionAsGpuModified(device_addr, size, false);
 }
 
 namespace {
-// bbport: BB_BUFFER_STATS=1 — how buffer bindings reach the GPU, by guest region (256 MiB),
+// lbp3: LBP3_BUFFER_STATS=1 — how buffer bindings reach the GPU, by guest region (256 MiB),
 // printed every 5 s: small read-only copies into the stream buffer, arena bindings, and the
 // bytes those re-upload after CPU writes. Input for engine-level short paths.
 struct BufferStats {
@@ -377,7 +459,7 @@ void NoteHotUse(VAddr address, u32 size) {
         return;
     }
     auto& st = Stats();
-    const u64 frame = BbStats::gpu_frames.load(std::memory_order_relaxed);
+    const u64 frame = Lbp3Stats::gpu_frames.load(std::memory_order_relaxed);
     for (u64 block = address >> 16; block <= (address + size - 1) >> 16; ++block) {
         auto [it, inserted] = st.last_use.try_emplace(block, frame);
         if (!inserted && it->second != frame) {
@@ -392,7 +474,7 @@ u64 RegionKey(VAddr address) {
 }
 bool BufferStatsEnabled() {
     static const bool enabled = [] {
-        const char* value = std::getenv("BB_BUFFER_STATS");
+        const char* value = std::getenv("LBP3_BUFFER_STATS");
         return value && value[0] == '1';
     }();
     return enabled;
@@ -438,6 +520,7 @@ void PrintBufferStats() {
 
 std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 size,
                                                         bool is_written, bool is_texel_buffer) {
+    texture_cache.ResolveReadbacks(device_addr, size, true, ReadbackSource::BufferObtain);
     const bool stats = BufferStatsEnabled();
     if (stats) {
         PrintBufferStats();
@@ -464,10 +547,10 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
             ++region.stream_count;
             region.stream_bytes += size;
         }
-        // bbport: the guest data is copied on a copy thread, started now; submission and
+        // lbp3: the guest data is copied on a copy thread, started now; submission and
         // guest-visible fences wait for it (Scheduler::WaitHostCopies).
         if (!stream_buffer.mapped_data.empty() &&
-            !BbToggle::Disabled(BbToggle::DeferredStreamCopies)) {
+            !Lbp3Toggle::Disabled(Lbp3Toggle::DeferredStreamCopies)) {
             if (const auto offset = stream_buffer.Reserve(size, instance.UniformMinAlignment())) {
                 SmallGuestCopy({
                     .run = &RunGuestCopy,
@@ -490,33 +573,48 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     const auto* arena = GetArena(first_block, last_block);
     NoteChunkUse(device_addr, size); // first: a release making room for it leaves it alone
     EnsureResident(arena, first_block, last_block);
-    const u64 uploaded_before = BbStats::buffer_upload_bytes.load(std::memory_order_relaxed);
+    const u64 uploaded_before = Lbp3Stats::buffer_upload_bytes.load(std::memory_order_relaxed);
     SynchronizeMemory(arena, device_addr, size, is_written, is_texel_buffer);
     if (stats) {
         auto& region = Stats().regions[RegionKey(device_addr)];
         ++region.arena_count;
         region.arena_bytes += size;
         region.upload_bytes +=
-            BbStats::buffer_upload_bytes.load(std::memory_order_relaxed) - uploaded_before;
+            Lbp3Stats::buffer_upload_bytes.load(std::memory_order_relaxed) - uploaded_before;
     }
     if (is_written) {
+        texture_cache.NoteArenaShaderWrite(device_addr, size); // lbp3: lbp3 F80 FILLKEEP
         gpu_modified_ranges.Add(device_addr, size);
+        if (Vulkan::WaitDiagnostics::Enabled()) {
+            WriteDiag::Get().Add(device_addr, true, true, size);
+        }
     }
     return {arena, arena->Offset(device_addr)};
 }
 
+void BufferCache::SynchronizeArenaRange(VAddr device_addr, u32 size) {
+    texture_cache.ResolveReadbacks(device_addr, size, true, ReadbackSource::BufferObtain);
+    const u64 first_block = device_addr >> block_shift;
+    const u64 last_block = (device_addr + size - 1) >> block_shift;
+    const auto* arena = GetArena(first_block, last_block);
+    NoteChunkUse(device_addr, size); // bbport: as ObtainBuffer
+    EnsureResident(arena, first_block, last_block);
+    SynchronizeMemory(arena, device_addr, size, false, false);
+}
+
 std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(VAddr device_addr, u32 size) {
+    texture_cache.ResolveReadbacks(device_addr, size, true, ReadbackSource::BufferForImage);
     if (IsRegionGpuModified(device_addr, size)) {
         return ObtainBuffer(device_addr, size, false);
     }
     const auto staging = staging_pool.Request(size, VideoCore::MemoryType::HostUncached,
                                               instance.StorageMinAlignment());
-    if (!BbToggle::Disabled(BbToggle::DeferredUploads)) {
-        // bbport: texture data is copied on the copy threads (streaming: 100+ MB per frame);
+    if (!Lbp3Toggle::Disabled(Lbp3Toggle::DeferredUploads)) {
+        // lbp3: texture data is copied on the copy threads (streaming: 100+ MB per frame);
         // the upload reads the staging only after submission, which waits for the copies.
         constexpr u64 Chunk = 1_MB;
         for (u64 offset = 0; offset < staging.size; offset += Chunk) {
-            const BbCopy::Item item{
+            const Lbp3Copy::Item item{
                 .run = &RunGuestCopy,
                 .context = this,
                 .source = device_addr + offset,
@@ -527,7 +625,7 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(VAddr device_add
             if (staging.size < Chunk) {
                 SmallGuestCopy(item);
             } else {
-                BbCopy::Async([item] { item.run(item); });
+                Lbp3Copy::Async([item] { item.run(item); });
             }
         }
         return {staging.buffer, staging.offset};
@@ -545,11 +643,8 @@ bool BufferCache::IsRegionGpuModified(VAddr addr, size_t size) {
     return memory_tracker->IsRegionGpuModified(addr, size);
 }
 
-void BufferCache::ProcessFaultBuffer() {
-    fault_manager->ProcessFaultBuffer();
-}
-
 void BufferCache::SynchronizeDmaBuffers() {
+    fault_process_pending = true;
     for (const auto& range : resident_ranges) {
         const u64 page = range.start >> (arena_page_bits - block_shift);
         const VAddr device_addr = range.start << block_shift;
@@ -625,6 +720,10 @@ const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
     return new_arena;
 }
 
+// lbp3 F68: device memory bound to the sparse guest-memory arenas (lbppc: the bbport arena
+// collector releases idle parts again; this counts what is bound now).
+std::atomic<u64> g_arena_resident_bytes{0};
+
 void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_block) {
     u32 resident_blocks{};
     IntervalList bind_ranges;
@@ -636,7 +735,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
     if (bind_ranges.Empty()) {
         return;
     }
-    BbStats::Timer timer{BbStats::t_resident};
+    Lbp3Stats::Timer timer{Lbp3Stats::t_resident};
 
     boost::container::small_vector<vk::BufferCopy, 8> copies;
     const auto staging =
@@ -673,6 +772,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
                 .memoryOffset = backing.offset << block_shift,
             });
             arena_backed += u64{run->count} << block_shift;
+            g_arena_resident_bytes += u64{run->count} << block_shift;
             block += run->count;
         }
         LOG_INFO(Render, "Making range start={}, end={} resident", range.start, range.end);
@@ -693,16 +793,16 @@ bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 
                                     bool is_written, bool is_texel_buffer) {
     boost::container::small_vector<vk::BufferCopy, 4> copies;
     size_t total_size_bytes{};
-    const Buffer* src_buffer{};
-    memory_tracker->ForEachUploadRange(
-        device_addr, size, is_written,
-        [&](u64 addr, u64 size) {
-            copies.emplace_back(total_size_bytes, addr, size);
-            total_size_bytes += size;
-        },
-        [&] { src_buffer = UploadCopies(arena, copies, total_size_bytes); });
-
-    if (src_buffer) {
+    memory_tracker->ForEachUploadRange(device_addr, size, is_written, [&](u64 addr, u64 size) {
+        copies.emplace_back(total_size_bytes, addr, size);
+        total_size_bytes += size;
+    });
+    for (const auto& copy : copies) {
+        texture_cache.NoteArenaWrite(copy.dstOffset, copy.size); // lbp3: lbp3 F80, guest data
+    }
+    // lbp3: the guest copies run on the copy threads (UploadCopies). Since upstream #5100 the
+    // tracker state is updated before the copies start, outside the region lock.
+    if (const Buffer* src_buffer = UploadCopies(arena, copies, total_size_bytes)) {
         runtime.CopyBuffer(src_buffer, arena, copies);
     }
     if (is_texel_buffer && !is_written) {
@@ -716,12 +816,16 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
     if (copies.empty()) {
         return nullptr;
     }
-    BbStats::buffer_upload_bytes.fetch_add(total_size_bytes, std::memory_order_relaxed);
+    // Resolve before launching host copies: a copy-thread fault could deadlock submission.
+    for (const auto& copy : copies) {
+        texture_cache.ResolveReadbacks(copy.dstOffset, copy.size, true, ReadbackSource::BufferUpload);
+    }
+    Lbp3Stats::buffer_upload_bytes.fetch_add(total_size_bytes, std::memory_order_relaxed);
     const auto staging = staging_pool.Request(total_size_bytes, MemoryType::HostUncached);
-    // bbport: the guest memory is copied into staging on the copy threads, started now in
+    // lbp3: the guest memory is copied into staging on the copy threads, started now in
     // groups of about 1 MiB; submission and guest-visible fences wait for them
     // (Scheduler::WaitHostCopies).
-    if (!BbToggle::Disabled(BbToggle::DeferredUploads) && total_size_bytes < 1_MB) {
+    if (!Lbp3Toggle::Disabled(Lbp3Toggle::DeferredUploads) && total_size_bytes < 1_MB) {
         // Small uploads join the calling thread's batch.
         for (auto& copy : copies) {
             SmallGuestCopy({
@@ -737,7 +841,7 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
         }
         return staging.buffer;
     }
-    if (!BbToggle::Disabled(BbToggle::DeferredUploads)) {
+    if (!Lbp3Toggle::Disabled(Lbp3Toggle::DeferredUploads)) {
         struct HostCopy {
             VAddr source;
             u8* destination;
@@ -747,7 +851,7 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
         auto group = std::make_shared<Group>();
         u64 group_bytes = 0;
         const auto launch = [&] {
-            BbCopy::Async([group, memory = memory, staging] {
+            Lbp3Copy::Async([group, memory = memory, staging] {
                 for (const auto& copy : *group) {
                     memory->CopySparseMemory(copy.source, copy.destination, copy.size);
                     if (LbppcDrawPos::Enabled()) {
@@ -778,7 +882,7 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
                                  copies[i].size);
     };
     if (total_size_bytes >= 2_MB && copies.size() > 1) {
-        BbCopy::ParallelFor(copies.size(), copy);
+        Lbp3Copy::ParallelFor(copies.size(), copy);
     } else {
         for (std::size_t i = 0; i < copies.size(); ++i) {
             copy(i);
@@ -796,17 +900,18 @@ bool BufferCache::SynchronizeMemoryFromImage(const Buffer* arena, VAddr device_a
     if (auto type = texture_cache.IsMeta(device_addr)) {
         if (*type == TextureCache::MetaType::HTile) {
             static constexpr u32 ZmaskUncompressed = 0xf;
+            texture_cache.NoteArenaWrite(device_addr, size); // lbp3: lbp3 F80
             runtime.FillBuffer(arena, arena->Offset(device_addr), size, ZmaskUncompressed);
             return true;
         } else {
             LOG_WARNING(Render_Vulkan, "Unhandled metadata type {}", magic_enum::enum_name(*type));
         }
     }
-    // bbport: most texel buffers alias no image; remember misses until images change.
+    // lbp3: most texel buffers alias no image; remember misses until images change.
     const u64 generation = texture_cache.RegistryGeneration();
     auto& miss = image_miss_cache[((device_addr >> 6) ^ size * 0x9E3779B1u) % image_miss_cache.size()];
     if (miss.address == device_addr && miss.size == size && miss.generation == generation &&
-        !BbToggle::Disabled(BbToggle::TextureBindingMemo)) {
+        !Lbp3Toggle::Disabled(Lbp3Toggle::TextureBindingMemo)) {
         return false;
     }
     const ImageId image_id = texture_cache.FindImageFromRange(device_addr, size);
@@ -814,7 +919,7 @@ bool BufferCache::SynchronizeMemoryFromImage(const Buffer* arena, VAddr device_a
         miss = {device_addr, size, generation};
         return false;
     }
-    // bbport: the lookups above only read what the texture binding helper leaves alone; the
+    // lbp3: the lookups above only read what the texture binding helper leaves alone; the
     // copy below changes image state, so the helper finishes first.
     runtime.BeforeImageAccess();
     Image& image = texture_cache.GetImage(image_id);
@@ -827,6 +932,8 @@ bool BufferCache::SynchronizeMemoryFromImage(const Buffer* arena, VAddr device_a
         return false;
     }
     auto& tile_manager = texture_cache.GetTileManager();
+    // lbp3 F80: the image contents go into the arena.
+    texture_cache.NoteArenaWrite(device_addr, std::max<u64>(size, image.info.guest_size));
     tile_manager.TileImage(image, buffer_copies, arena, arena_offset);
     image.flags &= ~ImageFlagBits::NotInBuffer;
     return true;
@@ -885,6 +992,8 @@ u32 BufferCache::WriteBackImages(VAddr device_addr, u64 size) {
         if (copies.empty()) {
             continue;
         }
+        // lbp3 F80: the image contents go into the arena.
+        texture_cache.NoteArenaWrite(address, image_size);
         tile_manager.TileImage(image, copies, arena, offset);
         image.flags &= ~ImageFlagBits::NotInBuffer;
         ++written;
@@ -1103,6 +1212,7 @@ u64 BufferCache::ReleaseChunk(u64 chunk) {
     }
     resident_ranges.Subtract(first, end);
     arena_backed -= bytes;
+    g_arena_resident_bytes -= bytes;
     released_bytes += bytes;
     ++released_chunks;
     chunk_flags[chunk] |= CHUNK_RELEASED;
@@ -1185,7 +1295,7 @@ void BufferCache::CancelUnbinds(const Buffer* arena, u64 start, u64 end) {
 }
 
 u64 BufferCache::ReleaseIdleChunks(u64 wanted, u32 idle_seconds) {
-    if (BbToggle::Disabled(BbToggle::ArenaRelease) || resident_ranges.Empty()) {
+    if (Lbp3Toggle::Disabled(Lbp3Toggle::ArenaRelease) || resident_ranges.Empty()) {
         return 0;
     }
     const u64 chunk_shift = CHUNK_BITS - block_shift;
@@ -1285,56 +1395,106 @@ void BufferCache::RunArenaCollector() {
 }
 
 void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
-    FlushUnbinds();
+    FlushUnbinds(); // bbport: released ranges whose page table entries the GPU has cleared
     if (pending_binds.empty()) {
         return;
     }
 
-    std::vector<vk::SparseBufferMemoryBindInfo> buffer_binds;
-    buffer_binds.reserve(pending_binds.size());
-    std::size_t total = 0;
-    for (const auto& binds : pending_binds) {
-        buffer_binds.emplace_back(vk::SparseBufferMemoryBindInfo{
-            .buffer = binds.arena->Handle(),
-            .bindCount = static_cast<u32>(binds.binds.size()),
-            .pBinds = binds.binds.data(),
-        });
-        total += binds.binds.size();
-    }
-
     const u64 signal_tick = memory_semaphore.NextTick();
     const auto signal_sema = memory_semaphore.Handle();
-
-    const vk::TimelineSemaphoreSubmitInfo timeline_si = {
-        .signalSemaphoreValueCount = 1u,
-        .pSignalSemaphoreValues = &signal_tick,
-    };
-
-    const vk::BindSparseInfo sparse_info = {
-        .pNext = &timeline_si,
-        .bufferBindCount = static_cast<u32>(buffer_binds.size()),
-        .pBufferBinds = buffer_binds.data(),
-        .signalSemaphoreCount = 1u,
-        .pSignalSemaphores = &signal_sema,
-    };
-
     info.AddWait(signal_sema, signal_tick);
-    auto submit_result = instance.GetGraphicsQueue().bindSparse(sparse_info);
-    if (submit_result == vk::Result::eErrorDeviceLost) {
-        instance.ReportDeviceLost("sparse binding");
-    }
-    ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
-    // bbport: a bind that failed never signals: the submission waiting for it (and the game) would
-    // stop without a word.
-    if (submit_result != vk::Result::eSuccess) {
-        std::printf("GPU: game memory binding %s: %zu binds in %zu buffers\n",
-                    vk::to_string(submit_result).c_str(), total, buffer_binds.size());
-        std::fflush(stdout);
-    }
-    ASSERT_MSG(submit_result == vk::Result::eSuccess, "Game memory binding failed: {}",
-               vk::to_string(submit_result));
 
+    // lbp3: the binds go into the queue right before the submission, once the recording thread
+    // is idle (SubmitInfo::before_submit, as bbport 0.5). Called here, from the submit callback,
+    // the bind ran while that thread still replayed recorded commands using the same arena:
+    // vkQueueBindSparse needs the buffer externally synchronized, and NVIDIA's driver crashed
+    // in vkCmdBindVertexBuffers on the recording thread (work/runs/seth_play1_crash_report.txt).
+    auto binds = std::make_shared<std::vector<ArenaBinds>>(std::move(pending_binds));
     pending_binds.clear();
+    info.before_submit.push_back([this, binds, signal_tick, signal_sema] {
+        scheduler.CheckQueueOperation("vkQueueBindSparse (buffer arenas)");
+        std::vector<vk::SparseBufferMemoryBindInfo> buffer_binds;
+        buffer_binds.reserve(binds->size());
+        for (const auto& arena_binds : *binds) {
+            buffer_binds.emplace_back(vk::SparseBufferMemoryBindInfo{
+                .buffer = arena_binds.arena->Handle(),
+                .bindCount = static_cast<u32>(arena_binds.binds.size()),
+                .pBinds = arena_binds.binds.data(),
+            });
+        }
+        const vk::TimelineSemaphoreSubmitInfo timeline_si = {
+            .signalSemaphoreValueCount = 1u,
+            .pSignalSemaphoreValues = &signal_tick,
+        };
+        const vk::BindSparseInfo sparse_info = {
+            .pNext = &timeline_si,
+            .bufferBindCount = static_cast<u32>(buffer_binds.size()),
+            .pBufferBinds = buffer_binds.data(),
+            .signalSemaphoreCount = 1u,
+            .pSignalSemaphores = &signal_sema,
+        };
+        auto submit_result = instance.GetGraphicsQueue().bindSparse(sparse_info);
+        Vulkan::SubmitTrace::Note("bindSparse tl=%p sig=%llu buffers=%zu res=%d",
+                                  (void*)static_cast<VkSemaphore>(signal_sema),
+                                  (unsigned long long)signal_tick, buffer_binds.size(),
+                                  int(submit_result));
+        if (submit_result == vk::Result::eErrorDeviceLost) {
+            Vulkan::GpuFault::Lost(instance.GetDevice(), "vkQueueBindSparse");
+        }
+        // bbport: a bind that failed never signals: the submission waiting for it (and the game)
+        // would stop without a word.
+        if (submit_result != vk::Result::eSuccess) {
+            std::printf("GPU: game memory binding %s: %zu buffers\n",
+                        vk::to_string(submit_result).c_str(), buffer_binds.size());
+            // merge M-R2: what was bound (first 48 binds per buffer; slab, heap, offsets).
+            for (const auto& arena_binds : *binds) {
+                std::printf("  arena %#llx size %llu MiB: %zu binds\n",
+                            (unsigned long long)arena_binds.arena->CpuAddr(),
+                            (unsigned long long)(arena_binds.arena->SizeBytes() >> 20),
+                            arena_binds.binds.size());
+                for (std::size_t i = 0; i < arena_binds.binds.size() && i < 48; ++i) {
+                    const auto& b = arena_binds.binds[i];
+                    const auto it = b.memory ? slab_of.find(static_cast<VkDeviceMemory>(b.memory))
+                                             : slab_of.end();
+                    const bool known = it != slab_of.end();
+                    std::printf("    res %#llx size %#llx mem %p+%#llx slab %d %s\n",
+                                (unsigned long long)b.resourceOffset, (unsigned long long)b.size,
+                                (void*)static_cast<VkDeviceMemory>(b.memory),
+                                (unsigned long long)b.memoryOffset, known ? int(it->second) : -1,
+                                !b.memory ? "unbind"
+                                          : !known ? "FREED/unknown memory"
+                                                   : (slabs[it->second].vram ? "vram" : "system"));
+                }
+            }
+            std::printf("  slabs: %llu MiB vram, %llu MiB system; arena memory type %u\n",
+                        (unsigned long long)(vram_slab_bytes >> 20),
+                        (unsigned long long)(system_slab_bytes >> 20), arena_memory_type_index);
+            const auto& heap_props = instance.GetMemoryProperties();
+            VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
+            vmaGetHeapBudgets(instance.GetAllocator(), budgets);
+            for (u32 h = 0; h < heap_props.memoryHeapCount; ++h) {
+                std::printf("  heap %u%s: %llu MiB, used %llu of budget %llu MiB (VMA blocks %llu)\n", h,
+                            heap_props.memoryHeaps[h].flags & vk::MemoryHeapFlagBits::eDeviceLocal
+                                ? " (device-local)" : "",
+                            (unsigned long long)(heap_props.memoryHeaps[h].size >> 20),
+                            (unsigned long long)(budgets[h].usage >> 20),
+                            (unsigned long long)(budgets[h].budget >> 20),
+                            (unsigned long long)(budgets[h].statistics.blockBytes >> 20));
+            }
+            if (const char* vma_dump = std::getenv("BB_VMA_DUMP"); vma_dump && vma_dump[0]) {
+                char* stats = nullptr;
+                vmaBuildStatsString(instance.GetAllocator(), &stats, VK_TRUE);
+                if (FILE* file = std::fopen(vma_dump, "wb")) {
+                    std::fputs(stats, file);
+                    std::fclose(file);
+                }
+                vmaFreeStatsString(instance.GetAllocator(), stats);
+            }
+            std::fflush(stdout);
+        }
+        ASSERT_MSG(submit_result == vk::Result::eSuccess, "Game memory binding failed: {}",
+                   vk::to_string(submit_result));
+    });
 }
 
 } // namespace VideoCore

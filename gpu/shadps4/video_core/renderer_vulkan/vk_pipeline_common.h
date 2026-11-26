@@ -36,7 +36,7 @@ public:
         return *pipeline;
     }
 
-    /// bbport: false when the driver could not create the pipeline.
+    /// bbport (merge G1: kept): false when the driver could not create the pipeline.
     bool IsValid() const noexcept {
         return static_cast<bool>(pipeline);
     }

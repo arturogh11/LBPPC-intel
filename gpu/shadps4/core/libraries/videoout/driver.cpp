@@ -35,12 +35,19 @@ extern "C" void bbgpu_note_game_frame(void); // gpu/bbgpu.h
 extern std::unique_ptr<Vulkan::Presenter> presenter;
 extern std::unique_ptr<AmdGpu::Liverpool> liverpool;
 
+// lbp3 (merge G2 API union): flips submitted by the guest and done, for their hang watchdog (bbgpu_flips_done).
+std::atomic<unsigned long long> g_lbp3_flips_submitted{0}, g_lbp3_flips_done{0};
+
 namespace Vulkan {
 extern std::atomic<u64> g_bb_compile_ns;
 extern std::atomic<u32> g_bb_compiles;
 } // namespace Vulkan
 
 namespace Libraries::VideoOut {
+
+// lbp3 (merge G1): their timed flips (F94/F96) come with their flip plumbing (step S2); their
+// rasterizer reads this flag, off here.
+std::atomic<bool> g_lbp3_timed_flips{false};
 
 constexpr static bool Is32BppPixelFormat(PixelFormat format) {
     switch (format) {
@@ -498,6 +505,7 @@ void VideoOutDriver::Flip(const Request& req) {
         std::unique_lock lock{port->port_mutex};
         auto& flip_status = port->flip_status;
         flip_status.count++;
+        g_lbp3_flips_done.fetch_add(1, std::memory_order_relaxed);
         flip_status.process_time = Libraries::Kernel::sceKernelGetProcessTime();
         flip_status.tsc = Libraries::Kernel::sceKernelReadTsc();
         flip_status.flip_arg = req.flip_arg;
@@ -558,6 +566,7 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
             ++port->flip_status.gc_queue_num;
         }
         ++port->flip_status.flip_pending_num; // integral GPU and CPU pending flips counter
+        g_lbp3_flips_submitted.fetch_add(1, std::memory_order_relaxed);
         port->flip_status.submit_tsc = Libraries::Kernel::sceKernelReadTsc();
     }
 

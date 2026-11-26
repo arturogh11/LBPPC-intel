@@ -95,6 +95,46 @@ public:
         return done_this_frame ? std::array<float, 2>{} : jitter;
     }
 
+    // lbp3 (merge step G1): hooks LittleBigPlanet 3 PC's rasterizer calls on their upscaler. This is
+    // LBPPC's upscaler (their rewrite comes in step G3): their scene profile trigger, F51 STABLEDEPTH /
+    // RESOLVEDCOPY, F61 OVERLAYAA and F108/F109 super resolution are off here; every hook is neutral,
+    // and LBPPC's own hooks (OnDraw, OnColorTarget, ...) are still called by the rasterizer as before.
+    void OnPixelShader(u64) {}
+    [[nodiscard]] bool Profile() const noexcept {
+        return false;
+    }
+    [[nodiscard]] std::array<float, 2> JitterFor(VideoCore::ImageId, VideoCore::ImageId) const noexcept {
+        return Jitter();
+    }
+    [[nodiscard]] bool Resolved() const noexcept {
+        return done_this_frame;
+    }
+    bool StableDepth(VideoCore::ImageId, vk::ImageView&) const {
+        return false;
+    }
+    static bool StableDepthOn() {
+        return false;
+    }
+    void OnResolveTarget(u64, VideoCore::ImageId) {}
+    static bool ResolvedCopyOn() {
+        return false;
+    }
+    static u32 OverlayAAMode() {
+        return 0;
+    }
+    void OnPostDraw(VideoCore::ImageId, VideoCore::ImageId) {}
+    void OnDisplayPass() {}
+    void EndDisplayRedirect() noexcept {}
+    static bool SrDisplayOn() {
+        return false;
+    }
+    [[nodiscard]] bool SuperResolution() const noexcept {
+        return false;
+    }
+    static bool SrDisplayDepthOn() {
+        return false;
+    }
+
     // Scaled presets.
 
     /// After identifying this draw's targets, before drawing any UI pixels. Menus use
@@ -118,6 +158,10 @@ public:
     bool RedirectColor(VideoCore::ImageId color, const VideoCore::ImageViewInfo& view,
                        Target& target);
     bool RedirectDepth(VideoCore::ImageId depth, Target& target);
+    /// lbp3 (merge G1): their F109 UI depth at output size; off with LBPPC's upscaler (step G3).
+    bool SrDisplayDepth(VideoCore::ImageId, u32, u32, Target&) {
+        return false;
+    }
     /// A sampled image replaced by the upscaled frame (the display pass).
     bool RedirectSampled(VideoCore::ImageId image, const VideoCore::ImageViewInfo& info,
                          vk::ImageView& view, vk::ImageLayout& layout);

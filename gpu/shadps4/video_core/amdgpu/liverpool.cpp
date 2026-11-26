@@ -8,9 +8,11 @@
 #include <sys/resource.h>
 #endif
 #include <time.h>
-#include "bbport_copy.h"
-#include "bbport_toggles.h"
+#include "lbp3_copy.h"
+#include "lbp3_toggles.h"
 #include <cstdio>
+#include <vector>
+#include <cstdlib>
 #include <boost/preprocessor/stringize.hpp>
 
 #include "common/assert.h"
@@ -24,8 +26,7 @@
 #include "core/memory.h"
 #include "core/platform.h"
 #include "video_core/amdgpu/liverpool.h"
-#include "video_core/buffer_cache/lbppc_drawpos.h"
-#include "bbport_write_log.h"
+#include "lbp3_write_log.h"
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -103,17 +104,17 @@ Liverpool::~Liverpool() {
 }
 
 void Liverpool::ProcessCommands() {
-    if (num_commands == 0) {
-        return;
-    }
-    // bbport: commands touch the caches and the scheduler. No command may run before the drain:
-    // one queued by a guest thread after a check that saw none would run beside the draw
-    // recording thread (both recording into the scheduler: null record chunk).
-    if (rasterizer) {
-        rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonCommands);
-    }
     // Process incoming commands with high priority
     while (num_commands) {
+        // lbp3: commands touch the caches and record into the scheduler (readbacks: copies,
+        // EndRendering), so the draw pipe's recording stage must be idle first. Drained here,
+        // per command: a command queued after an outer "num_commands" check (another thread,
+        // a CPU read of GPU-written memory) ran while stage B was still recording draws, and
+        // two threads pushing into one record chunk corrupted its command list (lbp3 level 1:
+        // crashes in RecordChunk::Execute / the NVIDIA driver on the recorder thread).
+        if (rasterizer) {
+            rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonCommands);
+        }
         Common::UniqueFunction<void> callback{};
         {
             std::scoped_lock lk{submit_mutex};
@@ -125,12 +126,26 @@ void Liverpool::ProcessCommands() {
     }
 }
 
+namespace {
+/// lbp3: LBP3_COMPUTE_FLUSH=0 leaves compute-only work in the command buffer (old behaviour).
+bool ComputeReleaseFlush() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("LBP3_COMPUTE_FLUSH");
+        return !(env && env[0] == '0');
+    }();
+    return enabled;
+}
+
+} // namespace
+
 void Liverpool::Process(std::stop_token stoken) {
     Common::SetCurrentThreadName("shadPS4:GpuCommandProcessor");
 #ifndef _WIN32
     if (clockid_t clock; pthread_getcpuclockid(pthread_self(), &clock) == 0) {
-        BbStats::gpu_thread_clock.store(static_cast<int>(clock));
+        Lbp3Stats::gpu_thread_clock.store(static_cast<int>(clock));
     }
+#else
+    Lbp3Stats::gpu_thread_id.store(GetCurrentThreadId());
 #endif
     gpu_id = std::this_thread::get_id();
 #if defined(__linux__) || defined(_WIN32)
@@ -143,7 +158,7 @@ void Liverpool::Process(std::stop_token stoken) {
             std::unique_lock lk{submit_mutex};
             Common::CondvarWait(submit_cv, lk, stoken,
                                 [this] { return num_commands || num_submits || submit_done; });
-            BbStats::gpu_idle_ns.fetch_add(
+            Lbp3Stats::gpu_idle_ns.fetch_add(
                 std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::steady_clock::now() - idle_start).count(),
                 std::memory_order_relaxed);
@@ -185,16 +200,33 @@ void Liverpool::Process(std::stop_token stoken) {
             }
         }
 
+        // lbp3 F43 (Step 0): time from the guest's SubmitDone to the GPU idle signal.
+        const u64 retire_from = submit_done ? submit_done_ns.exchange(0) : 0;
+        u64 retire_decoded = 0, retire_flushed = 0;
         if (submit_done) {
             VideoCore::EndCapture();
             if (rasterizer) {
+                retire_decoded = retire_from ? Lbp3Stats::SteadyNs() : 0;
                 rasterizer->OnSubmit();
+                const u64 ticked = retire_from ? Lbp3Stats::SteadyNs() : 0;
                 rasterizer->Flush();
+                retire_flushed = retire_from ? Lbp3Stats::SteadyNs() : 0;
+                if (retire_from) {
+                    Lbp3Stats::retire_flush_ns.fetch_add(retire_flushed - ticked,
+                                                         std::memory_order_relaxed);
+                }
             }
             submit_done = false;
+            compute_release_unflushed = false;
+        } else if (compute_release_unflushed && rasterizer && ComputeReleaseFlush()) {
+            // lbp3 (after dmitzsaz/shadps4-lbp3 12a2932): compute-only work has no graphics
+            // frame boundary to submit it; the guest already saw its release, so it must not
+            // wait in the command buffer until the next frame (or a readback) submits it.
+            rasterizer->Flush();
+            compute_release_unflushed = false;
         }
 
-        // bbport: the guest takes GPU idle (sceGnmSubmitDone) as its work being done and frees
+        // lbp3: the guest takes GPU idle (sceGnmSubmitDone) as its work being done and frees
         // the objects that hold its fence labels. The labels must be written before: the draw
         // recording thread and the fences it deferred to the Vulkan recording thread
         // (RecorderFences). Else a late fence write lands in freed memory (a corrupted guest
@@ -211,12 +243,33 @@ void Liverpool::Process(std::stop_token stoken) {
                 work_retired = true;
             }
         }
+        if (retire_from && retire_flushed) {
+            const u64 now = Lbp3Stats::SteadyNs();
+            Lbp3Stats::retire_count.fetch_add(1, std::memory_order_relaxed);
+            Lbp3Stats::retire_ns.fetch_add(now - retire_from, std::memory_order_relaxed);
+            Lbp3Stats::AtomicMax(Lbp3Stats::retire_max_ns, now - retire_from);
+            Lbp3Stats::retire_decode_ns.fetch_add(retire_decoded - retire_from,
+                                                  std::memory_order_relaxed);
+            Lbp3Stats::retire_end_ns.fetch_add(now - retire_flushed, std::memory_order_relaxed);
+            static u64 previous_retire = 0;
+            const u64 label = Lbp3Stats::last_label_ns.load(std::memory_order_relaxed);
+            if (label > previous_retire) {
+                Lbp3Stats::label_tails.fetch_add(1, std::memory_order_relaxed);
+                Lbp3Stats::label_tail_ns.fetch_add(now - std::max(label, retire_from),
+                                                   std::memory_order_relaxed);
+            }
+            previous_retire = now;
+        }
         Platform::IrqC::Instance()->Signal(Platform::InterruptId::GpuIdle);
     }
 }
 
+u64 Liverpool::SubmitDoneStamp() noexcept {
+    return Lbp3Stats::enabled ? Lbp3Stats::SteadyNs() : 0;
+}
+
 namespace {
-/// bbport: packets the GPU command thread handles while the draw recording thread may still
+/// lbp3: packets the GPU command thread handles while the draw recording thread may still
 /// work on earlier draws (register state, draws it hands over, nested buffers). Every other
 /// packet first waits for that thread to run dry (Rasterizer::DrainDrawPipe).
 bool PipelinedOpcode(PM4ItOpcode opcode) {
@@ -262,11 +315,56 @@ bool PipelinedOpcode(PM4ItOpcode opcode) {
 } // namespace
 
 namespace {
+/// lbp3 (F35): asynchronous-compute packets the GPU command thread handles while the draw
+/// recording thread may still work on earlier draws. Upstream shadPS4 has no draw pipe; the
+/// lbp3/bbport trees drain before every compute packet, which in LBP3's moving scenes meant
+/// 600-1380 waits per second for stage B. Register writes go to the queue's own CS state or to
+/// stage A's register file (stage B keeps its own copy, as with graphics SetShReg), and direct
+/// and indirect dispatches are handed over in order like graphics dispatches (they drain
+/// themselves when PipelinedDispatch / PipelinedIndirectDraws are off). Everything that reads
+/// or writes guest memory or the caches on this thread (DmaData, WriteData, MemSemaphore,
+/// Rewind) still drains first. ReleaseMem (in LBP3 one after nearly every dispatch) runs in
+/// order on the recording thread like graphics EVENT_WRITE_EOP (RunReleaseMem), except a GDS
+/// store, which drains and runs here; WaitRegMem, which followed it, drains only while its
+/// condition is unmet and no fence handed to the recording thread meets it, as on graphics.
+bool PipelinedComputeOpcode(PM4ItOpcode opcode) {
+    if (Lbp3Toggle::Disabled(Lbp3Toggle::PipelinedCompute)) {
+        return false;
+    }
+    switch (opcode) {
+    case PM4ItOpcode::Nop:
+    case PM4ItOpcode::SetShReg:
+    case PM4ItOpcode::SetQueueReg:
+    case PM4ItOpcode::AcquireMem:
+    case PM4ItOpcode::EventWrite:
+    case PM4ItOpcode::IndirectBuffer:
+    case PM4ItOpcode::DispatchDirect:
+    case PM4ItOpcode::DispatchIndirect:
+    case PM4ItOpcode::ReleaseMem: // runs in order on the recording thread (RunReleaseMem)
+    case PM4ItOpcode::WaitRegMem: // waits for the recording thread only while unmet
+        return true;
+    default:
+        return false;
+    }
+}
+
+/// LBP3_COMPUTE_PIPELINE=1 turns F35 on; default (and 0): the old behaviour, a drain before
+/// every compute packet. Opt-in: in level 1 it cut the drains in moving scenes from ~920/s to
+/// ~240/s, but stage A's wait share and the late passes stayed the same (the per-submit drain,
+/// ~27 % of stage A, dominates), so it is not worth the ordering risk by default yet.
+bool ComputeDrainAll() {
+    static const bool all = [] {
+        const char* env = std::getenv("LBP3_COMPUTE_PIPELINE");
+        return !(env && env[0] == '1');
+    }();
+    return all;
+}
+
 void SignalEop(const PM4CmdEventWriteEop& eop) {
     eop.SignalFence(
         [](void* address, u64 data, u32 num_bytes) {
             auto* memory = Core::Memory::Instance();
-            BbWriteLog::Note(reinterpret_cast<u64>(address), &data, num_bytes, BbWriteLog::Fence);
+            Lbp3WriteLog::Note(reinterpret_cast<u64>(address), &data, num_bytes, Lbp3WriteLog::Fence);
             if (!memory->TryWriteBacking(address, &data, num_bytes)) {
                 memcpy(address, &data, num_bytes);
             }
@@ -274,22 +372,23 @@ void SignalEop(const PM4CmdEventWriteEop& eop) {
         [] { Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxEop); });
 }
 
-// bbport: end-of-pipe/-shader events run in order with the draws (Rasterizer::RunInOrder: on
+// lbp3: end-of-pipe/-shader events run in order with the draws (Rasterizer::RunInOrder: on
 // the draw recording thread when the draw pipeline is in use).
 void RunEventWriteEop(Vulkan::Rasterizer& rasterizer, const u8* data) {
+    Lbp3Stats::NoteLabel(); // F43 Step 0 (Option B estimate)
     const auto eop = *reinterpret_cast<const PM4CmdEventWriteEop*>(data);
     rasterizer.ProcessDownloadImages();
     // Guest memory copies on the copy threads precede the fence the guest sees.
-    // BB_ASYNC_FENCES=1 writes it once they are done instead of waiting for them; measured
+    // LBP3_ASYNC_FENCES=1 writes it once they are done instead of waiting for them; measured
     // slower (79 vs 83 FPS): the guest waits on these fences, and later fences stall it more
     // than the wait costs.
     static const bool async_fences = [] {
-        const char* env = std::getenv("BB_ASYNC_FENCES");
+        const char* env = std::getenv("LBP3_ASYNC_FENCES");
         return env && env[0] == '1';
     }();
-    if (async_fences && !BbToggle::Disabled(BbToggle::AsyncFences)) {
-        BbCopy::AfterCopies([eop] { SignalEop(eop); });
-    } else if (Vulkan::DrawPipe::OnStageB() && !BbToggle::Disabled(BbToggle::RecorderFences)) {
+    if (async_fences && !Lbp3Toggle::Disabled(Lbp3Toggle::AsyncFences)) {
+        Lbp3Copy::AfterCopies([eop] { SignalEop(eop); });
+    } else if (Vulkan::DrawPipe::OnStageB() && !Lbp3Toggle::Disabled(Lbp3Toggle::RecorderFences)) {
         // The draw recording thread does not wait: the Vulkan recording thread signals the
         // fence after the copies queued before it.
         rasterizer.SignalAfterHostCopies([eop] { SignalEop(eop); });
@@ -298,6 +397,43 @@ void RunEventWriteEop(Vulkan::Rasterizer& rasterizer, const u8* data) {
         rasterizer.WaitHostCopies();
         rasterizer.WaitDeferredSignals();
         SignalEop(eop);
+    }
+}
+
+/// lbp3 (F35): a compute-queue RELEASE_MEM in order with the draws and dispatches before it
+/// (Rasterizer::RunInOrder), as RunEventWriteEop does for graphics end-of-pipe events.
+struct ReleaseMemTask {
+    PM4CmdReleaseMem release_mem;
+    u32 pipe_id;
+};
+void SignalReleaseMem(const ReleaseMemTask& task) {
+    task.release_mem.SignalFence(
+        [](void* address, u64 data, u32 num_bytes) {
+            Lbp3WriteLog::Note(reinterpret_cast<u64>(address), &data, num_bytes,
+                               Lbp3WriteLog::Fence);
+            if (!Core::Memory::Instance()->TryWriteBacking(address, &data, num_bytes)) {
+                std::memcpy(address, &data, num_bytes);
+            }
+        },
+        [pipe_id = task.pipe_id] {
+            Platform::IrqC::Instance()->Signal(static_cast<Platform::InterruptId>(pipe_id));
+        },
+        [](VAddr, u16, u16) { UNREACHABLE_MSG("RELEASE_MEM GDS store is not run in order"); });
+}
+void RunReleaseMem(Vulkan::Rasterizer& rasterizer, const u8* data) {
+    Lbp3Stats::NoteLabel(); // F43 Step 0 (Option B estimate)
+    const auto task = *reinterpret_cast<const ReleaseMemTask*>(data);
+    rasterizer.ProcessDownloadImages();
+    if (Vulkan::DrawPipe::OnStageB() && !Lbp3Toggle::Disabled(Lbp3Toggle::RecorderFences)) {
+        // As for EOP: the Vulkan recording thread writes the label after the copies queued
+        // before it, the draw recording thread does not wait.
+        rasterizer.SignalAfterHostCopies([task] { SignalReleaseMem(task); });
+    } else {
+        // Copies deferred to the recording thread, and fences deferred to it, precede writes
+        // the guest sees.
+        rasterizer.WaitHostCopies();
+        rasterizer.WaitDeferredSignals();
+        SignalReleaseMem(task);
     }
 }
 
@@ -326,6 +462,21 @@ void RunDmaData(Vulkan::Rasterizer& rasterizer, const u8* data) {
                 dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
                (dma_data->dst_sel == DmaDataDst::Memory ||
                 dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
+        { // lbp3 F49b: LBP3_F49B_DMALOG=<hex addr>[,<hex addr>...]: memory copies whose destination covers one of them
+            static std::vector<u64> watch = [] {
+                std::vector<u64> v; const char* e = std::getenv("LBP3_F49B_DMALOG");
+                for (const char* q = e; q && *q;) { char* end; const u64 x = std::strtoull(q, &end, 16); if (end == q) break; v.push_back(x); q = *end ? end + 1 : end; }
+                return v; }();
+            static int lines = 0;
+            const u64 d = dma_data->DstAddress<VAddr>(), n = dma_data->NumBytes();
+            for (const u64 w : watch)
+                if (w >= d && w < d + n && lines < 400) {
+                    ++lines;
+                    std::printf("F49BDMA dst %llx src %llx bytes %llx (watch %llx at +%llx)\n", (unsigned long long)d,
+                                (unsigned long long)dma_data->SrcAddress<VAddr>(), (unsigned long long)n, (unsigned long long)w, (unsigned long long)(w - d));
+                    std::fflush(stdout);
+                }
+        }
         rasterizer.CopyBuffer(dma_data->DstAddress<VAddr>(),
                                dma_data->SrcAddress<VAddr>(), dma_data->NumBytes(),
                                false, false);
@@ -336,22 +487,23 @@ void RunDmaData(Vulkan::Rasterizer& rasterizer, const u8* data) {
 }
 
 void SignalFlip(Vulkan::Rasterizer& rasterizer, const u8*) {
-    if (LbppcDrawPos::Enabled()) {
-        LbppcDrawPos::FlipB();
-    }
+    // sgdc3 6f4b3cd: the texture cache frame epoch advances on flips patched into the command
+    // stream, in order with the draws (this runs on the draw recording thread when in use).
+    rasterizer.OnGuestFlip();
     rasterizer.WaitDeferredSignals();
     Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxFlip);
 }
 
 void RunWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
+    Lbp3Stats::NoteLabel(); // F43 Step 0 (Option B estimate)
     const auto* header = reinterpret_cast<const PM4Header*>(data);
     const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(data);
     // Copies deferred to the recording thread, and fences deferred to it (RecorderFences),
     // precede writes the guest sees.
     rasterizer.WaitHostCopies();
     rasterizer.WaitDeferredSignals();
-    BbWriteLog::Note(write_data->Address<u64>(), write_data->data,
-                     (header->type3.count.Value() - 2) * sizeof(u32), BbWriteLog::WriteData);
+    Lbp3WriteLog::Note(write_data->Address<u64>(), write_data->data,
+                     (header->type3.count.Value() - 2) * sizeof(u32), Lbp3WriteLog::WriteData);
     std::memcpy(write_data->Address<u64*>(), write_data->data,
                 (header->type3.count.Value() - 2) * sizeof(u32));
 }
@@ -418,6 +570,7 @@ void RunZpassDump(Vulkan::Rasterizer& rasterizer, const u8* data) {
     std::memcpy(&dump, data, sizeof(dump));
     // Copies deferred to the recording thread precede writes the guest sees.
     rasterizer.WaitHostCopies();
+    rasterizer.WaitDeferredSignals(); // lbp3: as their in-order WriteData (merge G1)
     auto* results = reinterpret_cast<u64*>(dump.address);
     for (u32 i = 0; i < dump.pairs; ++i, results += 2) {
         *results = dump.value;
@@ -425,6 +578,7 @@ void RunZpassDump(Vulkan::Rasterizer& rasterizer, const u8* data) {
 }
 
 void RunEventWriteEos(Vulkan::Rasterizer& rasterizer, const u8* data) {
+    Lbp3Stats::NoteLabel(); // F43 Step 0 (Option B estimate)
     const auto& event_eos = *reinterpret_cast<const PM4CmdEventWriteEos*>(data);
     // Copies deferred to the recording thread precede writes the guest sees.
     rasterizer.WaitHostCopies();
@@ -432,7 +586,7 @@ void RunEventWriteEos(Vulkan::Rasterizer& rasterizer, const u8* data) {
     rasterizer.ProcessDownloadImages();
     event_eos.SignalFence([](void* address, u64 value, u32 num_bytes) {
         auto* memory = Core::Memory::Instance();
-        BbWriteLog::Note(reinterpret_cast<u64>(address), &value, num_bytes, BbWriteLog::Fence);
+        Lbp3WriteLog::Note(reinterpret_cast<u64>(address), &value, num_bytes, Lbp3WriteLog::Fence);
         if (!memory->TryWriteBacking(address, &value, num_bytes)) {
             memcpy(address, &value, num_bytes);
         }
@@ -453,12 +607,14 @@ void Liverpool::NotePendingFences(const auto& event) {
     }
     constexpr bool is_eop = requires { event.SignalFence([](void*, u64, u32) {}, [] {}); };
     const auto note = [&](void* address, u64 data, u32 num_bytes) {
-        BbWriteLog::NoteIntent(reinterpret_cast<u64>(address), &data, num_bytes,
-                               is_eop ? BbWriteLog::FenceIntent : BbWriteLog::EosIntent);
+        Lbp3WriteLog::NoteIntent(reinterpret_cast<u64>(address), &data, num_bytes,
+                               is_eop ? Lbp3WriteLog::FenceIntent : Lbp3WriteLog::EosIntent);
         pending_fences.push_back({reinterpret_cast<VAddr>(address), data, num_bytes, position});
         rasterizer->NotePendingGpuWrite(reinterpret_cast<VAddr>(address), num_bytes);
     };
-    if constexpr (requires { event.SignalFence(note, [] {}); }) {
+    if constexpr (requires { event.SignalFence(note, [] {}, [](VAddr, u16, u16) {}); }) {
+        event.SignalFence(note, [] {}, [](VAddr, u16, u16) {}); // RELEASE_MEM (F35)
+    } else if constexpr (requires { event.SignalFence(note, [] {}); }) {
         event.SignalFence(note, [] {});
     } else {
         event.SignalFence(note);
@@ -516,7 +672,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
             break;
         }
         case PM4ItOpcode::DumpConstRam: {
-            // bbport: earlier draws on the recording thread may still read constants here.
+            // lbp3: earlier draws on the recording thread may still read constants here.
             if (rasterizer) {
                 rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonConstRam);
             }
@@ -546,6 +702,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
                 YIELD_CE();
                 RESUME_CE(task);
             }
+            task.handle.destroy();
             break;
         }
         default:
@@ -559,7 +716,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
     FIBER_EXIT;
 }
 
-// bbport: graphics-register effects of a type-3 packet. The GPU thread and the draw-preparation
+// lbp3: graphics-register effects of a type-3 packet. The GPU thread and the draw-preparation
 // workers both go through this function, and both fold every register-writing packet into a
 // running checksum: equal checksums at a draw mean equal register files.
 u64 Liverpool::HashRegisterPacket(u64 checksum, const u32* words, u32 count) {
@@ -672,8 +829,12 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
         break;
     }
     case PM4ItOpcode::IndexBufferSize:
-        regs.num_indices = reinterpret_cast<const PM4CmdDrawIndexBufferSize*>(header)->num_indices;
-        mark_field(regs.num_indices);
+        // INDEX_BUFFER_SIZE writes VGT_DMA_MAX_SIZE: the index buffer capacity indirect draws
+        // use, not the index count (upstream #5278 keeps it in index_buffer_num_indices and
+        // copies it at each indirect draw; here every register consumer sees it).
+        regs.max_index_size =
+            reinterpret_cast<const PM4CmdDrawIndexBufferSize*>(header)->num_indices;
+        mark_field(regs.max_index_size);
         break;
     case PM4ItOpcode::EventWrite: {
         const auto* event = reinterpret_cast<const PM4CmdEventWrite*>(header);
@@ -691,7 +852,7 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
     checksum = HashRegisterPacket(checksum, reinterpret_cast<const u32*>(header), count + 1);
 }
 
-// bbport: BB_DCB_STATS=1 — structure of graphics command buffers (read-only scan, printed every
+// lbp3: LBP3_DCB_STATS=1 — structure of graphics command buffers (read-only scan, printed every
 // 5 s): how many buffers, draws per buffer, state set before the first draw. Input for
 // processing command buffers on several threads.
 namespace {
@@ -796,10 +957,7 @@ void ScanDcb(std::span<const u32> dcb, int depth) {
 } // namespace
 
 Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<const u32> ccb,
-                                           u64 seq,
-                                           std::shared_ptr<const BbCommandBufferCopy> command_copy) {
-    // The coroutine parameter keeps the copied spans alive across every yield.
-    (void)command_copy;
+                                           u64 seq) {
     FIBER_ENTER(dcb_task_name);
     // Top-level buffers enqueued for the draw preparation workers (nested IBs are not).
     Vulkan::DrawPreparation* draw_prep =
@@ -807,7 +965,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
     if (draw_prep) {
         draw_prep->BeginSubmission(seq, regs, gfx_reg_checksum);
     }
-    static const bool dcb_stats = EmulatorSettingsImpl::Flag("BB_DCB_STATS", false);
+    static const bool dcb_stats = EmulatorSettingsImpl::Flag("LBP3_DCB_STATS", false);
     const int dcb_depth = g_dcb_depth;
     if (dcb_stats) {
         ScanDcb(dcb, dcb_depth);
@@ -874,14 +1032,14 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 case PM4CmdNop::PayloadType::PatchedFlip: {
                     // There is no evidence that GPU CP drives flip events by parsing
                     // special NOP packets. For convenience lets assume that it does.
-                    // bbport: after the writes before it (the buffer label: WriteData, which
+                    // lbp3: after the writes before it (the buffer label: WriteData, which
                     // may still be queued on the draw recording thread).
                     if (LbppcDrawPos::Enabled()) {
                         LbppcDrawPos::FlipA();
                     }
                     if (rasterizer) {
                         rasterizer->RunInOrder(&SignalFlip, header, sizeof(u32),
-                                               BbToggle::PipelinedMemoryWrites);
+                                               Lbp3Toggle::PipelinedMemoryWrites);
                     } else {
                         Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxFlip);
                     }
@@ -1088,7 +1246,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 break; // registers: ApplyGraphicsRegisterPacket
             }
             case PM4ItOpcode::SetPredication: {
-                LOG_WARNING(Render, "Unimplemented IT_SET_PREDICATION");
+                // lbp3: once; God of War III sets it around most draws (~1000 lines a frame).
+                static std::once_flag predication_logged;
+                std::call_once(predication_logged,
+                               [] { LOG_WARNING(Render, "Unimplemented IT_SET_PREDICATION"); });
                 break;
             }
             case PM4ItOpcode::IndexType: {
@@ -1322,6 +1483,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                                 *results = dump.value;
                             }
                         }
+                        (void)OcclusionCounterStep; // the step is the knob's (default the same)
                     }
                 }
                 break;
@@ -1351,7 +1513,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                     break;
                 }
                 if (rasterizer->RunInOrder(&RunDmaData, dma_data, sizeof(PM4DmaData),
-                                           BbToggle::PipelinedMemoryWrites) &&
+                                           Lbp3Toggle::PipelinedMemoryWrites) &&
                     (dma_data->dst_sel == DmaDataDst::Memory ||
                      dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
                     rasterizer->NotePendingGpuWrite(dma_data->DstAddress<VAddr>(),
@@ -1365,11 +1527,11 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 ASSERT(!write_data->wr_one_addr.Value());
                 if (rasterizer) {
                     // In order with the draws (on the draw recording thread when in use).
-                    BbWriteLog::NoteIntent(write_data->Address<u64>(), write_data->data,
+                    Lbp3WriteLog::NoteIntent(write_data->Address<u64>(), write_data->data,
                                            (count - 2) * sizeof(u32),
-                                           BbWriteLog::WriteDataIntent);
+                                           Lbp3WriteLog::WriteDataIntent);
                     if (rasterizer->RunInOrder(&RunWriteData, header, (count + 1) * sizeof(u32),
-                                               BbToggle::PipelinedMemoryWrites)) {
+                                               Lbp3Toggle::PipelinedMemoryWrites)) {
                         NotePendingWrite(*write_data, (count - 2) * sizeof(u32));
                         rasterizer->NotePendingGpuWrite(write_data->Address<VAddr>(),
                                                         (count - 2) * sizeof(u32));
@@ -1431,11 +1593,11 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                     vo_port->WaitVoLabel([&] { return wait_reg_mem->Test(regs.reg_array); });
                     break;
                 }
-                // bbport: a fence handed to the draw recording thread counts as written: that
+                // lbp3: a fence handed to the draw recording thread counts as written: that
                 // thread runs everything in stream order.
                 if (u32 value; wait_reg_mem->mem_space.Value() ==
                                    PM4CmdWaitRegMem::MemSpace::Memory &&
-                               !BbToggle::Disabled(BbToggle::PendingFenceWaits) &&
+                               !Lbp3Toggle::Disabled(Lbp3Toggle::PendingFenceWaits) &&
                                PendingFenceValue(wait_reg_mem->Address<VAddr>(), value) &&
                                wait_reg_mem->TestValue(value)) {
                     break;
@@ -1464,6 +1626,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                     YIELD_GFX();
                     RESUME_GFX(task);
                 }
+                task.handle.destroy();
                 break;
             }
             case PM4ItOpcode::IncrementDeCounter: {
@@ -1532,13 +1695,13 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
         BbStats::submissions.fetch_add(1, std::memory_order_relaxed);
 #ifndef _WIN32 // bbport: per-thread rusage (Windows: CPU times only)
         if (rusage usage{}; getrusage(RUSAGE_THREAD, &usage) == 0) {
-            BbStats::gpu_user_us.store(u64(usage.ru_utime.tv_sec) * 1000000 + usage.ru_utime.tv_usec,
+            Lbp3Stats::gpu_user_us.store(u64(usage.ru_utime.tv_sec) * 1000000 + usage.ru_utime.tv_usec,
                                        std::memory_order_relaxed);
-            BbStats::gpu_sys_us.store(u64(usage.ru_stime.tv_sec) * 1000000 + usage.ru_stime.tv_usec,
+            Lbp3Stats::gpu_sys_us.store(u64(usage.ru_stime.tv_sec) * 1000000 + usage.ru_stime.tv_usec,
                                       std::memory_order_relaxed);
-            BbStats::gpu_invol_switches.store(usage.ru_nivcsw, std::memory_order_relaxed);
-            BbStats::gpu_vol_switches.store(usage.ru_nvcsw, std::memory_order_relaxed);
-            BbStats::gpu_minor_faults.store(usage.ru_minflt, std::memory_order_relaxed);
+            Lbp3Stats::gpu_invol_switches.store(usage.ru_nivcsw, std::memory_order_relaxed);
+            Lbp3Stats::gpu_vol_switches.store(usage.ru_nvcsw, std::memory_order_relaxed);
+            Lbp3Stats::gpu_minor_faults.store(usage.ru_minflt, std::memory_order_relaxed);
         }
 #else
         u64 user_us, kernel_us;
@@ -1566,8 +1729,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
     size_t acb_size = acb.size_bytes();
     while (!acb.empty()) {
         ProcessCommands();
-        if (rasterizer) {
-            rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonCompute); // bbport: compute work uses the caches
+        // lbp3 (F35): the drain before each compute packet moved below, after the opcode is
+        // known; packets that only set registers or hand a dispatch to the draw pipe skip it.
+        const bool drain_all = rasterizer && ComputeDrainAll();
+        if (drain_all) {
+            rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonCompute); // lbp3: compute work uses the caches
         }
 
         auto* header = reinterpret_cast<const PM4Header*>(acb.data());
@@ -1634,6 +1800,9 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                 }
             }
         }
+        if (rasterizer && !drain_all && !PipelinedComputeOpcode(opcode)) {
+            rasterizer->DrainDrawPipe(static_cast<u32>(opcode)); // lbp3: compute work uses the caches (reason: the compute opcode)
+        }
 
         const auto* it_body = reinterpret_cast<const u32*>(header) + 1;
         switch (opcode) {
@@ -1676,6 +1845,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                 YIELD_ASC(vqid);
                 RESUME_ASC(task, vqid);
             }
+            task.handle.destroy();
             break;
         }
         case PM4ItOpcode::DmaData: {
@@ -1750,7 +1920,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             } else {
                 std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset],
                             header + 2, set_size);
-                // bbport: interleaves with the graphics stream at an unpredictable point, so
+                // lbp3: interleaves with the graphics stream at an unpredictable point, so
                 // draw-preparation workers cannot reproduce it: make their checksums differ.
                 gfx_reg_checksum = HashRegisterPacket(gfx_reg_checksum ^ 0xA5C0A5C0A5C0ull,
                                                       reinterpret_cast<const u32*>(header),
@@ -1823,7 +1993,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             break;
         }
         case PM4ItOpcode::WriteData: {
-            // bbport: copies deferred to the recording thread precede writes the guest sees, and
+            // lbp3: copies deferred to the recording thread precede writes the guest sees, and
             // so do graphics fences deferred to it (the pipe was drained before this packet).
             if (rasterizer) {
                 rasterizer->WaitHostCopies();
@@ -1833,6 +2003,9 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
             const u32 data_size = (header->type3.count.Value() - 2) * 4;
             if (!write_data->wr_one_addr.Value()) {
+                if (rasterizer) {
+                    rasterizer->OnFence();
+                }
                 std::memcpy(write_data->Address<void*>(), write_data->data, data_size);
             } else {
                 UNREACHABLE();
@@ -1868,29 +2041,85 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                                 wait_reg_mem->mask, u32(wait_reg_mem->function.Value()));
                 }
             }
+            // lbp3 (F35): as the graphics WaitRegMem. A fence handed to the draw recording
+            // thread counts as written (that thread runs everything in stream order); else
+            // the value may come from such a fence: let it catch up before yielding.
+            if (u32 value; rasterizer && !drain_all &&
+                           wait_reg_mem->mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory &&
+                           !Lbp3Toggle::Disabled(Lbp3Toggle::PendingFenceWaits) &&
+                           PendingFenceValue(wait_reg_mem->Address<VAddr>(), value) &&
+                           wait_reg_mem->TestValue(value)) {
+                break;
+            }
+            // Unmet: yield to the other queues (upstream behaviour) while the recording thread
+            // runs on by itself; the graphics stream keeps feeding it instead of stage A
+            // blocking in a drain. Only a wait that lasts (> 1 ms) drains, in case the value
+            // depends on work only a drained pipe finishes.
+            const auto wait_start = std::chrono::steady_clock::now();
             while (!wait_reg_mem->Test(regs.reg_array)) {
+                if (rasterizer && !rasterizer->DrawPipeIdle() &&
+                    (drain_all || std::chrono::steady_clock::now() - wait_start >
+                                      std::chrono::milliseconds(1))) {
+                    rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                    continue;
+                }
                 YIELD_ASC(vqid);
             }
             break;
         }
         case PM4ItOpcode::ReleaseMem: {
-            // bbport: copies deferred to the recording thread precede writes the guest sees, and
+            const auto* release_mem = reinterpret_cast<const PM4CmdReleaseMem*>(header);
+            // lbp3 (F35): in order on the recording thread, without draining the draw pipe
+            // (RunInOrder runs it here after a drain when the pipe is off or toggled off).
+            if (rasterizer && !drain_all && !Lbp3Toggle::Disabled(Lbp3Toggle::PipelinedCompute) &&
+                release_mem->data_sel != DataSelect::GdsMemStore) {
+                const ReleaseMemTask task{*release_mem, queue.pipe_id};
+                if (rasterizer->RunInOrder(&RunReleaseMem, &task, sizeof(task),
+                                           Lbp3Toggle::PipelinedCompute)) {
+                    NotePendingFences(*release_mem);
+                }
+                compute_release_unflushed = true;
+                break;
+            }
+            if (rasterizer && !drain_all) {
+                rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonCompute);
+            }
+            // lbp3: copies deferred to the recording thread precede writes the guest sees, and
             // so do graphics fences deferred to it (the pipe was drained before this packet).
             if (rasterizer) {
                 rasterizer->WaitHostCopies();
                 rasterizer->WaitDeferredSignals();
             }
-            const auto* release_mem = reinterpret_cast<const PM4CmdReleaseMem*>(header);
             if (rasterizer) {
-                rasterizer->ProcessDownloadImages();
+                rasterizer->OnFence();
             }
+            // lbp3 (after dmitzsaz/shadps4-lbp3 12a2932): labels are written like EOP fences
+            // (TryWriteBacking: the page may be write-protected by the caches).
             release_mem->SignalFence(
+                [](void* address, u64 data, u32 num_bytes) {
+                    Lbp3WriteLog::Note(reinterpret_cast<u64>(address), &data, num_bytes,
+                                       Lbp3WriteLog::Fence);
+                    if (!Core::Memory::Instance()->TryWriteBacking(address, &data, num_bytes)) {
+                        std::memcpy(address, &data, num_bytes);
+                    }
+                },
                 [pipe_id = queue.pipe_id] {
                     Platform::IrqC::Instance()->Signal(static_cast<Platform::InterruptId>(pipe_id));
                 },
                 [this](VAddr dst, u16 gds_index, u16 num_dwords) {
                     rasterizer->CopyBuffer(dst, gds_index, num_dwords * sizeof(u32), false, true);
                 });
+            if (rasterizer) {
+                // The compute work before a guest-visible release must reach the GPU even
+                // when no graphics submission follows (Process flushes it); a GDS store is a
+                // GPU copy the guest is told about now, so it is submitted right away.
+                if (release_mem->data_sel == DataSelect::GdsMemStore) {
+                    rasterizer->Flush();
+                    compute_release_unflushed = false;
+                } else {
+                    compute_release_unflushed = true;
+                }
+            }
             break;
         }
         case PM4ItOpcode::EventWrite: {
@@ -1913,14 +2142,44 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
     FIBER_EXIT;
 }
 
+Liverpool::CmdBuffer Liverpool::CopyCmdBuffers(std::span<const u32> dcb, std::span<const u32> ccb) {
+    auto& queue = mapped_queues[GfxQueueId];
+    ASSERT_MSG(queue.dcb_buffer.capacity() >= queue.dcb_buffer_offset + dcb.size(),
+               "dcb copy buffer out of reserved space");
+    ASSERT_MSG(queue.ccb_buffer.capacity() >= queue.ccb_buffer_offset + ccb.size(),
+               "ccb copy buffer out of reserved space");
+
+    queue.dcb_buffer.resize(
+        std::max(queue.dcb_buffer.size(), queue.dcb_buffer_offset + dcb.size()));
+    queue.ccb_buffer.resize(
+        std::max(queue.ccb_buffer.size(), queue.ccb_buffer_offset + ccb.size()));
+
+    const u32 prev_dcb_buffer_offset = queue.dcb_buffer_offset;
+    const u32 prev_ccb_buffer_offset = queue.ccb_buffer_offset;
+    if (!dcb.empty()) {
+        std::memcpy(queue.dcb_buffer.data() + queue.dcb_buffer_offset, dcb.data(),
+                    dcb.size_bytes());
+        queue.dcb_buffer_offset += dcb.size();
+        dcb = std::span<const u32>{queue.dcb_buffer.begin() + prev_dcb_buffer_offset,
+                                   queue.dcb_buffer.begin() + queue.dcb_buffer_offset};
+    }
+
+    if (!ccb.empty()) {
+        std::memcpy(queue.ccb_buffer.data() + queue.ccb_buffer_offset, ccb.data(),
+                    ccb.size_bytes());
+        queue.ccb_buffer_offset += ccb.size();
+        ccb = std::span<const u32>{queue.ccb_buffer.begin() + prev_ccb_buffer_offset,
+                                   queue.ccb_buffer.begin() + queue.ccb_buffer_offset};
+    }
+
+    return std::make_pair(dcb, ccb);
+}
+
 void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
     auto& queue = mapped_queues[GfxQueueId];
 
-    std::shared_ptr<const BbCommandBufferCopy> command_copy;
     if (EmulatorSettings.IsCopyGpuBuffers()) {
-        command_copy = std::make_shared<BbCommandBufferCopy>(dcb, ccb);
-        dcb = command_copy->Draw();
-        ccb = command_copy->Constant();
+        std::tie(dcb, ccb) = CopyCmdBuffers(dcb, ccb);
     }
 
     // The copy for the draw preparation workers is made before taking the queue lock, which
@@ -1935,7 +2194,7 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
             seq = gfx_submit_seq++;
             draw_prep->Enqueue(seq, std::move(prep_submission));
         }
-        auto task = ProcessGraphics(dcb, ccb, seq, std::move(command_copy));
+        auto task = ProcessGraphics(dcb, ccb, seq);
         queue.submits.emplace(task.handle);
     }
 

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// lbp3: per-game inputs of the temporal upscaler (docs/upscaler.md, LBP3 section).
+// Without a profile the upscaler keeps the Bloodborne/God of War III detection (864-byte scene
+// constants, 5+ target G-buffer, HDR scene colour, compute trigger).
+//
+// LittleBigPlanet 3 (LBP3_UPSCALER_PROFILE=lbp3, set by run.py for CUSA00473), from frame
+// captures (work/runs/*-capture, research R10_upscalers.md):
+// * main geometry: vertex shader 8af210a5e06f1b3e, constants slot 0 (400 bytes), floats 0-15 =
+//   world-to-clip matrix (row-major, D3D depth 0..1, near ~20, far ~1e5); the vertices are in
+//   world space. Its colour target (RGBA8 unorm) is the scene colour, its depth the scene depth.
+// * normal/depth pre-pass: vertex shader ed24e10192a32704 (144 bytes, same matrix) into its own
+//   depth (read by the AO and post passes): jittered like the scene so they stay aligned.
+// * orthographic draws of the same shaders (row 3 = 0 0 0 1) are not the camera.
+// * SMAA 1x (edge ps 8b720f447f83ca28, weights 3a0615bd0d8d3a5e, blend 8e1db4f9563309a5, copy back)
+//   then the post composite (vs 8957ec95b3dec552, ps 33c89263dcb0a389: depth of field, bloom,
+//   grading) into another RGBA8 target; the UI is drawn into the display buffer afterwards.
+//   The upscaler runs right before the post composite, on the anti-aliased scene colour.
+
+#pragma once
+
+#include <cstdlib>
+#include <cstring>
+
+#include "common/types.h"
+#include "shader_recompiler/frontend/render_scale.h"
+
+namespace Vulkan::SceneProfile {
+
+enum class Game { None, Lbp3 };
+
+inline Game Current() {
+    static const Game game = [] {
+        const char* env = std::getenv("LBP3_UPSCALER_PROFILE");
+        return env && std::strcmp(env, "lbp3") == 0 ? Game::Lbp3 : Game::None;
+    }();
+    return game;
+}
+
+inline bool Lbp3() {
+    return Current() == Game::Lbp3;
+}
+
+namespace Lbp3Hashes {
+constexpr u64 MainVs = 0x8af210a5e06f1b3eull;
+constexpr u64 PrepassVs = 0xed24e10192a32704ull;
+constexpr u64 SmaaEdgePs = 0x8b720f447f83ca28ull;
+constexpr u64 PostCompositePs = 0x33c89263dcb0a389ull;
+} // namespace Lbp3Hashes
+
+/// The pixel shader whose first draw of a frame runs the upscaler (before it).
+/// LBP3_UPSCALE_BEFORE_PS=<hex> moves it, e.g. to the SMAA edge pass (8b720f447f83ca28).
+inline u64 TriggerPs() {
+    static const u64 hash = [] {
+        if (const char* env = std::getenv("LBP3_UPSCALE_BEFORE_PS"); env && env[0]) {
+            return u64(std::strtoull(env, nullptr, 16));
+        }
+        // B3-LINES SRC: the composite's program key is salted with the render size.
+        return Lbp3() ? Shader::RenderScale::ProgramKey(Lbp3Hashes::PostCompositePs) : u64(0);
+    }();
+    return hash;
+}
+
+/// Which camera role a vertex shader has: 1 = main scene (scene colour and depth), 2 = a pass
+/// with the same camera and its own depth (jittered too), 0 = none.
+/// LBP3_CAMERA_VS=<hex>[,<hex>...] adds main-scene vertex shaders.
+inline int CameraRole(u64 vs_hash) {
+    if (!Lbp3()) return 0;
+    if (vs_hash == Lbp3Hashes::MainVs) return 1;
+    if (vs_hash == Lbp3Hashes::PrepassVs) return 2;
+    static const char* extra = std::getenv("LBP3_CAMERA_VS");
+    for (const char* p = extra; p && *p;) {
+        char* end = nullptr;
+        const u64 value = std::strtoull(p, &end, 16);
+        if (end == p) break;
+        if (value == vs_hash) return 1;
+        p = *end == ',' ? end + 1 : end;
+    }
+    return 0;
+}
+
+/// lbp3 object motion (LBP3_OBJ_MV): vertex shaders whose scene draws keep per-vertex clip
+/// positions. Level 1 census (work/proposals/motion_vectors.md): 8af210a5 (characters, things;
+/// camera constants only), 9d4e1cf1 (most level geometry; its own world-to-clip constants, so the
+/// depth reprojection with 8af210a5's camera is wrong there), 95fc9845 (depth only), 4766a35e.
+/// LBP3_OBJ_MV_VS=<hex>[,<hex>...] adds shaders.
+inline bool ObjectMotionVs(u64 vs_hash) {
+    if (!Lbp3()) return false;
+    switch (vs_hash) {
+    case Lbp3Hashes::MainVs:
+    case 0x9d4e1cf1010b7667ull:
+    case 0x95fc9845f4fb945cull:
+    case 0x4766a35e7ed50812ull:
+        return true;
+    default:
+        break;
+    }
+    static const char* extra = std::getenv("LBP3_OBJ_MV_VS");
+    for (const char* p = extra; p && *p;) {
+        char* end = nullptr;
+        const u64 value = std::strtoull(p, &end, 16);
+        if (end == p) break;
+        if (value == vs_hash) return true;
+        p = *end == ',' ? end + 1 : end;
+    }
+    return CameraRole(vs_hash) == 1;
+}
+
+} // namespace Vulkan::SceneProfile

@@ -37,8 +37,14 @@
 #include "video_core/renderer_vulkan/vk_pipeline_serialization.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
+#include "shader_recompiler/frontend/render_scale.h"
 
 namespace Vulkan {
+
+// lbp3 F111 THUMBWAIT (merge G1): armed by their rasterizer / texture cache for the Pod thumbnail;
+// their pipeline cache made every draw wait for its pipeline until this frame. LBPPC's pipeline
+// cache (kept for A4) does not read it yet: the 8 ms wait (#76) applies as before.
+std::atomic<u64> g_f111_wait_until_frame{0};
 
 using Shader::HwStage;
 using Shader::Output;
@@ -674,7 +680,8 @@ const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& p
 }
 
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params,
-                                                           const PreparedDraw* prepared) {
+                                                           const PreparedDraw* prepared,
+                                                           [[maybe_unused]] bool indirect) {
     used_prepared = nullptr;
     if (!async_builds.empty() && async_done.load(std::memory_order_acquire) != async_seen) {
         FinishAsyncBuilds();
@@ -1181,7 +1188,11 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
     // cutscene after Rom and in normal play) has no vertex input to build: skipped.
     if (vs_info && sel.fetch_shader) {
         for (const auto& attrib : sel.fetch_shader->attributes) {
-            if (vs_info->UdPointerNull(attrib.sgpr_base)) {
+            // (merge G1: their Info has no UdPointerNull; the table pointer is read the way
+            // GetFetchShaderCode reads the fetch shader's.)
+            u64 table = 0;
+            std::memcpy(&table, &vs_info->UserData()[attrib.sgpr_base], sizeof(table));
+            if (table == 0) {
                 static std::atomic<u32> reported{0};
                 if (reported.fetch_add(1, std::memory_order_relaxed) < 5) {
                     std::printf("GPU: draw skipped: its vertex buffer table pointer is null\n");
@@ -1262,6 +1273,13 @@ std::span<const u32> ScaleScreenConstants(std::span<const u32> spv, u64 pgm_hash
     }();
     if (!sizes.on || (std::ranges::find(fog, pgm_hash) == std::end(fog) &&
                       (!sizes.all || std::ranges::find(others, pgm_hash) == std::end(others)))) {
+        return spv;
+    }
+    // merge step G4: one mechanism per program. With their decode-time rescale selected
+    // (LBPPC_SHADER_SCALE=theirs) the programs it covers are its own (their key is salted, so they
+    // never match the lists above either); ours keeps the rest (5ed16706 and the =all candidates
+    // only we list).
+    if (Shader::RenderScale::TheirsSelected() && Shader::RenderScale::Overridden(pgm_hash)) {
         return spv;
     }
     // SPIR-V: a 5-word header, then instructions (word count << 16 | opcode). OpTypeFloat (22)

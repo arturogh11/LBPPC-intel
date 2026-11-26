@@ -336,9 +336,15 @@ enum class InterruptSelect : u32 {
     None = 0,
     IrqOnly = 1,
     IrqWhenWriteConfirm = 2,
-    IrqUndocumented = 3,
+    /// lbp3 (dmitzsaz/shadps4-lbp3 12a2932): AMD's SEND_DATA_AFTER_WR_CONFIRM, a data write
+    /// ordered after write confirmation; the hardware raises no interrupt for it.
+    DataAfterWriteConfirm = 3,
 };
 
+/// lbp3 (bbport 0.5): the GPU clock of end-of-pipe timestamps and COPY_DATA, as the CPU writes
+/// it: the PS4's counts at 100 MHz, here the host's monotonic clock in 10 ns ticks. It was the
+/// wall clock in nanoseconds (a game timing its GPU work saw it take 10x as long).
+/// LBP3_GPU_CLOCK_NS=1: nanoseconds, as before.
 static u64 GetGpuClock64() {
     auto now = std::chrono::high_resolution_clock::now();
     auto duration = now.time_since_epoch();
@@ -356,6 +362,8 @@ static u64 GetGpuClock64() {
         }
         return u64(1000);
     }();
+    // (merge G1: theirs counts at 100 MHz by default, LBP3_GPU_CLOCK_NS=1 for nanoseconds; ours stays
+    // 1000 MHz: P3.6e found the game's only reader stores an unused value. LBPPC_GPU_CLOCK_MHZ=100 = theirs.)
     return mhz == 1000 ? static_cast<u64>(ticks) : static_cast<u64>(ticks) / 1000 * mhz;
 }
 
@@ -519,6 +527,10 @@ struct PM4CmdEventWriteEop {
         switch (int_sel.Value()) {
         case InterruptSelect::None: {
             // No interrupt
+            break;
+        }
+        case InterruptSelect::DataAfterWriteConfirm: {
+            // lbp3: data write only, no interrupt (was a STOP via UNREACHABLE).
             break;
         }
         case InterruptSelect::IrqOnly:
@@ -875,7 +887,7 @@ struct PM4DumpConstRam {
 
     template <typename T>
     T Address() const {
-        return reinterpret_cast<T>((u64(addr_hi) << 32u) | addr_lo);
+        return std::bit_cast<T>((u64(addr_hi) << 32u) | addr_lo);
     }
 
     [[nodiscard]] u32 Offset() const {
@@ -976,14 +988,20 @@ struct PM4CmdReleaseMem {
         return data_lo | u64(data_hi) << 32;
     }
 
-    void SignalFence(auto&& signal_irq, auto&& gds_to_mem) const {
+    /// lbp3 (after dmitzsaz/shadps4-lbp3 12a2932): label writes go through `write_mem(address,
+    /// value, bytes)` like EVENT_WRITE_EOP's, and an interrupt-only release (DATA_SEL none) is
+    /// accepted instead of stopping the port.
+    void SignalFence(auto&& write_mem, auto&& signal_irq, auto&& gds_to_mem) const {
         switch (data_sel.Value()) {
+        case DataSelect::None: {
+            break;
+        }
         case DataSelect::Data32Low: {
-            *Address<u32*>() = DataDWord();
+            write_mem(Address<void*>(), DataDWord(), sizeof(u32));
             break;
         }
         case DataSelect::Data64: {
-            *Address<u64*>() = DataQWord();
+            write_mem(Address<void*>(), DataQWord(), sizeof(u64));
             break;
         }
         case DataSelect::GpuClock64: {
@@ -991,7 +1009,7 @@ struct PM4CmdReleaseMem {
                 said = true;
                 std::printf("GPU clock: the game reads GPU timestamps (release mem, select 3)\n");
             }
-            *Address<u64*>() = GetGpuClock64();
+            write_mem(Address<void*>(), GetGpuClock64(), sizeof(u64));
             break;
         }
         case DataSelect::PerfCounter: {
@@ -999,7 +1017,7 @@ struct PM4CmdReleaseMem {
                 said = true;
                 std::printf("GPU clock: the game reads GPU timestamps (release mem, select 4)\n");
             }
-            *Address<u64*>() = GetGpuPerfCounter();
+            write_mem(Address<void*>(), GetGpuPerfCounter(), sizeof(u64));
             break;
         }
         case DataSelect::GdsMemStore: {
@@ -1016,7 +1034,11 @@ struct PM4CmdReleaseMem {
             // No interrupt
             break;
         }
-        case InterruptSelect::IrqUndocumented:
+        case InterruptSelect::IrqOnly:
+            [[fallthrough]];
+        case InterruptSelect::DataAfterWriteConfirm:
+            // Hardware raises no interrupt for INT_SEL 3; shadPS4 always signalled one here and
+            // LBP3 runs with it, so the (harmless) extra event is kept.
             [[fallthrough]];
         case InterruptSelect::IrqWhenWriteConfirm: {
             signal_irq();
@@ -1227,22 +1249,24 @@ struct PM4CmdMemSemaphore {
         return sem_sel == Select::SignalSemaphore;
     }
 
+    // lbp3 (bbport 0.5): atomic: the graphics and compute queues signal and wait on the same
+    // semaphore from different threads (a plain load could be hoisted out of the wait loop).
     [[nodiscard]] bool Signaled() const {
-        return *Address<u64*>() > 0;
+        return __atomic_load_n(Address<u64*>(), __ATOMIC_ACQUIRE) > 0;
     }
 
     void Decrement() const {
-        *Address<u64*>() -= 1;
+        __atomic_fetch_sub(Address<u64*>(), 1, __ATOMIC_ACQ_REL);
     }
 
     void Signal() const {
         auto* ptr = Address<u64*>();
         switch (signal_type) {
         case SignalType::Increment:
-            *ptr += 1;
+            __atomic_fetch_add(ptr, 1, __ATOMIC_ACQ_REL);
             break;
         case SignalType::Write:
-            *ptr = 1;
+            __atomic_store_n(ptr, 1, __ATOMIC_RELEASE);
             break;
         default:
             UNREACHABLE_MSG("Unknown signal type {}", static_cast<u32>(signal_type.Value()));

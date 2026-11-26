@@ -160,6 +160,22 @@ public:
         return shader_stencil_export;
     }
 
+    /// lbp3 (merge G1): VK_KHR_maintenance5 (their bindIndexBuffer2 path for unmapped index memory).
+    bool IsMaintenance5Supported() const {
+        return maintenance_5;
+    }
+
+    /// lbp3 (merge G1): storage views of multisampled images (their image.cpp).
+    bool IsMultisampleStorageImageSupported() const {
+        return features.shaderStorageImageMultisample;
+    }
+
+    /// lbp3 F79 (merge G1): coarse shading (lbp3_vrs.h). LBPPC's device does not enable
+    /// VK_KHR_fragment_shading_rate yet, so their VRS stays off (PLAN section 2: off by default).
+    bool IsFragmentShadingRateSupported() const {
+        return false;
+    }
+
     /// Returns true when VK_EXT_depth_clip_control is supported
     bool IsDepthClipControlSupported() const {
         return depth_clip_control;

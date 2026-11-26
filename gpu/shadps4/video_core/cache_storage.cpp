@@ -193,8 +193,6 @@ void ProcessIO(const std::stop_token& stoken) {
     }
 }
 
-constexpr const char* DriverCacheExtension = ".vkcache";
-
 constexpr std::string GetBlobFileExtension(BlobType type) {
     switch (type) {
     case BlobType::ShaderMeta: {
@@ -315,17 +313,40 @@ void DataBase::Close() {
 
 // Runs on the writer thread: one blob, in place when this returns true.
 template <typename T>
-bool WriteBlob(BlobType type, std::filesystem::path path, const std::vector<T>& v) {
-    path.replace_extension(GetBlobFileExtension(type));
-    if (EmulatorSettings.IsPipelineCacheArchived()) {
-        ASSERT_MSG(!ar_is_read_only,
-                   "The archive is read-only. Did you forget to call `FinishPreload`?");
-        if (!mz_zip_writer_add_mem(&zip_ar, path.string().c_str(), v.data(), v.size() * sizeof(T),
-                                   MZ_BEST_COMPRESSION)) {
-            LOG_ERROR(Render, "Failed to add {} to the archive", path.string().c_str());
-            return false;
-        }
-        return true;
+bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector<T>&& v) {
+    {
+        auto request = std::packaged_task<void()>{[=]() {
+            auto path{path_};
+            path.replace_extension(GetBlobFileExtension(type));
+            if (EmulatorSettings.IsPipelineCacheArchived()) {
+                ASSERT_MSG(!ar_is_read_only,
+                           "The archive is read-only. Did you forget to call `FinishPreload`?");
+                if (!mz_zip_writer_add_mem(&zip_ar, path.string().c_str(), v.data(),
+                                           v.size() * sizeof(T), MZ_BEST_COMPRESSION)) {
+                    LOG_ERROR(Render, "Failed to add {} to the archive", path.string().c_str());
+                }
+            } else {
+                // lbp3: write beside and rename into place, so a game that ends during the
+                // write (the queue is not drained at exit) never leaves a truncated blob that
+                // the next start would load.
+                using namespace Common::FS;
+                auto temp{path};
+                temp += ".tmp";
+                {
+                    const auto file = IOFile{temp, FileAccessMode::Create};
+                    if (!file.IsOpen() || file.Write(v) != v.size()) {
+                        return;
+                    }
+                }
+                std::error_code error;
+                std::filesystem::rename(temp, path, error);
+                if (!error) {
+                    cache_stats.written_bytes += v.size() * sizeof(T);
+                }
+            }
+        }};
+        std::scoped_lock lock{m_request};
+        req_queue.emplace(std::move(request));
     }
     // bbport: write beside and rename into place (WriteFileAtomic).
     return WriteFileAtomic(path, v);
@@ -437,7 +458,50 @@ void DataBase::Load(BlobType type, const std::string& name, std::vector<u32>& da
     return LoadVector(type, path, data);
 }
 
-void DataBase::ForEachBlob(BlobType type, const std::function<void(std::vector<u8>&& data)>& func) {
+size_t DataBase::CountBlobs(BlobType type) {
+    const auto& ext = GetBlobFileExtension(type);
+    size_t count = 0;
+    if (EmulatorSettings.IsPipelineCacheArchived()) {
+        const auto num_files = mz_zip_reader_get_num_files(&zip_ar);
+        for (int index = 0; index < num_files; ++index) {
+            std::array<char, MZ_ZIP_MAX_ARCHIVE_FILENAME_SIZE> file_name{};
+            mz_zip_reader_get_filename(&zip_ar, index, file_name.data(), file_name.size());
+            count += std::string{file_name.data()}.ends_with(ext);
+        }
+        return count;
+    }
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator{cache_path, error}) {
+        count += entry.path().extension().string().ends_with(ext);
+    }
+    return count;
+}
+
+std::vector<std::string> DataBase::ListBlobs(BlobType type, const std::string& dir) {
+    // lbp3 F77 STAGECACHE: the stage records live in their own folder, so listing them does
+    // not walk the tens of thousands of legacy blobs beside them.
+    std::vector<std::string> names;
+    if (!opened || EmulatorSettings.IsPipelineCacheArchived()) {
+        return names;
+    }
+    const auto ext = "." + GetBlobFileExtension(type);
+    const auto path = cache_path / dir;
+    std::error_code error;
+    std::filesystem::create_directories(path, error);
+    for (const auto& entry : std::filesystem::directory_iterator{path, error}) {
+        if (entry.path().extension().string() == ext) {
+            names.push_back(entry.path().stem().string());
+        }
+    }
+    return names;
+}
+
+bool DataBase::ConcurrentReads() const {
+    return !EmulatorSettings.IsPipelineCacheArchived();
+}
+
+void DataBase::ForEachBlob(BlobType type, const std::function<void(std::vector<u8>&& data)>& func,
+                           const std::function<bool()>& stop) {
     const auto& ext = GetBlobFileExtension(type);
     if (EmulatorSettings.IsPipelineCacheArchived()) {
         const auto num_files = mz_zip_reader_get_num_files(&zip_ar);
@@ -455,6 +519,9 @@ void DataBase::ForEachBlob(BlobType type, const std::function<void(std::vector<u
         }
     } else {
         for (const auto& file_name : std::filesystem::directory_iterator{cache_path}) {
+            if (stop && stop()) {
+                return;
+            }
             if (file_name.path().extension().string().ends_with(ext)) {
                 using namespace Common::FS;
                 const auto& file = IOFile{file_name, FileAccessMode::Read};
@@ -467,6 +534,9 @@ void DataBase::ForEachBlob(BlobType type, const std::function<void(std::vector<u
         }
     }
 }
+
+// bbport: the Vulkan driver's pipeline cache file, beside the blobs (kept by Clear()).
+constexpr const char* DriverCacheExtension = ".vkcache";
 
 std::filesystem::path DataBase::DriverCachePath() const {
     if (EmulatorSettings.IsPipelineCacheArchived()) {

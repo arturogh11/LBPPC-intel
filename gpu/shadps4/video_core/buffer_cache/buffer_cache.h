@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "bbport_copy.h"
+#include "lbp3_copy.h"
 
 #include <deque>
 #include <optional>
@@ -43,7 +43,7 @@ class PageManager;
 
 class BufferCache {
     static constexpr u64 ADDRESS_SPACE_BITS = 40;
-    // bbport: arena pages are 4 GiB unless the driver's buffer size limit is lower (AMD's
+    // lbp3: arena pages are 4 GiB unless the driver's buffer size limit is lower (AMD's
     // Windows driver: 2 GiB); an arena spans up to two pages, so they shrink to half the limit.
     static constexpr u64 MAX_ARENA_PAGE_BITS = 32;
     static constexpr u64 MIN_ARENA_PAGE_BITS = 30;
@@ -51,7 +51,7 @@ class BufferCache {
     static constexpr u64 MIN_BLOCK_SIZE = 16_KB;
 
 public:
-    /// Read-only bindings up to this size are copied into a stream buffer (bbport: public for
+    /// Read-only bindings up to this size are copied into a stream buffer (lbp3: public for
     /// the draw pipeline's constant ring).
     static constexpr u64 STREAM_THRESHOLD = 16_KB;
 
@@ -76,7 +76,7 @@ public:
     }
 
     /// Retrieves the stream buffer.
-    StreamBuffer& GetStreamBuffer() noexcept {
+    [[nodiscard]] StreamBuffer& GetStreamBuffer() noexcept {
         return stream_buffer;
     }
 
@@ -85,10 +85,12 @@ public:
         return block_shift;
     }
 
+    void TickFrame();
+
     /// Invalidates any buffer in the logical page range.
     void InvalidateMemory(VAddr device_addr, u64 size, bool assume_locks = false);
 
-    /// bbport: a guest write fault at `device_addr` was handled; unprotect its neighbourhood.
+    /// lbp3: a guest write fault at `device_addr` was handled; unprotect its neighbourhood.
     void ExtendWriteFault(VAddr device_addr);
 
     /// Flushes any GPU modified buffer in the logical page range back to CPU memory.
@@ -99,6 +101,9 @@ public:
                                                              bool is_written,
                                                              bool is_texel_buffer = false);
 
+    /// lbp3: lbp3 F80: copies pending guest data of the range into the arena now.
+    void SynchronizeArenaRange(VAddr device_addr, u32 size);
+
     /// Attempts to obtain a buffer without modifying the cache contents.
     [[nodiscard]] std::pair<const Buffer*, u64> ObtainBufferForImage(VAddr device_addr, u32 size);
 
@@ -107,9 +112,6 @@ public:
 
     /// Return true when a region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr addr, size_t size);
-
-    /// Processes the fault buffer.
-    void ProcessFaultBuffer();
 
     /// bbport: memory backing guest memory for the GPU, the reserve kept for it, and the part
     /// of the reserve used (for the memory report).
@@ -192,7 +194,6 @@ private:
     void NoteChunkUse(VAddr device_addr, u64 size);
     void ReportArena(bool force);
 
-private:
     struct ArenaBinds {
         const Buffer* arena;
         boost::container::small_vector<vk::SparseMemoryBind, 32> binds;
@@ -215,9 +216,9 @@ private:
     bool SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 size, bool is_written,
                            bool is_texel_buffer);
 
-    /// bbport: batched small copies on the copy threads (BbCopy::QueueCopy).
-    static void RunGuestCopy(const BbCopy::Item& item);
-    void SmallGuestCopy(const BbCopy::Item& item);
+    /// lbp3: batched small copies on the copy threads (Lbp3Copy::QueueCopy).
+    static void RunGuestCopy(const Lbp3Copy::Item& item);
+    void SmallGuestCopy(const Lbp3Copy::Item& item);
 
     const Buffer* UploadCopies(const Buffer* arena, std::span<vk::BufferCopy> copies,
                                size_t total_size_bytes);
@@ -226,7 +227,7 @@ private:
 
     const Vulkan::Instance& instance;
     Vulkan::Scheduler& scheduler;
-    // bbport: texel buffer ranges known not to alias an image, per image registry generation.
+    // lbp3: texel buffer ranges known not to alias an image, per image registry generation.
     struct ImageMiss {
         VAddr address = 0;
         u32 size = 0;
@@ -246,6 +247,7 @@ private:
 
     std::unique_ptr<FaultManager> fault_manager;
     std::unique_ptr<Buffer> bda_pagetable_buffer;
+    bool fault_process_pending{};
 
     std::array<const Buffer*, MAX_ARENA_PAGES> address_space{};
     u64 arena_page_bits{MAX_ARENA_PAGE_BITS};

@@ -10,6 +10,11 @@ if (NOT CMAKE_BUILD_TYPE)
 endif()
 # Frame pointers keep the loader's thread dumps (watchdog, SIGUSR2 sampling) walkable.
 add_compile_options(-fno-omit-frame-pointer)
+# __FILE__ (log lines, asserts) relative to the repository (gpu/shadps4/...), so no path of the build PC ends up in
+# the release (packaging/scan_local_paths.py checks it). Debug information keeps full paths; the release strips it.
+# From LittleBigPlanet 3 PC.
+get_filename_component(BB_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fmacro-prefix-map=${BB_REPO_ROOT}/=>")
 if (MINGW)
     # Headers newer libc++ no longer includes transitively (see the file).
     add_compile_options(
@@ -136,6 +141,17 @@ add_host_shader(camera_motion.comp camera_motion_debug_comp DEBUG_OVERLAY=1)
 add_host_shader(frame_gen_inputs.comp frame_gen_inputs_comp)
 add_host_shader(frame_gen_ui.comp frame_gen_ui_comp)
 add_host_shader(frame_gen_fused_ui.comp frame_gen_fused_ui_comp)
+# lbp3 (merge G1): LittleBigPlanet 3 PC's renderer core (indirect guard, stencil alias copies,
+# scene profile camera, surface fill, stable depth / overlay AA used by their rasterizer).
+add_host_shader(indirect_guard.comp indirect_guard_comp)
+add_host_shader(stencil_to_color.frag stencil_to_color_frag)
+add_host_shader(stencil_to_color.frag stencil_to_color_pack2_frag PACK=2)
+add_host_shader(stencil_to_color.frag stencil_to_color_pack4_frag PACK=4)
+add_host_shader(camera_motion_vp.comp camera_motion_vp_comp)
+add_host_shader(camera_motion_vp.comp camera_motion_vp_tex_comp OBJ_TEX=1)
+add_host_shader(mask_fill.comp mask_fill_comp)
+add_host_shader(stable_depth.comp stable_depth_comp)
+add_host_shader(overlay_aa.comp overlay_aa_comp)
 foreach(BPP IN ITEMS 8 16 32 64 96 128)
     add_host_shader(tiling.comp tiling_micro_${BPP}_comp BITS_PER_PIXEL=${BPP} IS_MACRO_TILED=0)
     add_host_shader(tiling.comp tiling_macro_${BPP}_comp BITS_PER_PIXEL=${BPP} IS_MACRO_TILED=1)
@@ -145,6 +161,8 @@ add_custom_target(host_shaders DEPENDS ${SHADER_HEADERS})
 file(GLOB_RECURSE VIDEO_CORE CONFIGURE_DEPENDS shadps4/video_core/*.cpp)
 file(GLOB_RECURSE RECOMPILER CONFIGURE_DEPENDS shadps4/shader_recompiler/*.cpp)
 list(FILTER VIDEO_CORE EXCLUDE REGEX "renderdoc\\.cpp$")
+# lbp3 (merge G1): their video recording needs their shim (lbp3_record); adapted later (PLAN section 2).
+list(FILTER VIDEO_CORE EXCLUDE REGEX "vk_record\\.cpp$")
 
 # bbport: the shader build, a fingerprint of the sources that decide what the pipeline cache
 # holds (the recompiler, the registers it reads, the pipeline keys and their serialization).
@@ -182,6 +200,7 @@ set(COMMON
     shadps4/common/io_file.cpp shadps4/common/native_clock.cpp shadps4/common/number_utils.cpp
     shadps4/common/path_util.cpp shadps4/common/rdtsc.cpp shadps4/common/spin_lock.cpp shadps4/common/recursive_lock.cpp
     shadps4/common/string_util.cpp shadps4/common/thread.cpp shadps4/common/signal_context.cpp
+    shadps4/common/slot_vector.cpp
     shim/common/logging/log.cpp)
 file(GLOB AVPLAYER CONFIGURE_DEPENDS shadps4/core/libraries/avplayer/*.cpp)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
@@ -534,6 +553,39 @@ set_source_files_properties(../tests/test_fsr411_sharpen.cpp PROPERTIES
     COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
 target_link_libraries(fsr411-sharpen-test PRIVATE Vulkan::Vulkan)
 add_dependencies(fsr411-sharpen-test host_shaders)
+
+# lbp3 (merge G1): LittleBigPlanet 3 PC's tests of the renderer core that came with their gpu/shadps4.
+add_executable(aliasing-test EXCLUDE_FROM_ALL ../tests/test_aliasing.cpp
+    shadps4/video_core/texture_cache/aliasing.cpp shadps4/video_core/texture_cache/host_compatibility.cpp)
+target_compile_options(aliasing-test PRIVATE -UNDEBUG)
+target_include_directories(aliasing-test PRIVATE shim shadps4 third_party/gcn/include)
+target_link_libraries(aliasing-test PRIVATE Vulkan::Headers fmt::fmt Boost::headers magic_enum::magic_enum)
+add_executable(blend-rewrite-test EXCLUDE_FROM_ALL ../tests/test_blend_rewrite.cpp)
+target_compile_options(blend-rewrite-test PRIVATE -UNDEBUG)
+target_include_directories(blend-rewrite-test PRIVATE shim shadps4 third_party/gcn/include)
+target_link_libraries(blend-rewrite-test PRIVATE Vulkan::Headers fmt::fmt Boost::headers magic_enum::magic_enum)
+add_executable(depth-stencil-state-test EXCLUDE_FROM_ALL ../tests/test_depth_stencil_state.cpp)
+target_compile_options(depth-stencil-state-test PRIVATE -UNDEBUG)
+target_include_directories(depth-stencil-state-test PRIVATE shim shadps4 third_party/gcn/include)
+target_link_libraries(depth-stencil-state-test PRIVATE Vulkan::Headers fmt::fmt Boost::headers magic_enum::magic_enum)
+add_executable(async-compiler-test EXCLUDE_FROM_ALL ../tests/test_async_compiler.cpp)
+target_compile_options(async-compiler-test PRIVATE -UNDEBUG)
+target_include_directories(async-compiler-test PRIVATE shadps4)
+foreach(test warmup-inbox readback-queue readback-sources)
+    string(REPLACE "-" "_" file ${test})
+    add_executable(${test}-test EXCLUDE_FROM_ALL ../tests/test_${file}.cpp)
+    target_include_directories(${test}-test PRIVATE shadps4)
+    target_compile_options(${test}-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-warning-option
+        -Wno-unused-but-set-global)
+endforeach()
+add_executable(wait-diagnostics-test EXCLUDE_FROM_ALL ../tests/test_wait_diagnostics.cpp)
+target_include_directories(wait-diagnostics-test PRIVATE shadps4)
+target_compile_options(wait-diagnostics-test PRIVATE -UNDEBUG)
+add_executable(page-state-test EXCLUDE_FROM_ALL ../tests/test_page_state.cpp)
+target_include_directories(page-state-test PRIVATE ../tests/stubs shim shadps4)
+target_link_libraries(page-state-test PRIVATE Boost::headers)
+target_compile_options(page-state-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-warning-option
+    -Wno-unused-but-set-global)
 
 # Normalize dependency include paths for the Windows driver integration.
 foreach(dependency PkgConfig::FFMPEG PkgConfig::SDL3 PkgConfig::XXHASH)
