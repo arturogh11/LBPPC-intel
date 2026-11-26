@@ -4021,7 +4021,10 @@ void TextureCache::DeleteImage(ImageId image_id, bool now) {
     }
 
     // Reclaim image and any image views it references.
-    const auto erase = [this, image_id] {
+    // lbppc (merge M-R1): not const, and moved into DeferOperation below. UniqueFunction(Functor&&)
+    // with a named (lvalue) lambda deduces Functor as a reference and kept a pointer to this stack
+    // frame: the deferred erase later ran with this == nullptr (boot crash at +0x32b54b, m-r1c).
+    auto erase = [this, image_id] {
         Image& image = slot_images[image_id];
         for (auto& backing : image.backing_images) {
             for (const ImageViewId image_view_id : backing.image_view_ids) {
@@ -4034,7 +4037,7 @@ void TextureCache::DeleteImage(ImageId image_id, bool now) {
         erase(); // bbport: ReclaimMemoryFor, after WaitSubmitted
         return;
     }
-    scheduler.DeferOperation(erase);
+    scheduler.DeferOperation(std::move(erase));
 }
 
 } // namespace VideoCore

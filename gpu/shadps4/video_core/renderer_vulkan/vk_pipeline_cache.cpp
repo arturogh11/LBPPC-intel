@@ -1104,7 +1104,12 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
         std::tie(sel.infos[stage_out_idx], sel.modules[stage_out_idx], fetch_shader_,
                  key.stage_hashes[stage_out_idx]) =
             GetProgram(sel, stage_in, stage_out, params, binding);
-        if (fetch_shader_) {
+        // merge M-R2: their StageSpecialization::fetch_shader_data is no longer an optional
+        // (upstream #5112), so every stage returns fetch data, empty for stages without a fetch
+        // shader. Only the vertex stage's counts: a stage bound after it (tessellation /
+        // geometry pipelines) replaced it with empty data and the draw gave no vertex inputs
+        // (VUID-vkCmdDrawIndexed-Input-07939; device lost on the Radeon iGPU).
+        if (fetch_shader_ && stage_out == SwStage::Vertex) {
             sel.fetch_shader = fetch_shader_;
         }
         return true;

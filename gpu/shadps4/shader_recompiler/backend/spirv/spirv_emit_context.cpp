@@ -572,8 +572,9 @@ void EmitContext::DefineInputs() {
             gs_stride = gs_window - overlap;
             gs_invocations =
                 std::min(32u, std::max(1u, (declared - overlap + gs_stride - 1) / gs_stride));
+            // DefineVariable lists it in the entry point interface already (a second entry is
+            // invalid SPIR-V 1.4: VUID-VkShaderModuleCreateInfo-pCode-08737, merge M-R2).
             invocation_id = DefineVariable(U32[1], spv::BuiltIn::InvocationId, spv::StorageClass::Input);
-            interfaces.push_back(invocation_id);
             gs_vertex_index = DefineVar(U32[1], spv::StorageClass::Private, ConstU32(0u));
             gs_strip_index = DefineVar(U32[1], spv::StorageClass::Private, ConstU32(0u));
             interfaces.push_back(gs_vertex_index);

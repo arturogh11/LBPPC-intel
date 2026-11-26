@@ -630,6 +630,9 @@ bool Instance::CreateDevice() {
         },
         vk::PhysicalDeviceVulkan11Features{
             .storageBuffer16BitAccess = vk11_features.storageBuffer16BitAccess,
+            // lbppc (merge M-R1): the merged recompiler puts 16-bit members in uniform blocks
+            // (validation VUID-RuntimeSpirv-uniformAndStorageBuffer16BitAccess-06332 / pCode-08740).
+            .uniformAndStorageBuffer16BitAccess = vk11_features.uniformAndStorageBuffer16BitAccess,
             .shaderDrawParameters = vk11_features.shaderDrawParameters,
         },
         vk::PhysicalDeviceVulkan12Features{
