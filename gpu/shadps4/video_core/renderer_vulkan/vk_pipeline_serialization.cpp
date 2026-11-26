@@ -37,9 +37,12 @@ namespace Serialization {
 // Projection jitter needs recompiled vertex shaders, including for existing caches.
 // lbppc merge G1: LittleBigPlanet 3 PC's vendored recompiler (upstream 0fe263a + sgdc3; their
 // binary 20, meta 9, key 6): every version above both trees' so neither build's cache passes.
-static constexpr u32 ShaderBinaryVersion = 21u; // lbppc: 21, merge G1 (14: geometry shaders split)
-static constexpr u32 ShaderMetaVersion = 10u;   // lbppc: 10, merge G1 (their Info layout)
-static constexpr u32 PipelineKeyVersion = 8u;   // lbppc: 8, merge G1
+// lbppc merge M-R3 (on beta 4): 22 / 11 / 9: caches of the beta-2-based merge builds held geometry
+// modules with gl_InvocationID listed twice and vertex stages without fetch data (M-R2); beta 4's
+// code-hash trailer (BLPSPVH1) then checks every pair written from here on.
+static constexpr u32 ShaderBinaryVersion = 22u; // lbppc: 22, merge M-R3 (21: G1; 14: geometry shaders split)
+static constexpr u32 ShaderMetaVersion = 11u;   // lbppc: 11, merge M-R3 (10: G1, their Info layout)
+static constexpr u32 PipelineKeyVersion = 9u;   // lbppc: 9, merge M-R3 (8: G1)
 
 // bbport: shader binaries carry no version of their own, so their names do: a build with another
 // version writes its binaries beside these instead of over them (where a shader's metadata
