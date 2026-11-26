@@ -358,6 +358,64 @@ Their identities: sethlikepie `<86757322+sethlikepie@users.noreply.github.com>` 
 Emre_exe = `EmreO33 <274893088+EmreO33@users.noreply.github.com>` (the Co-authored-by line of their own 07cc7e7).
 Safety copy: `out/merge-b4-2026-11-26.patch` (`git diff --binary 399ff60 HEAD`).
 
+## M-R4 (2026-11-26): why the merge's picture differed from beta 4, fixed
+
+**Where (numbers only).** `LBPPC_TEX_DUMP_TRIGGER=all` at the pod, beta 4 twice (noise) and the merge once: every
+sampled target agrees within noise (scene colour `0x10899c0000` etc.: small distance 0.84 merge vs 0.66 noise,
+same means), while the shown frame differs (13.1, merge = 0.6 x beta 4 + 21 per channel, corners / bottom row /
+centre). So the scene was right and the difference came from a late pass reading a target that was missing a
+write in that frame.
+
+**Cause.** Their texture cache defers the refresh of a render target written this frame to the next frame
+(`defer_rt_refresh`, `LBP3_DEFER_RT_REFRESH`, their default on; meant for CPU re-uploads, it also covers GpuDirty).
+Beta 4 has no such deferral. Our `BufferWriteImageSync` (the default with `LBPPC_FILL_MATCH` off) brings a shader's
+buffer write over an image in by marking the image to reload: deferred, the scene target's alpha-only surface
+fill (cs `5c5e1be6`, mask `0xff000000`) reached it a frame late. Their own fill path works around the same thing
+(F81 masked fill applied to the image), which is why `LBPPC_FILL_MATCH=1` fixed the picture and
+`LBPPC_FILL_MATCH=1 LBP3_FILL_MASKED=0` did not (pod never under 2, 10.7). `LBP3_DEFER_RT_REFRESH=0` alone fixes
+it too.
+
+**"FILL_MATCH=1 never opens the map" (M-R1, M-R3) was the route, not the build.** With `MATCH=12` the pod step
+was taken while a dialog was still up in the centre of the pod (distance 6.5, centre grid 32/41) and no cross
+was sent to close it, so the map key presses went to the dialog. Beta 4 does exactly the same with `MATCH=12`
+(m4-pm-s: pod 6.5, map-movie 48.2). With `MATCH=2` (possible now that the merge reaches 0.6) every arm opens the
+map.
+
+**Fix (defaults; the switches stay):** `LBPPC_FILL_MATCH` on (`=0` off; texture_cache.h `TheirFillMatch`) and
+`LBP3_DEFER_RT_REFRESH` off (`=1` on; shim emulator_settings.h). Both measured, alone and together;
+BufferWriteImageSync still runs on every buffer write (fills included, so PLAN row 15's "never both on one write"
+is not enforced: measured as beta 4 with both).
+
+| podmovie, `MATCH=2`, RTX 4090 (out/runs) | pod | map-movie | p99 ms | stddev ms | latency ms | reload MB / 30 s |
+|---|---|---|---|---|---|---|
+| beta 4 (m4-s) | 0.6 | 1.7 | 35.0 | 0.92 | 8.7 | 92,670 |
+| merge before (M-R3, `MATCH=12`) | 9.8 | 19.0 | 35.7-36.1 | 0.80-0.81 | 11.2-13.1 | 92,660 |
+| `FILL_MATCH=1` (m4-fm, m4-a3) | 0.6 | 1.9 / 1.8 | 36.2 / 35.5 | 1.06 / 1.23 | 10.9 / 11.1 | 14,337 |
+| `DEFER_RT_REFRESH=0` (m4-ndr, m4-b2) | 0.6 | 1.9 / 1.7 | 35.0 / 35.9 | 0.81 / 0.82 | 12.0 / 10.8 | 92,660 |
+| both by env (m4-ab1, m4-ab2) | 0.6 | 2.0 / 1.9 | 35.9 / 35.6 | 1.00 / 0.97 | 10.4 / 10.3 | 14,345 |
+| **new build, no env (m4v-r1a, m4v-r1a2)** | 0.4-0.6 | 1.9 / 1.9 | 35.9 / 35.9 | 1.10 / 1.03 | 10.3 / 10.6 | 14,345 |
+
+- Manor map: beta 4 23.6; `FILL_MATCH=1` 23.6, both 23.5, new build 23.6 (m4v-mn: p99 35.9, stddev 1.11,
+  latency 15.0; M-R3 35.6 / 0.95 / 15.1).
+- A2 flare movie (`a2.plan`, `MATCH=2`): `FILL_MATCH=1` orange / black / jump series frame by frame as beta 4
+  (4.45 % vs 4.27 % at the one orange frame, 0.00-0.08 % elsewhere).
+- Validation 1.4.363 (m4v-val): `RuntimeSpirv-OpEntryPoint-08743` x4 only, as M-R3; map 1.8.
+- Radeon iGPU `BB_GPU_ID=1`, podmovie + 110 s (4 min, same route, warm caches): new build 241 s, no exit / device
+  loss, map 1.3, FPS 14.1, p99 105.5, latency 144; same build `LBPPC_FILL_MATCH=0` 11.3 / 113.1 / 192; beta 4
+  (m4-i1gs) 11.7 / 122.8 / 186. (M-R3's 17 FPS was the pod only: its route never left the pod.)
+- Pacing: p99 within 2-3 % of beta 4 (35.9 vs 35.0); stddev 1.0-1.1 vs 0.9 (the fill path adds ~0.2 ms;
+  `DEFER=0` alone 0.8). Reload bytes 6x lower; the iGPU gains 20-25 % FPS from the fill path.
+- Build: game rc 0, 0 errors; C++ tests 37 of 40 (fg401-bridge, fg401-stress, shared-graphics-overlay: known);
+  Python 7 of 8 (test_launcher_input mouse: known).
+
+Tools: `out/tools/mdrive.py` got `texdump [addresses]` (writes the `LBPPC_TEX_DUMP_TRIGGER` file; dumps kept in
+`<run>/tex` for numbers) and `keepshot <label>` (one shown frame kept there); compare scripts were in the session
+scratchpad. All dumps deleted after the numbers were taken. Route note: use `MATCH=2` from now on.
+
+**Open:** whether to keep their deferred refresh for CPU writes only (a narrower rule than off; beta 4 never had
+it); PLAN row 15's "never both" (BufferWriteImageSync skipped for fills their path applies) as a later saving;
+08743 (shared with beta 4).
+
 ## Left (G1 is NOT ready for R1)
 
 - (done in G1b) Decide and restore the base fixes of item 13.

@@ -370,12 +370,17 @@ public:
     /// of the same frame see the filled texels as on the PS4.
     static bool FillNowEnabled();
     /// lbppc (merge G1, PLAN row 15 / A2): LittleBigPlanet 3 PC's surface fill path (fill match
-    /// sgdc3 3a4d9b0, F36 FILLCLEAR, F80 FILLHLE / FILLKEEP, F85) is off unless LBPPC_FILL_MATCH=1;
-    /// LBPPC's BufferWriteImageSync handles those writes by default. Never both on one write.
+    /// sgdc3 3a4d9b0, F36 FILLCLEAR, F80 FILLHLE / FILLKEEP, F81 FILLMASKED, F85). On by default
+    /// since M-R4 (LBPPC_FILL_MATCH=0 = off: BufferWriteImageSync alone). Same picture as beta 4
+    /// (pod 0.6, map 1.9, manor 23.5, A2 orange series) with about 6x fewer image reload bytes
+    /// (14 vs 92 GB per 30 s on the movie: filled images are cleared, not reloaded). It also
+    /// fixed the merge's picture while the deferred render-target refresh was on (the masked
+    /// fill F81 is applied to the image), but that refresh is off now (emulator_settings.h).
+    /// BufferWriteImageSync still runs on every buffer write, fills included (measured so).
     static bool TheirFillMatch() {
         static const bool on = [] {
             const char* env = std::getenv("LBPPC_FILL_MATCH");
-            return env && env[0] == '1';
+            return !(env && env[0] == '0');
         }();
         return on;
     }
@@ -679,7 +684,7 @@ private:
     // (SignalFlip, in order with the draws); read from the presenter too.
     std::atomic<u64> frame_epoch = 1;
     ImageId last_masked_image{}; ///< lbp3 F82: target of the last applied masked fill
-    /// LBP3_DEFER_RT_REFRESH=0 turns the deferral of mid-frame CPU reuploads off.
+    /// LBP3_DEFER_RT_REFRESH=1 turns the deferral of mid-frame reuploads on (LBPPC default off, M-R4).
     const bool defer_rt_refresh;
     const bool deferred_readbacks = [] {
         const char* value = std::getenv("LBP3_DEFERRED_READBACK");

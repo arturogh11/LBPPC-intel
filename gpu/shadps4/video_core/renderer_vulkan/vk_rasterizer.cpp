@@ -4419,7 +4419,7 @@ bool Rasterizer::IsComputeImageCopy(const Pipeline* pipeline) {
 bool Rasterizer::MatchComputeSurfaceFill(const Pipeline* pipeline, VAddr& out_address,
                                          u64& out_size, u32& out_mask, u32& out_value) {
     if (!pipeline->IsCompute() || !VideoCore::TextureCache::TheirFillMatch()) {
-        return false; // lbppc (merge G1): off unless LBPPC_FILL_MATCH=1 (A2)
+        return false; // lbppc (merge G1, M-R4): LBPPC_FILL_MATCH=0 turns their fill path off (A2)
     }
     const auto& cs_pgm = CsRegs();
     const auto& info = pipeline->GetStage(Shader::SwStage::Compute);
