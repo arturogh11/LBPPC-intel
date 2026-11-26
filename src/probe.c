@@ -1526,6 +1526,45 @@ static void spu_nan_guard_install(void) {
     memset(image+SITE+5,0x90,sizeof(original)-5);
     printf("SPU NaN guard: on (stub at %p)\n",(void *)s);
 }
+/* lbppc test (#43 E7): spu.prx's wind decode (0xc7c0) reads the GPU's 64x32x16 wind field as signed bytes times
+ * 1/60 into three float grids, and skips a texel whose x, y, z bytes are all 0 (je at 0xc7ca), leaving that grid
+ * cell as it was. LBPPC_WIND_ZERO_STORES=1 removes the skip, so a zero texel stores 0 (no wind) there. */
+static void wind_zero_stores_install(void) {
+    const char *spec=getenv("LBPPC_WIND_ZERO_STORES");
+    if (!spec || spec[0]!='1') return;
+    enum { SITE=0x16cc7c3 };
+    static const unsigned char original[]={0x41,0xf7,0xc6,0xff,0xff,0xff,0x00, 0x74,0x42};
+    if (memcmp(image+SITE,original,sizeof(original))) { fprintf(stderr,"Wind zero stores: unexpected game code, not applied\n"); return; }
+    image[SITE+7]=0x66; image[SITE+8]=0x90; /* je -> 2-byte nop */
+    printf("Wind zero stores: on\n");
+}
+/* lbppc test (#43, A6): the fluid force job's constant term a (spu.prx +0xc090: cell += a + b*T) is built by the
+ * game at 0x933389 as (the sim's field +0, -15.0) times its step argument (0.0083333): -0.125. LBPPC_FLUID_A_ZERO=1
+ * makes that multiply a zero (vxorps), so the job adds only b*T: shows whether this term is the particles' drift. */
+static void fluid_a_zero_install(void) {
+    /* LBPPC_FLUID_A=<float> (#43 A7 forcing test): a is that value instead. The multiply and its store to the
+     * local (vmulss xmm0,xmm0,[rbx]; vmovss [rbp-0xc],xmm0; 9 bytes) become mov dword [rbp-0xc],imm32 and a
+     * 2-byte nop; the call below reloads xmm0 from that local. */
+    const char *force=getenv("LBPPC_FLUID_A");
+    if (force && *force) {
+        enum { AT=0x933389 };
+        static const unsigned char before[]={0xc5,0xfa,0x59,0x03, 0xc5,0xfa,0x11,0x45,0xf4};
+        if (memcmp(image+AT,before,sizeof(before))) { fprintf(stderr,"Fluid a: unexpected game code, not applied\n"); return; }
+        const float a=strtof(force,NULL);
+        unsigned char patch[9]={0xc7,0x45,0xf4,0,0,0,0, 0x66,0x90};
+        memcpy(patch+3,&a,4);
+        memcpy(image+AT,patch,sizeof(patch));
+        printf("Fluid a: %g\n",(double)a);
+        return;
+    }
+    const char *spec=getenv("LBPPC_FLUID_A_ZERO");
+    if (!spec || spec[0]!='1') return;
+    enum { SITE=0x933389 };
+    static const unsigned char original[]={0xc5,0xfa,0x59,0x03}, zero[]={0xc5,0xf8,0x57,0xc0};
+    if (memcmp(image+SITE,original,sizeof(original))) { fprintf(stderr,"Fluid a zero: unexpected game code, not applied\n"); return; }
+    memcpy(image+SITE,zero,sizeof(zero));
+    printf("Fluid a zero: on\n");
+}
 static void guards_install(void) {
     spu_nan_guard_install();
     wind_zero_stores_install();

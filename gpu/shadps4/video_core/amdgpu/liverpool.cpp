@@ -26,6 +26,7 @@
 #include "core/memory.h"
 #include "core/platform.h"
 #include "video_core/amdgpu/liverpool.h"
+#include "video_core/buffer_cache/lbppc_drawpos.h"
 #include "lbp3_write_log.h"
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/renderdoc.h"
@@ -487,6 +488,9 @@ void RunDmaData(Vulkan::Rasterizer& rasterizer, const u8* data) {
 }
 
 void SignalFlip(Vulkan::Rasterizer& rasterizer, const u8*) {
+    if (LbppcDrawPos::Enabled()) {
+        LbppcDrawPos::FlipB();
+    }
     // sgdc3 6f4b3cd: the texture cache frame epoch advances on flips patched into the command
     // stream, in order with the draws (this runs on the draw recording thread when in use).
     rasterizer.OnGuestFlip();

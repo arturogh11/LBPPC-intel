@@ -588,6 +588,28 @@ int main(void) {
     SDL_UpdateJoysticks();
     SDL_UpdateGamepads();
     assert(pad_read_state(1,&data)==0 && data.touch_count==1 && data.touches[0].x==480);
+    /* #71 (climbing teleport): a controller stick held still reads the same at every read, however close together or
+     * far apart the game's reads are (2-3 a frame, irregular), and the first read after it is let go is centred: no
+     * held or replayed deflection that could move Sackboy further after release. */
+    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,20000));
+    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTY,-12000));
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
+    {
+        static const int gaps_us[]={0,300,16000,1000,0,33000,200,8000};
+        PadData first;
+        assert(pad_read_state(1,&first)==0 && first.left_x>128 && first.left_y<128);
+        for (int i=0;i<40;++i) {
+            if (gaps_us[i%8]) usleep(gaps_us[i%8]);
+            assert(pad_read_state(1,&data)==0 && data.left_x==first.left_x && data.left_y==first.left_y);
+        }
+    }
+    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,0));
+    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTY,0));
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
+    assert(pad_read_state(1,&data)==0 && data.left_x==128 && data.left_y==128);
+    puts("PASS: #71 controller stick: same value at every read, centred on the first read after release");
 
     /* Local player 2 (LBPPC_LOCAL_PLAYERS=2): its own handle; no controller of its own yet (player 1 has the one). */
     assert(pad_open(2,0,0,NULL)==2 && pad_open(2,0,0,NULL)==ERR_ALREADY_OPENED && pad_open(3,0,0,NULL)==ERR_INVALID_ARG);

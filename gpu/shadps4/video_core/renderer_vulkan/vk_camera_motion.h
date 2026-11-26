@@ -133,7 +133,8 @@ public:
     [[nodiscard]] std::array<std::array<float, 4>, 3> TaaDepthParameters() const noexcept;
 
     /// Records the motion vector pass (both modes): `depth_view` (depth aspect, General layout) into
-    /// `motion_view` (RG16F storage, General), pixels, previous minus current.
+    /// `motion_view` (RG16F storage, General), pixels, previous minus current; with `normalized`
+    /// divided by the size (screen fractions, for DLSS Frame Generation).
     void RecordMotion(vk::CommandBuffer cmdbuf, vk::ImageView depth_view, vk::ImageView motion_view,
                       u32 width, u32 height, bool normalized = false);
 

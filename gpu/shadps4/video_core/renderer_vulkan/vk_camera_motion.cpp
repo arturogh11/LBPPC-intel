@@ -474,7 +474,10 @@ vk::Image CameraMotion::ObjectMotionImage(u32 width, u32 height) const noexcept 
 }
 
 void CameraMotion::RecordMotion(vk::CommandBuffer cmdbuf, vk::ImageView depth_view,
-                                vk::ImageView motion_view, u32 width, u32 height) {
+                                vk::ImageView motion_view, u32 width, u32 height,
+                                bool normalized) {
+    // merge (M-R3): `normalized` (beta 4, DLSS Frame Generation) is only honoured by our camera
+    // path below; their scene-profile path (vp_mode, LBPPC_LBP_CAMERA=0 only) writes pixels.
     if (vp_mode) {
         // previous clip = previous VP * inverse(current VP) * current clip.
         Mat4 inverse{};
