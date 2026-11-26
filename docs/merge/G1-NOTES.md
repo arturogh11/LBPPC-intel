@@ -276,6 +276,88 @@ Logs: out/runs/m-r2-*.log, batches r2a-r2i.
 **Open:** pipeline cache entries written by earlier merge builds may hold geometry modules with the doubled interface
 (fresh caches were used here); 08743 is shared with beta4 (separate look).
 
+## M-R3 (2026-11-26): the merge re-based on 0.1.6-beta4 (`399ff60`), worktree LBPPC-merge-b4
+
+Worktree `LBPPC-merge-b4`, branch `merge-lbp3pc-b4` from `399ff60` (60 commits after `5d76962`). Source: the
+LBPPC-merge working tree as it stood after M-R2 (fresh `git diff --binary HEAD`, so the M-R2 fixes are in; the
+11-25 safety patch predates them) applied with `git apply --3way`, plus its 94 untracked files
+(`gpu_fault_report.txt` at its root left out: a fault report, kept in out/runs there). Submodule contents copied
+from LBPPC-support without git metadata (same commits). LBPPC-merge and LBPPC-support were only read.
+
+**Conflicts (10 files with markers; 169 others merged clean) and choices.** "b4" = beta 4, "merge" = the merge tree.
+
+| File | Choice |
+|---|---|
+| `amdgpu/liverpool.cpp` | both: b4's `lbppc_drawpos.h` include + `LbppcDrawPos::FlipB()`, then their `rasterizer.OnGuestFlip()` (sgdc3 6f4b3cd); `lbp3_write_log.h` (forwards to bbport_write_log) |
+| `cache_storage.cpp` | b4: `WriteBlob` / `WriteFileAtomic` / `Submit`, writer lock, `SavePair` order. Their rename-into-place `WriteVector` is the same fix, b4's also refuses non-writers and pairs code with metadata. Their `ListBlobs`, `ConcurrentReads`, `ForEachBlob(stop)` (merged clean) kept |
+| `vk_camera_motion.h/.cpp` | both: b4's `normalized` parameter (DLSS FG vectors in screen fractions, mode bit 2) on our camera path; their scene-profile path (`vp_mode`, only with `LBPPC_LBP_CAMERA=0`) unchanged, it writes pixels (noted in the code) |
+| `vk_rasterizer.cpp` (6 regions) | both everywhere: b4's #43 diagnostics (`LBPPC_VOLUME_READERS`, `LBPPC_BUFFER_RANGE`, `LBPPC_VOLUME_DRAW_LOG/DUMP`, `LBPPC_PASS_LOG`, gas readback bindings) beside their `DREC_MARK`s, F80 fill HLE / F81 masked fill / F111 THUMBWAIT and `src_access` bindings. The gas sample is taken right before their `BindResources` (after the fill match); a failed bind ends both. Build fixes: the pass log's "ui" field dropped (their rasterizer has no `ui_pass`), the volume draw log prints the attribute's list index (their `VertexAttribute` has no `semantic`) |
+| `texture_cache.cpp` | `<mutex>` include (theirs) |
+| `src/probe.c` | b4's `LBPPC_WIND_ZERO_STORES` / `LBPPC_FLUID_A(_ZERO)` test switches kept in `guards_install`; `anim_step_install` stays removed (X1, E10) |
+| `launcher/lang/strings.json` | both (b4's Google Drive split-zip text, then the 12 save-backup texts) |
+| `tests/test_pad.c` | both (b4's #71 stick test, then local player 2) |
+| `tests/test_probe_stubs.c` | merge's comment (same stubs) |
+| `tests/test_gpu_runtime_stubs.cpp` (merged clean, did not build) | both sides added `lbppc_watch_set` / `lbppc_read_trap_set`: one copy kept |
+
+Checked by hand among the clean merges: M-R1/M-R2 fixes all present (`DeferOperation(std::move(erase))`,
+`uniformAndStorageBuffer16BitAccess`, vertex-stage-only fetch data, single `gl_InvocationID`); b4's flip timing
+(`LBPPC_FLIP_NOW`, on), present timing, `LbppcDrawPos` hooks (liverpool, buffer cache, video_out, presenter,
+swapchain) and #91 sign-in fallback are in.
+
+**Shader cache.** The merge kept LBPPC's pipeline cache subsystem (G1 item 3), so b4's integrity work (BLPSPVH1
+code-hash trailer, `ChoosePermIndex` collision fix, `SavePair` order, writer lock, cache_pairing / cache_integrity)
+applies unchanged; nothing of their binary cache is wired. Versions bumped to ShaderBinary 22, ShaderMeta 11,
+PipelineKey 9 (above G1's 21 / 10 / 8 and 0.1.6's), so every cache of the beta-2-based merge builds (doubled
+`gl_InvocationID`, empty vertex fetch data) and of 0.1.6 is rebuilt once. Shader build of this tree:
+`33e771ef525914a7` (beta 4: `30c2a41118fe66a7`), which clears an old cache folder on its own too. Warm start:
+"649 of 649 pipelines preloaded", no refused pairs.
+
+**Build and tests.** `out/` build (clang, RelWithDebInfo, ninja -j4): game rc 0, 0 errors. C++ tests 37 of 40 pass;
+failing: fg401-bridge-test, fg401-stress-test, shared-graphics-overlay-test ("FSR 4.1 Settings"), all known and
+unrelated. fsr-driver-test passes (fixtures given). mp3, videodec, env-compat tests pass. Python tests 7 of 8 pass;
+test_launcher_input.py "mouse settings survive writing and reading" fails (known). Tests run from PowerShell with a
+real TEMP (`& exe *> log` there reports exit 0 for failing exes: use Start-Process exit codes).
+
+**Launches** (batch `out/runs/m3a.batch`, tools `out/tools/` = M-R1's with paths to this tree, lsum.py also prints
+the latency median; each run after 5 min idle, no LBPPC process; RTX 4090 unless said; 1080p 30 fps; numbers only).
+Beta 4 numbers are M-R1's s-* runs of 2026-11-25 (same route, same PC; support tree not launched again, it is
+read-only).
+
+| Run | Merge on b4 (M-R3) | M-R1 merge (on beta 2) | Beta 4 |
+|---|---|---|---|
+| R1a podmovie, warm (m3-r1a, m3-r1a2) | p99 36.1 / 35.7 ms; pacing stddev 0.81 / 0.80 ms; latency median 13.1 / 11.2 ms; FPS 30.0 | p99 37.9; stddev 1.8-2.0; latency 14.3 (15-19 by the tail lines) | p99 35.1-35.3; stddev 0.9-1.0; latency 10.1-10.6 |
+| R1c podmovie, cold cache (m3-r1c) | p99 36.6, stddev 1.10, latency 12.5; slow frames 57; seconds with skipped draws 8 | 101 slow frames; 22 s skipped | 55 slow frames; 8 s skipped |
+| manor (m3-r1a-mn) | p99 35.6, stddev 0.95, latency 15.1; map-manor distance 31.4 | p99 37.9, stddev 1.99, latency 17.3; 31.4 | p99 35.3, stddev 0.80, latency 11.0; 23.6 |
+| picture, pod / map (movie) | 9.8-9.9 / 19.0 | 10 / 19 | 0.5-1.1 / 1.8-1.9 |
+| validation 1.4.363 (m3-val) | only `RuntimeSpirv-OpEntryPoint-08743` x4 (+ the settings notice); 07939 / 06332 / 08740 / 08737 0 | 08743 x4 after M-R2 | 08743 on the iGPU too |
+| Radeon iGPU `BB_GPU_ID=1`, podmovie, fresh cache (m3-i1g) | 263 s, no exit, no device loss; FPS 17.1; p99 61.8; stddev 0.42; latency 117 ms; "textures in shared system memory" + "Object motion: off" lines; pod step "not reached" only by the picture distance 10.7 (MATCH=0, as M-R2) | M-R2: 263 s, 17.0-17.5 FPS, p99 62-63 | 15.7 FPS, p99 67.4 (118 s run) |
+| A2 arm 2 `LBPPC_FILL_MATCH=1` (m3-a2fill) | FAIL as in M-R1: the map never opens (map-movie distance 48.2, the screen stays at the pod, jump 1.4-3.6); pod distance 6.5 with it (9.8 without); orange 1.6 % | same failure | - |
+
+Every run: Image sync lines as beta 4 (6 / 5), VRAM budget line once, no Run out of space / PM4 dropped / device
+lost / out-of-device-memory. Exit 1 = the driver's taskkill at the end of the route.
+
+**Reading.** Re-basing fixed the pacing and most of the latency gap: M-R1's 37.9 ms p99 / 2.0 ms stddev came from
+beta 2's flip handling; beta 4's `LBPPC_FLIP_NOW` brings the merge to beta 4's numbers (p99 within 1-2 %, stddev
+equal). Latency is still about 1-3 ms above beta 4 (11-13 vs 10.1-10.6). The picture difference (pod ~10, map 19,
+manor map 31 vs 24) is unchanged by the re-base: it is in the merged renderer, not in beta 2 vs beta 4. Open as
+before: the picture difference (corners, bottom row, centre), fill match on the map route, 08743.
+
+**Commits** (Ethan approved local commits on this branch on 2026-11-26; nothing pushed):
+
+| Commit | Author | What |
+|---|---|---|
+| `da06a3f` | sethlikepie (+ Co-authored-by EmreO33) | vendored renderer: gpu/shadps4, sirit, gpu/CMakeLists.txt (G1, G1b); conflicted regions as the merge tree had them, M-R1/M-R2 fixes and the cache bump left out (does not build alone) |
+| `ecf5ccd` | sethlikepie (+ EmreO33) | runtime, shim, scripts, launcher, tests, CI (M2, L2, L3, I1, G2, G4, S1, X1, P1) |
+| `c2665b0` | ethan | docs/merge, tools/merge, README credits |
+| `94e36cb` | ethan | conflict resolutions against beta 4 (the table above; texture_cache and test_probe_stubs needed no change: merge side) |
+| `805dca4` | ethan | M-R1 / M-R2 fixes (the four above) |
+| `6172bc7` | ethan | shader cache versions 22 / 11 / 9 (the tree builds and tests from here) |
+| (this one) | ethan | these M-R3 notes |
+
+Their identities: sethlikepie `<86757322+sethlikepie@users.noreply.github.com>` (author of their 07cc7e7);
+Emre_exe = `EmreO33 <274893088+EmreO33@users.noreply.github.com>` (the Co-authored-by line of their own 07cc7e7).
+Safety copy: `out/merge-b4-2026-11-26.patch` (`git diff --binary 399ff60 HEAD`).
+
 ## Left (G1 is NOT ready for R1)
 
 - (done in G1b) Decide and restore the base fixes of item 13.
