@@ -9,6 +9,8 @@
 
 namespace BbSettings {
 
+// Values are stored by lbppc.ini readers of older builds: never renumber. LittleBigPlanet 3 PC's XeSS (their
+// UpscalerXess = 6, our UpscalerFsr412) takes 7 here when step G3 brings its bridge (docs/merge/G1-NOTES.md).
 enum Upscaler : int { UpscalerOff = 0, UpscalerFsr3 = 1, UpscalerFsr4 = 2, UpscalerFsr411 = 3,
                       UpscalerTaa = 4, UpscalerDlss = 5, UpscalerFsr412 = 6, UpscalerCount };
 /// FSR 4 v07 or FSR 4.1.1: the same inputs, settings and placement in the frame.
@@ -113,6 +115,9 @@ struct Values {
                    ? fallback : selected;
     }
     std::atomic<int> frame_gen_multiplier{2};
+    /// lbp3 F113 (merge G3): DLSS model, NVSDK_NGX_DLSS_Hint_Render_Preset (5 E, 6 F, 10 J, 11 K, 12 L, 13 M);
+    /// 0 = the driver's choice (as before). lbppc.ini dlss_model; LBPPC_F113_DLSS_MODEL (a number or letter) overrides.
+    std::atomic<int> dlss_model{0};
     /// At most the frames the display shows between two of the game's (an uncapped game then
     /// gets fewer generated frames); off: the multiplier as chosen.
     std::atomic<bool> frame_gen_fit_display{false};
@@ -148,6 +153,11 @@ struct Values {
     /// Why this GPU runs without object motion vectors whatever the setting says (vk_object_motion.cpp:
     /// RX 6000 and older, under 6 GB of VRAM), nullptr when the setting decides.
     std::atomic<const char*> object_motion_unavailable{nullptr};
+    /// lbp3 (merge step G1; LittleBigPlanet 3 PC lbp3_settings.h): F105 the game's bloom (default on). Off: the
+    /// final composite reads a zeroed bloom image. Not in lbppc.ini yet (step G2).
+    std::atomic<bool> bloom{true};
+    /// lbp3: pipelines compiled on their async compiler (vk_async_compiler.h). Not in lbppc.ini yet (step G2).
+    std::atomic<bool> async_shaders{true};
 
     /// Startup settings for the explicit BB_RENDER_RES compatibility patch only.
     int startup_preset = NativeAA;
@@ -185,3 +195,6 @@ const char* UpscalerName(int upscaler);
 const char* FrameGenName(int frame_gen);
 
 } // namespace BbSettings
+
+// lbp3 (merge step G1): the vendored gpu/shadps4 from LittleBigPlanet 3 PC spells it Lbp3Settings.
+namespace Lbp3Settings = BbSettings;

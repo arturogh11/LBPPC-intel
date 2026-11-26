@@ -46,6 +46,7 @@ import game_setup  # noqa: E402
 import game_files  # noqa: E402
 import save_import  # noqa: E402
 import save_files  # noqa: E402
+import save_backup  # noqa: E402
 import log_privacy  # noqa: E402
 import discord_presence  # noqa: E402
 import updater  # noqa: E402
@@ -1265,6 +1266,103 @@ def zipfile_errors():
     return zipfile.BadZipFile
 
 
+class SaveBackupCard(BetaNotice):
+    """Restore a backup of a save file (scripts/save_backup.py: one is made before every start, the newest ten are
+    kept). The saves it replaces are backed up first. `name`: the save file; on_done(text) after a restore."""
+
+    W = 520
+
+    def __init__(self, launcher, name, on_done=None):
+        self.launcher, self.closing, self.on_closed, self.on_done = launcher, False, None, on_done
+        self.save_name = name
+        self.save_dir = save_files.folder(USER, name)
+        self.backups = save_backup.list_backups(self.save_dir)
+        card, self.field_y, self.status_y, self.buttons_y = self.draw()
+        scene = self.open_window(card)
+        shown = [self.label(b) for b in self.backups]
+        self.names = dict(zip(shown, self.backups))
+        self.choice = tk.StringVar(value=shown[0] if shown else '')
+        box = ttk.Combobox(self.window, textvariable=self.choice, values=shown, state='readonly', font=UI_FONT,
+                           style='Night.TCombobox')
+        box.bind('<<ComboboxSelected>>', lambda _e: self.disarm())
+        scene.widget(box, 30, self.field_y, self.W - 60, 30)
+        hint = (t('Restoring replaces the saves of this save file; they are backed up first, so it can be undone.')
+                if shown else t('No backups yet: one is made each time the game starts.'))
+        self.status = scene.create_text(30, self.status_y, text=hint, font=HINT_FONT, fill=MUTED, anchor='nw',
+                                        width=self.W - 60)
+        self.armed = False
+        self.go = Tab(scene, t('Restore'), self.confirm, self.W - 30, self.buttons_y, 'e', size=16)
+        self.go.set_enabled(bool(shown))
+        self.cancel = Tab(scene, t('Close'), self.close, self.go.cx - self.go.width / 2 - 16, self.buttons_y, 'e',
+                          size=15, fill=theme.GREY)
+        self.tabs = [self.go, self.cancel]
+        self.present()
+
+    @staticmethod
+    def label(name):
+        """20261009-180100 as 2026-10-09 18:01:00 (a -2 suffix kept)."""
+        m = re.fullmatch(r'(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)(-\d+)?', name)
+        return f'{m[1]}-{m[2]}-{m[3]} {m[4]}:{m[5]}:{m[6]}{m[7] or ""}' if m else name
+
+    def draw(self):
+        w, pad = self.W, 30
+        shown = t('Main') if self.save_name == save_files.MAIN else self.save_name
+        title = theme.text_image(t('Restore {name}', name=shown), 26, theme.hex_colour(theme.ORANGE), 'Bold',
+                                 outline=theme.CREAM)
+        title = theme.shadowed(title.rotate(1.5, resample=Image.BICUBIC, expand=True), 4, (0, 2))[0]
+        intro = theme.paragraph(t('Your saves are copied before every start. Choose the copy to go back to.'), 14,
+                                w - 2 * pad, TEXT, 'Regular')
+        label = theme.text_image(t('Backup'), 15, theme.hex_colour(theme.LIME), 'SemiBold')
+        y = 44
+        parts = [(title, pad - 10, y - 14)]
+        y += title.height - 14
+        parts.append((intro, pad, y))
+        y += intro.height + 16
+        parts.append((label, pad, y))
+        y += label.height + 8
+        field_y = y
+        status_y = field_y + 38
+        buttons_y = status_y + 52
+        card = theme.notice_card(w, buttons_y + 40, t('Save backups'))
+        for image, x, top in parts:
+            card.alpha_composite(image, (int(x), int(top)))
+        return card, field_y, status_y, buttons_y
+
+    def say(self, text, colour=MUTED):
+        self.scene.itemconfigure(self.status, text=text, fill=colour)
+
+    def disarm(self):
+        self.armed = False
+        self.say(t('Restoring replaces the saves of this save file; they are backed up first, so it can be undone.'))
+
+    def confirm(self):
+        """Restore asks once more: the first press arms it, the second restores."""
+        name = self.names.get(self.choice.get())
+        if not name:
+            return
+        if not self.armed:
+            self.armed = True
+            self.say(t('Press Restore again to go back to {when}.', when=self.label(name)), WARN)
+            return
+        try:
+            save_backup.restore(self.save_dir, name)
+        except (ValueError, OSError) as error:
+            self.say(t('The backup could not be restored: {error}', error=error), ERROR)
+            return
+        if self.on_done:
+            self.on_done(t('Saves restored from {when}', when=self.label(name)))
+        self.close()
+
+    def close(self, force=False):
+        if self.closing:
+            return
+        self.closing = True
+        for tab in self.tabs:
+            tab.forget()
+        self.window.grab_release()
+        self.animate(0, opening=False)
+
+
 class SaveFileCard(BetaNotice):
     """New save file, or Rename or delete one (scripts/save_files.py): a card over the dimmed launcher, as Setup.
     `current`: the save file to rename or delete; None makes a new one. on_done(name) after a change (Main when
@@ -1988,6 +2086,7 @@ class Launcher(tk.Tk):
             self.scene.tag_raise(tab.item)
 
     NEW_SAVE = N_('New save file...')
+    RESTORE_SAVE = N_('Restore a backup...')
 
     def fill_save_files(self):
         current = self.settings.get('save_file') or save_files.MAIN
@@ -1995,7 +2094,7 @@ class Launcher(tk.Tk):
         if current not in names:
             current = self.settings['save_file'] = save_files.MAIN
         shown = [t('Main') if n == save_files.MAIN else n for n in names]
-        self.save_box.configure(values=shown + [t(self.NEW_SAVE)])
+        self.save_box.configure(values=shown + [t(self.NEW_SAVE), t(self.RESTORE_SAVE)])
         self.save_names = dict(zip(shown, names))
         self.save_var.set(t('Main') if current == save_files.MAIN else current)
         if hasattr(self, 'save_edit'):
@@ -2004,10 +2103,17 @@ class Launcher(tk.Tk):
     def save_file_chosen(self):
         """A save file chosen, or New save file... from the same list (SaveFileCard)."""
         choice = self.save_var.get()
-        if self.process and (choice == t(self.NEW_SAVE) or
+        if self.process and (choice in (t(self.NEW_SAVE), t(self.RESTORE_SAVE)) or
                              self.save_names.get(choice) != self.settings.get('save_file')):
             self.set_state(t('Close the game before changing save files'), WARN)
             self.fill_save_files()
+            return
+        if choice == t(self.RESTORE_SAVE):
+            # Backups of the chosen save file (scripts/save_backup.py), made before every start.
+            self.fill_save_files()
+            if not getattr(self, 'card', None):
+                SaveBackupCard(self, self.settings.get('save_file') or save_files.MAIN,
+                               lambda text: self.set_state(text, GOOD))
             return
         if choice == t(self.NEW_SAVE):
             self.fill_save_files()  # the list shows the current one until the card makes another

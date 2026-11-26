@@ -980,6 +980,25 @@ uintptr_t runtime_file_resolve(const char *name) { return RUNTIME_LOOKUP(exports
 /* Host-side helpers for other modules (e.g. SaveData, Fios). */
 int64_t runtime_file_open(const char *p,int f,int m) { return do_open(p,f,m); }
 int64_t runtime_file_close(int fd) { return do_close(fd); }
+/* From LittleBigPlanet 3 PC (merge step S1; their Discord status): the file name of an open Bink movie (.bik, not the
+ * placeholder empty_video.bik), i.e. a movie is playing; 0 when none is open. */
+int runtime_file_open_movie(char *name, size_t size) {
+    int found=0;
+    pthread_mutex_lock(&lock);
+    for (int i=0;i<MAX_FILES && !found;++i) {
+        const File *f=&files[i];
+        if (!f->used) continue;
+        const size_t n=strlen(f->path);
+        if (n<4 || strcasecmp(f->path+n-4,".bik")) continue;
+        const char *base=f->path+n;
+        while (base>f->path && base[-1]!='/' && base[-1]!='\\') --base;
+        if (!strcasecmp(base,"empty_video.bik")) continue;
+        if (name && size) snprintf(name,size,"%s",base);
+        found=1;
+    }
+    pthread_mutex_unlock(&lock);
+    return found;
+}
 int64_t runtime_file_read(int fd,void *b,uint64_t n) { return do_read(fd,b,n); }
 int64_t runtime_file_pread(int fd,void *b,uint64_t n,int64_t o) { return do_pread(fd,b,n,o); }
 int64_t runtime_file_write(int fd,const void *b,uint64_t n) { return do_write(fd,b,n); }

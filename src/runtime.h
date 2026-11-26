@@ -66,6 +66,10 @@ uintptr_t runtime_kernel_resolve(const char *name);
 uintptr_t runtime_file_resolve(const char *name);
 uintptr_t runtime_services_resolve(const char *name);
 void runtime_file_report(void);
+/* LittleBigPlanet 3 PC's LBP3_* variable names (runtime_env_compat.c): applied before main, reported once. */
+void runtime_env_compat_apply(void);
+void runtime_env_compat_report(void);
+int runtime_env_compat_name(const char *suffix, char *out, size_t size, const char **reason);
 void runtime_file_configure(const char *app0, const char *user);
 void runtime_file_set_update(const char *update);
 int runtime_file_mount(const char *guest, const char *host);
@@ -88,6 +92,38 @@ void *runtime_low_map(size_t size, int prot);
 void runtime_memory_reserve(void);
 uintptr_t runtime_ajm_resolve(const char *name);
 void runtime_ajm_report(void);
+/* AjmDecMp3ParseFrame (guest layout). (From LittleBigPlanet 3 PC: runtime_mp3.c, runtime_videodec.c.) */
+typedef struct {
+    uint64_t frame_size;
+    uint32_t num_channels, samples_per_channel, bitrate, sample_rate, encoder_delay, num_frames, total_samples, ofl_type;
+} Mp3Frame;
+typedef struct Mp3Decoder Mp3Decoder;
+int runtime_mp3_parse(const unsigned char *data, uint32_t size, int parse_ofl, int layer3_only, Mp3Frame *frame);
+Mp3Decoder *runtime_mp3_open(void);
+void runtime_mp3_close(Mp3Decoder *decoder);
+void runtime_mp3_reset(Mp3Decoder *decoder);
+int runtime_mp3_decode(Mp3Decoder *decoder, const unsigned char *data, int size, float *pcm, int max_samples, int *channels);
+uintptr_t runtime_videodec_resolve(const char *name);
+/* From LittleBigPlanet 3 PC (merge step S1): */
+int runtime_memory_is_readable(uintptr_t address, uint64_t size);
+/* LBP3_60FPS: LittleBigPlanet 3 at 60 fps (runtime_lbp3_60fps.c); mode 0 by default: nothing installed. */
+void runtime_lbp3_60fps_install(unsigned char *image, uint64_t size);
+/* Where the player is, for the Discord status (runtime_lbp3_60fps.c; safe from any thread). */
+void runtime_lbp3_place(char *details, size_t details_size, char *state, size_t state_size);
+int runtime_lbp3_report_context(char *out, size_t size);
+const char *runtime_thread_name(void);
+/* LBP3_60FPS_PROBE: which memory the extra frame writes and who writes it (runtime_lbp3_probe.c). */
+void lbp3_probe_init(unsigned char *image, uint64_t size);
+int lbp3_probe_before_mid(void);
+void lbp3_probe_after_mid(void);
+void lbp3_probe_after_real(void);
+int runtime_file_open_movie(char *name, size_t size);
+/* Free camera input from the controllers (runtime_pad.c): axes lx, ly, rx, ry, l2, r2 (-1..1 / 0..1); 1 when read. */
+int runtime_pad_freecam_read(float axes[6], uint32_t *buttons);
+/* LBPPC_SAMPLE: thread samples and the flip watchdog (runtime_sampler.c, Windows; nothing elsewhere). */
+void runtime_sampler_start(const void *image, uint64_t size);
+/* Local players 2-4 logging in and out (runtime_services.c; runtime_pad.c calls it). */
+void runtime_user_login(int32_t user, int login);
 uintptr_t runtime_audio_resolve(const char *name);
 void runtime_audio_report(void);
 uintptr_t runtime_pad_resolve(const char *name);

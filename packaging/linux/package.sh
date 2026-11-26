@@ -105,6 +105,23 @@ find "$dest" -name __pycache__ -prune -exec rm -r {} +
 printf 'LBPPC_VERSION=%s\nBUILD=Linux AppImage\nSOURCE=%s\n' "$version" \
     "$(git rev-parse --short HEAD 2>/dev/null || echo unknown)$(git diff --quiet HEAD 2>/dev/null || echo ' (changed)')" \
     > "$dest/VERSION"
+# No path of the build PC in what ships (packaging/scan_local_paths.py, from LittleBigPlanet 3 PC): the repository
+# and the home folder, as ASCII/UTF-8 and UTF-16, in our binaries (LBPPC with its frozen modules unpacked) and our
+# text files. The bundled system libraries are third-party builds, not checked. __FILE__ is repo-relative
+# (-fmacro-prefix-map, gpu/CMakeLists.txt).
+mine=(--needle "$PWD/" --needle "$HOME/")
+binaries=("$dest/LBPPC" "$dest/bin/LBPPC-Game" "$dest/bin/gpu/libbbgpu.so" "$dest/bin/bb-gpu-capabilities")
+texts=()
+while IFS= read -r -d '' f; do texts+=("$f"); done < <(
+    find "$dest/run.py" "$dest/scripts" "$dest/tools" "$dest/docs" "$dest"/*.md "$dest"/*.ini "$dest/VERSION" \
+         -type f -print0 2>/dev/null)
+scan() { out/pyenv-linux/bin/python packaging/scan_local_paths.py "$@"; }
+if ! { scan "${mine[@]}" "${binaries[@]}" && scan "${mine[@]}" "${texts[@]}"; } > out/path-scan.txt; then
+    echo "The package holds paths of the build PC (out/path-scan.txt):" >&2
+    head -40 out/path-scan.txt >&2
+    exit 1
+fi
+grep '^Local paths:' out/path-scan.txt
 
 install -m755 packaging/linux/AppRun "$appdir/AppRun"
 cp packaging/linux/lbppc.desktop "$appdir/lbppc.desktop"

@@ -26,6 +26,7 @@ import log_privacy  # noqa: E402
 import game_files  # noqa: E402
 import game_setup  # noqa: E402
 import game_view  # noqa: E402
+import lbp3_compat  # noqa: E402  (LittleBigPlanet 3 PC's LBP3_* names)
 
 # title ID: the version LBPPC's patches are made for. The EU 1.28 (CUSA00063) has the US 1.28's very eboot.bin.
 SUPPORTED = {'CUSA00473': '01.28', 'CUSA00063': '01.28'}
@@ -264,6 +265,7 @@ def main(argv):
         sys.exit(__doc__)
     game = Path(argv[0]).resolve()
     argv = argv[:1] + list(argv[1:])
+    lbp3_compat.report_lbp3_environment()  # LBP3_X -> BB_X / LBPPC_X before anything reads them
     switches_line = load_test_switches()  # before the setup scripts: LBPPC_VOICE_* change what they write
     # The update in a folder of its own, as shadPS4 keeps it: --update <folder>, or the CUSA…-UPDATE / -patch folder
     # beside the game. Its files are read over the game's (scripts/game_view.py, the runtime's --update); the game
@@ -336,6 +338,15 @@ def main(argv):
     script('content_profile.py', game, '--out', OUT, *with_update)
     # Quit Game in the pause menu: the game files it changes are shown changed by the runtime (out/file_edits.bin).
     script('quit_menu.py', game, '--out', OUT, *with_update)
+    # A LittleBigPlanet 3 PC lbp3.ini beside lbppc.ini (their install's settings, copied here): its keys lbppc.ini lacks
+    # are added once (scripts/lbp3_ini_import.py; never overwriting ours).
+    if (DATA / 'lbp3.ini').is_file():
+        import lbp3_ini_import
+        try:
+            if added := lbp3_ini_import.import_ini(DATA / 'lbp3.ini', DATA / 'lbppc.ini'):
+                print(f'Settings: {len(added)} imported from lbp3.ini', flush=True)
+        except OSError as error:
+            print(f'Settings: lbp3.ini not imported: {error}', flush=True)
     env = dict(os.environ)
     # rcpps/rsqrtps/dpps computed exactly offline too (LBPPC_EXACT_MATH, probe.c), as online, on CPUs other than
     # AMD's: their approximations differ between CPU makers, and the game was made on the PS4's AMD one. On an Intel
@@ -344,6 +355,14 @@ def main(argv):
     cpu = f"{os.environ.get('PROCESSOR_IDENTIFIER', '')} {platform.processor()} {cpu_info().get('vendor_id', '')}"
     if 'AuthenticAMD' not in cpu and 'AMD' not in cpu.split():
         env.setdefault('LBPPC_EXACT_MATH', '1')
+    # Where link_modules.py put spu.prx (out/link.json): the 60 fps code from LittleBigPlanet 3 PC names spu.prx addresses
+    # of its own link order, made module-relative with this (runtime_lbp3_60fps.c SPUADDR, docs/merge/CLASH.md).
+    try:
+        for module in json.loads((OUT / 'link.json').read_text(encoding='utf-8')).get('modules', []):
+            if str(module.get('file', '')).endswith('/spu.prx'):
+                env.setdefault('LBPPC_SPU_PRX_BASE', str(module['base']))
+    except (OSError, ValueError, KeyError):
+        pass
     if (OUT / 'file_edits.bin').is_file():
         env.setdefault('LBPPC_FILE_EDITS', str(OUT / 'file_edits.bin'))
     # #35: the languages this copy has no voice recordings for (quit_menu.py) speak with the English voices, their
@@ -454,6 +473,15 @@ def main(argv):
                '--app0', str(game), *(('--update', str(update)) if update else ()), *system_args,
                '--user', str(user), '--timeout', '0', *argv[1:]]
     keep_previous_log()
+    # The saves in use (the launcher's save file, LBPPC_SAVE_DIR, else Main) are copied beside them before every start
+    # (scripts/save_backup.py, from LittleBigPlanet 3 PC; the launcher's Saves page restores one). A failed copy is
+    # logged and the game starts anyway.
+    try:
+        import save_backup
+        if made := save_backup.backup(Path(env.get('LBPPC_SAVE_DIR') or user / 'savedata')):
+            print(f'Saves backed up to {made}', flush=True)
+    except OSError as error:
+        print(f'Save backup failed, starting anyway: {error}', flush=True)
     # Players post their logs: every line loses the player's own details (IP addresses, names, the Windows user)
     # before it is written or shown (scripts/log_privacy.py).
     scrub = log_privacy.from_environment(env)

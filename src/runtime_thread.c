@@ -117,6 +117,9 @@ static GuestThread *new_thread(void) {
 static void publish(GuestThread *t) {
     pthread_mutex_lock(&lock); t->next=threads; threads=t; pthread_mutex_unlock(&lock);
 }
+/* The calling guest thread's name, "host" for others (from LittleBigPlanet 3 PC; its 60 fps probe uses it). Lock-free:
+ * safe in an exception handler. */
+const char *runtime_thread_name(void) { return current ? current->name : "host"; }
 const char *runtime_thread_name_of(unsigned long tid) {
     const char *name=NULL;
     pthread_mutex_lock(&lock);

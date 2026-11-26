@@ -5,6 +5,7 @@
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#expr); exit(1); } } while (0)
 int bbgpu_overlay_captures_input(void) { return 0; }
+void runtime_user_login(int32_t user, int login) { (void)user; (void)login; }
 void bbgpu_mouse_take(BbMouseInput *out) { memset(out,0,sizeof(*out)); }
 void bbgpu_input_configure(int mode,int32_t toggle,int32_t reload) { (void)mode;(void)toggle;(void)reload; }
 void bbgpu_mouse_camera_configure(int direct,float sensitivity) { (void)direct;(void)sensitivity; }

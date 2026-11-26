@@ -89,6 +89,9 @@ public:
     bool IsPipelineCacheArchived() { return false; }
     bool IsPipelineCacheEnabled() { static const auto value = Flag("BB_PIPELINE_CACHE", true); return value; }
     bool IsRcasEnabled() { static const auto value = Flag("BB_RCAS", true); return value; }
+    // lbp3 (merge G1, their texture cache): mid-frame CPU re-uploads of render targets deferred
+    // (LBP3_DEFER_RT_REFRESH / LBPPC_DEFER_RT_REFRESH=0 off; their default on).
+    bool IsDeferRtRefreshEnabled() { static const auto value = Flag("LBP3_DEFER_RT_REFRESH", true); return value; }
     // lbppc: linear GPU images copied back to guest memory, where the CPU reads them: LBP3's photos (640x360) and
     // its costume and level icons are drawn on the GPU and read by the CPU to encode as JPEG; without this they
     // came out black (#14, #29). On by default for images up to 1280x720 (larger linear targets would cost

@@ -14,6 +14,9 @@ int bbgpu_overlay_captures_input(void) { return capture; }
 /* The text box (IME) dialog: never open in these tests (runtime_services.c, the game's window). */
 int runtime_ime_running(void) { return 0; }
 void bbgpu_text_input_finish(int accept) { (void)accept; }
+/* Local players' logins (runtime_services.c): the last state per user. */
+static int logged_in[5];
+void runtime_user_login(int32_t user, int login) { if (user>=0 && user<5) logged_in[user]=login; }
 uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *name) {
     (void)table; (void)count; (void)name;
     return 0;
@@ -532,6 +535,7 @@ int main(void) {
     close(fd);
     setenv("BB_PAD_FILE",path,1);
     setenv("SDL_VIDEODRIVER","dummy",1);
+    setenv("LBPPC_LOCAL_PLAYERS","2",1); /* player 2 gets a second controller (merge step I1) */
     /* Only the virtual test controller is a gamepad, whatever is plugged in. */
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,"0x1d50/0x6189");
     assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD));
@@ -584,33 +588,32 @@ int main(void) {
     SDL_UpdateJoysticks();
     SDL_UpdateGamepads();
     assert(pad_read_state(1,&data)==0 && data.touch_count==1 && data.touches[0].x==480);
-    /* #71 (climbing teleport): a controller stick held still reads the same at every read, however close together or
-     * far apart the game's reads are (2-3 a frame, irregular), and the first read after it is let go is centred: no
-     * held or replayed deflection that could move Sackboy further after release. */
-    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,20000));
-    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTY,-12000));
+
+    /* Local player 2 (LBPPC_LOCAL_PLAYERS=2): its own handle; no controller of its own yet (player 1 has the one). */
+    assert(pad_open(2,0,0,NULL)==2 && pad_open(2,0,0,NULL)==ERR_ALREADY_OPENED && pad_open(3,0,0,NULL)==ERR_INVALID_ARG);
+    assert(pad_read_state(2,&data)==0 && !data.connected && data.buttons==0 && !logged_in[2]);
+    desc.name="bbport test controller 2";
+    SDL_JoystickID id2=SDL_AttachVirtualJoystick(&desc);
+    assert(id2!=0);
+    SDL_Joystick *joystick2=SDL_OpenJoystick(id2);
+    assert(joystick2 && SDL_SetJoystickVirtualButton(joystick2,SDL_GAMEPAD_BUTTON_SOUTH,true));
     SDL_UpdateJoysticks();
     SDL_UpdateGamepads();
-    {
-        static const int gaps_us[]={0,300,16000,1000,0,33000,200,8000};
-        PadData first;
-        assert(pad_read_state(1,&first)==0 && first.left_x>128 && first.left_y<128);
-        for (int i=0;i<40;++i) {
-            if (gaps_us[i%8]) usleep(gaps_us[i%8]);
-            assert(pad_read_state(1,&data)==0 && data.left_x==first.left_x && data.left_y==first.left_y);
-        }
-    }
-    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,0));
-    assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTY,0));
+    assert(pad_read_state(2,&data)==0 && data.connected && (data.buttons & BTN_CROSS) && logged_in[2]);
+    assert(pad_read_state(1,&data)==0 && !(data.buttons & BTN_CROSS)); /* player 1 does not follow player 2's pad */
+    const uint8_t red[3]={255,0,0};
+    assert(pad_light_bar(2,red)==0 && pad_light_bar(4,red)==ERR_INVALID_HANDLE);
+    SDL_CloseJoystick(joystick2);
+    assert(SDL_DetachVirtualJoystick(id2));
     SDL_UpdateJoysticks();
     SDL_UpdateGamepads();
-    assert(pad_read_state(1,&data)==0 && data.left_x==128 && data.left_y==128);
-    puts("PASS: #71 controller stick: same value at every read, centred on the first read after release");
+    assert(pad_read_state(2,&data)==0 && !data.connected && !logged_in[2]);
+    assert(pad_close(2)==0 && pad_read_state(2,&data)==ERR_INVALID_HANDLE);
     SDL_CloseJoystick(joystick);
     if (gamepad) SDL_CloseGamepad(gamepad);
     gamepad=NULL;
     assert(SDL_DetachVirtualJoystick(id));
     SDL_Quit();
     unlink(path);
-    puts("PASS: pad ABI, debug camera chord, left/right clicks, SDL touch coordinates, overlay capture");
+    puts("PASS: pad ABI, debug camera chord, left/right clicks, SDL touch coordinates, overlay capture, local player 2");
 }

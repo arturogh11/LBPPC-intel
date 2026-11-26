@@ -117,4 +117,12 @@ if [[ ${1:-} == --test ]]; then
     out/jpeg-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -Isrc tests/test_mouse_touch.c src/runtime_mouse_touch.c -lm -o out/mouse-touch-test
     out/mouse-touch-test
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_env_compat.c src/runtime_env_compat.c -o out/env-compat-test
+    out/env-compat-test
+    # MP3 in Ajm and libSceVideodec (from LittleBigPlanet 3 PC, merge step L3): FFmpeg decodes both.
+    read -r -a ffmpeg <<< "$(pkg-config --cflags --libs libavcodec libavutil libswscale)"
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${includes[@]}" -I. -Isrc tests/test_mp3.c src/runtime_mp3.c out/libatrac9.a "${ffmpeg[@]}" -lm "${libraries[@]}" -o out/mp3-test
+    out/mp3-test tests/data/sine.mp3
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${includes[@]}" -I. -Isrc tests/test_videodec.c "${ffmpeg[@]}" "${libraries[@]}" -o out/videodec-test
+    out/videodec-test tests/data/tiny.h264
 fi

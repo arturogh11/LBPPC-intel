@@ -46,14 +46,36 @@ static int next_id=1;
 static int new_id(void) { pthread_mutex_lock(&lock); int id=next_id++; pthread_mutex_unlock(&lock); return id; }
 static void note(const char *what) { printf("Runtime: %s\n",what); }
 
-/* ---- UserService ---- */
-static int login_event_pending=1;
+/* ---- UserService ----
+ * User 1 is logged in from the start. Local players 2-4 (LBPPC_LOCAL_PLAYERS, runtime_pad.c) log in when a controller
+ * is given to them and out when it goes (runtime_user_login), which queues LOGIN / LOGOUT events like shadPS4's user
+ * manager. (The local players are from LittleBigPlanet 3 PC, merge step I1.) */
+#define MAX_LOCAL_USERS 4
+static int logged_in_mask=1; /* bit n-1: user n */
+static int32_t user_events[16][2]={{0,USER_ID}}; /* {type 0 LOGIN / 1 LOGOUT, user} */
+static int user_event_head, user_event_tail=1;
+void runtime_user_login(int32_t user, int login) {
+    if (user<2 || user>MAX_LOCAL_USERS) return;
+    pthread_mutex_lock(&lock);
+    const int bit=1<<(user-1);
+    if (!!(logged_in_mask&bit)!=!!login && (user_event_tail+1)%16!=user_event_head) {
+        logged_in_mask=login ? logged_in_mask|bit : logged_in_mask&~bit;
+        user_events[user_event_tail][0]=login ? 0 : 1; user_events[user_event_tail][1]=user;
+        user_event_tail=(user_event_tail+1)%16;
+    }
+    pthread_mutex_unlock(&lock);
+}
 static ABI int32_t user_initialize(const void *params) { (void)params; note("UserService initialized (user 1 logged in)"); return 0; }
 static ABI int32_t user_terminate(void) { return 0; }
 static ABI int32_t user_initial(int32_t *id) { if (!id) return USER_INVALID_ARGUMENT; *id=USER_ID; return 0; }
 static ABI int32_t user_list(int32_t *ids) {
     if (!ids) return USER_INVALID_ARGUMENT;
-    ids[0]=USER_ID; ids[1]=ids[2]=ids[3]=-1; return 0;
+    pthread_mutex_lock(&lock);
+    int n=0;
+    for (int u=1;u<=MAX_LOCAL_USERS;++u) if (logged_in_mask & 1<<(u-1)) ids[n++]=u;
+    pthread_mutex_unlock(&lock);
+    while (n<4) ids[n++]=-1;
+    return 0;
 }
 /* The player's name: the launcher's (BB_USER_NAME, the online name), else the shadNet account's. */
 static const char *player_name(void) {
@@ -63,18 +85,29 @@ static const char *player_name(void) {
     return name && *name ? name : "Player";
 }
 static ABI int32_t user_name(int32_t id,char *name,uint64_t size) {
-    if (id!=USER_ID || !name) return USER_INVALID_ARGUMENT;
+    if (id<1 || id>MAX_LOCAL_USERS || !name) return USER_INVALID_ARGUMENT;
     const char *value=player_name();
+    char guest[96];
+    if (id!=USER_ID) { /* LBPPC_USER_NAME_<n>, else "<name> (n)" like a PS4 guest */
+        char key[32]; snprintf(key,sizeof(key),"LBPPC_USER_NAME_%d",(int)id);
+        const char *own=getenv(key);
+        if (own && *own) value=own;
+        else { snprintf(guest,sizeof(guest),"%s (%d)",value,(int)id); value=guest; }
+    }
     if (strlen(value)+1>size) return (int32_t)0x8096000a; /* BUFFER_TOO_SHORT */
     strcpy(name,value); return 0;
 }
 static ABI int32_t user_event(int32_t *event) {
     if (!event) return USER_INVALID_ARGUMENT;
     pthread_mutex_lock(&lock);
-    int pending=login_event_pending; login_event_pending=0;
+    const int pending=user_event_head!=user_event_tail;
+    if (pending) {
+        event[0]=user_events[user_event_head][0]; event[1]=user_events[user_event_head][1];
+        user_event_head=(user_event_head+1)%16;
+    }
     pthread_mutex_unlock(&lock);
     if (!pending) return USER_NO_EVENT;
-    event[0]=0; event[1]=USER_ID; /* LOGIN */
+    if (event[1]!=USER_ID) printf("Runtime: UserService event %s user %d\n",event[0] ? "LOGOUT" : "LOGIN",(int)event[1]);
     return 0;
 }
 

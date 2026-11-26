@@ -477,5 +477,16 @@
  "{count} named with other capital letters",
  "Rename them as the game names them, or extract with a tool that keeps the names.",
  "Extract the game and the 1.28 update again.",
- "No eboot.bin in this folder. \"{name}\" is one part of a download that Google Drive split into several zip files: extract all the parts into the same folder, then choose the folder with eboot.bin inside."
+ "Restore a backup...",
+ "Restoring replaces the saves of this save file; they are backed up first, so it can be undone.",
+ "No backups yet: one is made each time the game starts.",
+ "Restore",
+ "Close",
+ "Restore {name}",
+ "Your saves are copied before every start. Choose the copy to go back to.",
+ "Backup",
+ "Save backups",
+ "Press Restore again to go back to {when}.",
+ "Saves restored from {when}",
+ "The backup could not be restored: {error}"
 ]

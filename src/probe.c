@@ -355,10 +355,10 @@ static int fptrap_report(EXCEPTION_POINTERS *info) {
     static uintptr_t sites[1024]; static unsigned hits[1024]; static unsigned char learnt[1024]; static long nsites;
     CONTEXT *c=info->ContextRecord;
     uintptr_t rip=(uintptr_t)c->Rip;
-    /* With LBPPC_UNCAP_TRIGGER: sites trapping before the game goes to 60 FPS are learnt silently; after it,
-       only new ones print, with the guest return addresses on the stack. */
+    /* Sites are learnt silently while lbppc_nan_armed is 0 and LBPPC_FPTRAP_LEARN=1 (it was LBPPC_UNCAP_TRIGGER's
+       30 FPS phase, removed in merge step X1); else every new one prints, with the guest return addresses. */
     extern volatile int lbppc_nan_armed;
-    const int learning=getenv("LBPPC_UNCAP_TRIGGER") && !lbppc_nan_armed;
+    const int learning=getenv("LBPPC_FPTRAP_LEARN") && !lbppc_nan_armed;
     long i;
     for (i=0;i<nsites && sites[i]!=rip;++i) {}
     if (i==nsites && nsites<1024) { sites[i]=rip; nsites=i+1; hits[i]=0; learnt[i]=(unsigned char)learning; }
@@ -1241,6 +1241,29 @@ static void render_res_install(void) {
         if (targets[i].w<1920) { if (tw<targets[i].w) tw=targets[i].w; if (th<targets[i].h) th=targets[i].h; }
         memcpy(image+targets[i].w_at,&tw,4); memcpy(image+targets[i].h_at,&th,4);
     }
+    /* lbppc (merge step G4, launch A5): LittleBigPlanet 3 PC's render-size patch (patches/LittleBigPlanet3.xml) also
+       scales five row pitches (1920*4, "Scale=w") beside targets above, and grows the Garlic (GPU) heap the video setup
+       makes (0x6a200000 at 1080p, +320 MiB per extra 1920x1080 of pixels, "heap:320"). LBPPC_RENDER_RES_EXTRA=1 adds
+       them (all checked against the 1080p bytes first, else none); off by default until A5 compares. */
+    const char *extra=getenv("LBPPC_RENDER_RES_EXTRA");
+    if (extra && extra[0]=='1') {
+        static const uint32_t pitches[]={0x42713c,0x427153,0x424c68,0x424d41,0x424d47};
+        int ok=1;
+        for (size_t i=0;i<sizeof(pitches)/sizeof(*pitches);++i) {
+            uint32_t v; memcpy(&v,image+pitches[i],4);
+            if (v!=0x1e00) ok=0;
+        }
+        uint32_t heap; memcpy(&heap,image+0x5bf56,4);
+        if (heap!=0x6a200000) ok=0;
+        if (!ok) fprintf(stderr,"LBPPC_RENDER_RES_EXTRA: unexpected game code, not applied\n");
+        else {
+            for (size_t i=0;i<sizeof(pitches)/sizeof(*pitches);++i) memcpy(image+pitches[i],&pitch,4);
+            const double more=area>1.0 ? area-1.0 : 0.0;
+            const uint64_t grown_heap=0x6a200000ull+(uint64_t)(more*320.0)*0x100000ull;
+            if (grown_heap<=0xffffffffull) { heap=(uint32_t)grown_heap; memcpy(image+0x5bf56,&heap,4); }
+            printf("Runtime: render size extras (their patch): 5 row pitches, GPU heap %u MiB\n",heap>>20);
+        }
+    }
     printf("Runtime: rendering at %ux%u (aspect %.3f)\n",w,h,aspect);
 }
 /* lbppc: with a custom server (LBPPC_SERVER), the key LBP3 signs its requests and checks the server's replies with
@@ -1401,9 +1424,7 @@ static unsigned char *near_image_alloc(void) {
     if (stub_memory_sealed) fputs("Patches: code memory allocated after it was made read-only (left writable)\n",stderr);
     return p;
 }
-static void stub_keep_writable(const unsigned char *p) {
-    for (int i=0;i<stub_block_count;++i) if (stub_blocks[i]==p) stub_block_writable[i]=1;
-}
+/* (stub_keep_writable went with LBPPC_SIM_DIVIDE, merge step X1; stub_block_writable stays for a stub that needs it.) */
 static void stub_memory_seal(void) {
     int sealed=0, kept=0;
     for (int i=0;i<stub_block_count;++i) {
@@ -1455,31 +1476,8 @@ static unsigned char *near_image_alloc_raw(void) {
     if (!p) { stub_alloc_step="every search outside the pool"; stub_alloc_error=GetLastError(); }
     return p;
 }
-/* lbppc: LBPPC_SIM_DIVIDE=n: LBP3's main loop calls the world update (one simulation step, 0x254450) at 0xb2aa
- * once a frame. With n, a stub calls it once every n frames: the loop may run at 60 FPS while the world keeps
- * its 30 steps a second. The counter is lbppc_sim_phase (0 on the frames that step). */
-volatile int32_t *lbppc_sim_phase;
-volatile unsigned char *lbppc_sim_active;
-/* LBPPC_UNCAP_TRIGGER=file (with LBPPC_SIM_DIVIDE): when the file appears (removed then), the game goes to one
- * frame per vblank: its own vsync interval (0x1060a10) to 0, the port's flip rate to 0, and the world update to
- * every n frames. Creating it again goes back to 30 FPS. */
-static DWORD WINAPI uncap_thread(LPVOID arg) {
-    (void)arg;
-    const char *trigger=getenv("LBPPC_UNCAP_TRIGGER");
-    for (int uncapped=0;;) {
-        while (remove(trigger)!=0) Sleep(50);
-        uncapped=!uncapped;
-        *(volatile int32_t *)(image+0x1060a10)=uncapped ? 0 : 2;
-        bbgpu_set_flip_rate(uncapped ? 0 : 1);
-        /* LBPPC_UNCAP_LIMIT=fps (default 60): the frame limit once uncapped; 30 before and after. */
-        bbgpu_set_frame_limit(uncapped ? (getenv("LBPPC_UNCAP_LIMIT") ? (unsigned)atoi(getenv("LBPPC_UNCAP_LIMIT")) : 60u) : 30u);
-        if (lbppc_sim_phase) *lbppc_sim_phase=1;
-        if (lbppc_sim_active) *lbppc_sim_active=(unsigned char)uncapped;
-        { extern volatile int lbppc_nan_armed; lbppc_nan_armed=uncapped; }
-        printf("Runtime: %s\n",uncapped ? "60 FPS (world update every other frame)" : "30 FPS");
-    }
-    return 0;
-}
+/* (merge step X1, decision E10: LBPPC_SIM_DIVIDE, LBPPC_UNCAP_TRIGGER and the animation step fix are gone; the call at
+ * 0xb2aa belongs to LittleBigPlanet 3 PC's 60 fps / free camera stub, runtime_lbp3_60fps.c, docs/merge/CLASH.md.) */
 /* LBPPC_ARENA_MON=1 (diagnostics): LBP3's per-frame arena (used at 0x118ffc8, capacity at 0x118ffd0), sampled
  * every millisecond: the peak and the number of resets each second. */
 static DWORD WINAPI arena_monitor(LPVOID arg) {
@@ -1508,7 +1506,7 @@ static DWORD WINAPI arena_monitor(LPVOID arg) {
  * LBPPC_SPU_NAN_GUARD=1, or with LBPPC_SIM_DIVIDE. */
 static void spu_nan_guard_install(void) {
     const char *spec=getenv("LBPPC_SPU_NAN_GUARD");
-    if (spec ? spec[0]!='1' : !getenv("LBPPC_SIM_DIVIDE")) return;
+    if (!spec || spec[0]!='1') return; /* (was also on with LBPPC_SIM_DIVIDE, removed in merge step X1) */
     enum { SITE=0x17081fc, BACK=0x1708206 };
     static const unsigned char original[]={0xc5,0xc8,0x58,0xc0, 0xc4,0xe3,0x79,0x0c,0xc6,0x08};
     if (memcmp(image+SITE,original,sizeof(original))) { fprintf(stderr,"SPU NaN guard: unexpected game code, not applied\n"); return; }
@@ -1528,98 +1526,11 @@ static void spu_nan_guard_install(void) {
     memset(image+SITE+5,0x90,sizeof(original)-5);
     printf("SPU NaN guard: on (stub at %p)\n",(void *)s);
 }
-/* lbppc: with LBPPC_SIM_DIVIDE=n the main loop runs n times per world step, but LBP3's animation clock (0x3e2970,
- * reached once a frame) adds a fixed 1/30 s per frame: idle animations and most others ran n times too fast while
- * the world kept its speed. Its step, the constant at 0xe7d3cc and the two stores of it (0x3e19d0, 0x3e2a8b),
- * becomes 1/(30n). LBPPC_ANIM_STEP_FIX=0 leaves it. */
-static void anim_step_install(int32_t n) {
-    const char *spec=getenv("LBPPC_ANIM_STEP_FIX");
-    if (n<2 || (spec && spec[0]=='0')) return;
-    static const uint32_t at[]={0xe7d3cc,0x3e19d2,0x3e2a8f};
-    const uint32_t thirtieth=0x3d088889;
-    for (size_t i=0;i<sizeof(at)/sizeof(*at);++i)
-        if (memcmp(image+at[i],&thirtieth,4)) { fprintf(stderr,"Animation step: unexpected game code, not applied\n"); return; }
-    const float step=1.0f/(30.0f*(float)n);
-    for (size_t i=0;i<sizeof(at)/sizeof(*at);++i) memcpy(image+at[i],&step,4);
-    printf("Animation step: 1/%d s per frame\n",30*n);
-}
-/* lbppc test (#43 E7): spu.prx's wind decode (0xc7c0) reads the GPU's 64x32x16 wind field as signed bytes times
- * 1/60 into three float grids, and skips a texel whose x, y, z bytes are all 0 (je at 0xc7ca), leaving that grid
- * cell as it was. LBPPC_WIND_ZERO_STORES=1 removes the skip, so a zero texel stores 0 (no wind) there. */
-static void wind_zero_stores_install(void) {
-    const char *spec=getenv("LBPPC_WIND_ZERO_STORES");
-    if (!spec || spec[0]!='1') return;
-    enum { SITE=0x16cc7c3 };
-    static const unsigned char original[]={0x41,0xf7,0xc6,0xff,0xff,0xff,0x00, 0x74,0x42};
-    if (memcmp(image+SITE,original,sizeof(original))) { fprintf(stderr,"Wind zero stores: unexpected game code, not applied\n"); return; }
-    image[SITE+7]=0x66; image[SITE+8]=0x90; /* je -> 2-byte nop */
-    printf("Wind zero stores: on\n");
-}
-/* lbppc test (#43, A6): the fluid force job's constant term a (spu.prx +0xc090: cell += a + b*T) is built by the
- * game at 0x933389 as (the sim's field +0, -15.0) times its step argument (0.0083333): -0.125. LBPPC_FLUID_A_ZERO=1
- * makes that multiply a zero (vxorps), so the job adds only b*T: shows whether this term is the particles' drift. */
-static void fluid_a_zero_install(void) {
-    /* LBPPC_FLUID_A=<float> (#43 A7 forcing test): a is that value instead. The multiply and its store to the
-     * local (vmulss xmm0,xmm0,[rbx]; vmovss [rbp-0xc],xmm0; 9 bytes) become mov dword [rbp-0xc],imm32 and a
-     * 2-byte nop; the call below reloads xmm0 from that local. */
-    const char *force=getenv("LBPPC_FLUID_A");
-    if (force && *force) {
-        enum { AT=0x933389 };
-        static const unsigned char before[]={0xc5,0xfa,0x59,0x03, 0xc5,0xfa,0x11,0x45,0xf4};
-        if (memcmp(image+AT,before,sizeof(before))) { fprintf(stderr,"Fluid a: unexpected game code, not applied\n"); return; }
-        const float a=strtof(force,NULL);
-        unsigned char patch[9]={0xc7,0x45,0xf4,0,0,0,0, 0x66,0x90};
-        memcpy(patch+3,&a,4);
-        memcpy(image+AT,patch,sizeof(patch));
-        printf("Fluid a: %g\n",(double)a);
-        return;
-    }
-    const char *spec=getenv("LBPPC_FLUID_A_ZERO");
-    if (!spec || spec[0]!='1') return;
-    enum { SITE=0x933389 };
-    static const unsigned char original[]={0xc5,0xfa,0x59,0x03}, zero[]={0xc5,0xf8,0x57,0xc0};
-    if (memcmp(image+SITE,original,sizeof(original))) { fprintf(stderr,"Fluid a zero: unexpected game code, not applied\n"); return; }
-    memcpy(image+SITE,zero,sizeof(zero));
-    printf("Fluid a zero: on\n");
-}
-static void sim_divide_install(void) {
+static void guards_install(void) {
     spu_nan_guard_install();
     wind_zero_stores_install();
     fluid_a_zero_install();
     if (getenv("LBPPC_ARENA_MON")) CloseHandle(CreateThread(NULL,0,arena_monitor,NULL,0,NULL));
-    const char *spec=getenv("LBPPC_SIM_DIVIDE");
-    if (!spec) return;
-    const int32_t n=(int32_t)strtol(spec,NULL,0);
-    const uint64_t site=0xb2aa, update=0x254450;
-    if (n<1 || image[site]!=0xe8) { fprintf(stderr,"LBPPC_SIM_DIVIDE: not applied\n"); return; }
-    unsigned char *s=near_image_alloc();
-    if (!s) { fputs("LBPPC_SIM_DIVIDE: no memory near the image\n",stderr); return; }
-    stub_keep_writable(s); /* its counter and switch are in the stub */
-    /* stub: cmp byte [rip+active],0; je direct; sub dword [rip+counter],1; jg skip;
-     *       mov dword [rip+counter],n; direct: jmp [rip+target]; skip: ret */
-    unsigned char *o=s;
-    int32_t *counter=(int32_t *)(s+64);
-    uint64_t *target=(uint64_t *)(s+72);
-    unsigned char *active=s+80;
-    *counter=1; *target=(uint64_t)(uintptr_t)(image+update);
-    /* LBPPC_UNCAP_TRIGGER: inactive (every frame) until the trigger file appears. */
-    *active=getenv("LBPPC_UNCAP_TRIGGER") ? 0 : 1;
-    *o++=0x80; *o++=0x3d; { int32_t d=(int32_t)(active-(o+5)); memcpy(o,&d,4); o+=4; } *o++=0x00;
-    unsigned char *je=o; *o++=0x74; *o++=0x00;
-    *o++=0x83; *o++=0x2d; { int32_t d=(int32_t)((unsigned char *)counter-(o+5)); memcpy(o,&d,4); o+=4; } *o++=0x01;
-    unsigned char *jg=o; *o++=0x7f; *o++=0x00;
-    *o++=0xc7; *o++=0x05; { int32_t d=(int32_t)((unsigned char *)counter-(o+8)); memcpy(o,&d,4); o+=4; } memcpy(o,&n,4); o+=4;
-    je[1]=(unsigned char)(o-(je+2));
-    *o++=0xff; *o++=0x25; { int32_t d=(int32_t)((unsigned char *)target-(o+4)); memcpy(o,&d,4); o+=4; }
-    jg[1]=(unsigned char)(o-(jg+2));
-    *o++=0xc3;
-    lbppc_sim_phase=counter;
-    lbppc_sim_active=active;
-    const int32_t rel=(int32_t)((intptr_t)s-(intptr_t)(image+site+5));
-    memcpy(image+site+1,&rel,4);
-    printf("Runtime: world update every %d frames (stub at %p)\n",n,(void *)s);
-    if (!getenv("LBPPC_UNCAP_TRIGGER")) anim_step_install(n);
-    if (getenv("LBPPC_UNCAP_TRIGGER")) CloseHandle(CreateThread(NULL,0,uncap_thread,NULL,0,NULL));
 }
 /* lbppc: Quit Game in the pause menu. scripts/quit_menu.py makes the menu's Good Grief! button ask the script native
  * LAMS.Translate (0x839aa0) for two keys of ours; its text lookup (0x7e3490, a key to UTF-16 text) answers them here.
@@ -2299,13 +2210,13 @@ static void sync_log_install(void) {
     }
 #endif
     const char *sort_fix=getenv("LBPPC_SORT_KEYS_FIX");
-    if (sort_fix ? sort_fix[0]=='1' : getenv("LBPPC_SIM_DIVIDE")!=NULL) {
+    if (sort_fix && sort_fix[0]=='1') {
         static const unsigned char site[]={0x4c,0x89,0xf7,0x4c,0x89,0xfe,0x44,0x89,0xe1};
         if (memcmp(image+SORT_KEYS_SITE,site,sizeof(site))) fprintf(stderr,"Sort: unexpected game code, not applied\n");
         else hooks_install("0x16c9475:9");
     }
     const char *shape_spec=getenv("LBPPC_SHAPE_FIX");
-    if (shape_spec ? shape_spec[0]=='1' : getenv("LBPPC_SIM_DIVIDE")!=NULL) {
+    if (shape_spec && shape_spec[0]=='1') {
         static const unsigned char shape[]={0xc5,0xfa,0x10,0x40,0x18};
         if (memcmp(image+SHAPE_SITE,shape,sizeof(shape))) fprintf(stderr,"Shape: unexpected game code, not applied\n");
         else hooks_install("0x16ca145:5");
@@ -3149,6 +3060,7 @@ int main(int argc, char **argv) {
     stub_pool_reserve();
 #endif
     check_cpu();
+    runtime_env_compat_report(); /* LittleBigPlanet 3 PC's LBP3_* names, mapped before main (runtime_env_compat.c) */
 #ifdef _WIN32
     /* The PS4 user range must stay free of host allocations (GPU driver, heaps), and the guest
      * TCB needs one of the 64 TEB TLS slots before DLLs (Vulkan drivers) take them. */
@@ -3412,6 +3324,7 @@ int main(int argc, char **argv) {
 #endif
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
     fclose(f);
+    runtime_sampler_start(image, size); /* LBPPC_SAMPLE=<s>: thread samples + flip watchdog (runtime_sampler.c) */
     if (!cpu_only) {
         uint64_t sdk=0;
         if (procparam) memcpy(&sdk,image+procparam+16,8); /* procparam: size, magic, count, sdk_version */
@@ -3491,13 +3404,17 @@ int main(int argc, char **argv) {
     friend_log_install();
     net_log_install();
     lbp2_log_install();
-    sim_divide_install();
+    guards_install();
     hooks_install(getenv("BB_HOOK"));
     sync_log_install();
 #ifdef _WIN32
     printf("Guest TCB loads redirected to the TEB TLS slot: %" PRIu64 "\n", patch_tcb_loads(segments, ns));
 #endif
     exact_math_install();
+    /* LittleBigPlanet 3 PC's 60 fps mode and free camera (runtime_lbp3_60fps.c, merge step S1): after ours, so its byte
+       checks see our rewrites done (docs/merge/CLASH.md); LBP3_60FPS unset (mode 0) and LBP3_FREECAM unset install
+       nothing. */
+    if (!cpu_only) runtime_lbp3_60fps_install(image, size);
     stub_memory_seal();
 #ifdef _WIN32
     /* LBPPC_START_TEST_EXIT=1 (tools/start_test.py --game): the start ends here, once the patches are in. */

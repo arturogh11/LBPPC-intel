@@ -28,6 +28,9 @@ int32_t runtime_thread_join_spawned(void*, void**) { std::abort(); }
 [[noreturn]] void runtime_thread_exit(void*) { std::abort(); }
 void lbppc_spu_barrier() {}
 void lbppc_running_report() {}
+// Diagnostics of src/probe.c the texture cache calls (LBPPC_VOLUME_WATCH, read traps): nothing to watch here.
+void lbppc_watch_set(uint64_t) {}
+void lbppc_read_trap_set(uint64_t, uint64_t) {}
 #ifdef _WIN32
 int bb_setjmp(unsigned long long*) { std::abort(); }
 #endif

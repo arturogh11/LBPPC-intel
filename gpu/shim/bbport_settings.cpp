@@ -6,10 +6,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace BbSettings {
+
+void SaveOwn(); // the keys this file knows (below Save)
 
 namespace {
 
@@ -75,6 +79,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         }
     } else if (key == "frame_gen_multiplier") {
         v.frame_gen_multiplier = std::clamp(i, 2, 4);
+    } else if (key == "dlss_model") { // lbp3 F113 (merge G3): 0 = the driver's choice, else a preset E/F/J/K/L/M
+        v.dlss_model = (i == 5 || i == 6 || (i >= 10 && i <= 13)) ? i : 0;
     } else if (key == "frame_gen_fit_display") {
         v.frame_gen_fit_display = i != 0;
     } else if (key == "preset") {
@@ -309,7 +315,59 @@ bool FsrSettingsNeedRestart() {
          (fsr_now && v.object_motion) != (fsr_start && v.startup_object_motion));
 }
 
+namespace {
+// lbppc (merge step G2): the key of a "key=value" line, or "" for comments and other lines.
+std::string KeyOf(const std::string& line) {
+    const auto eq = line.find('=');
+    if (line.empty() || line[0] == '#' || eq == std::string::npos) {
+        return {};
+    }
+    return line.substr(0, eq);
+}
+std::vector<std::string> ReadLines(const char* path) {
+    std::vector<std::string> lines;
+    if (FILE* file = std::fopen(path, "r")) {
+        char line[1024];
+        while (std::fgets(line, sizeof(line), file)) {
+            std::string text{line};
+            text.erase(text.find_last_not_of("\r\n") + 1);
+            lines.push_back(std::move(text));
+        }
+        std::fclose(file);
+    }
+    return lines;
+}
+} // namespace
+
 void Save() {
+    // lbppc (merge step G2): keys this file does not write (LittleBigPlanet 3 PC's, imported from lbp3.ini, which
+    // their features read as they arrive; or ones a newer version wrote) are kept after ours, not dropped.
+    const std::vector<std::string> before = ReadLines(Path());
+    SaveOwn();
+    std::set<std::string> written;
+    for (const std::string& line : ReadLines(Path())) {
+        if (auto key = KeyOf(line); !key.empty()) {
+            written.insert(std::move(key));
+        }
+    }
+    FILE* file = nullptr;
+    for (const std::string& line : before) {
+        const std::string key = KeyOf(line);
+        if (key.empty() || written.contains(key)) {
+            continue;
+        }
+        if (!file && !(file = std::fopen(Path(), "a"))) {
+            return;
+        }
+        std::fprintf(file, "%s\n", line.c_str());
+        written.insert(key);
+    }
+    if (file) {
+        std::fclose(file);
+    }
+}
+
+void SaveOwn() {
     const auto& v = Get();
     FILE* file = std::fopen(Path(), "w");
     if (!file) {
@@ -341,6 +399,7 @@ void Save() {
     std::fprintf(file, "output_res=%dx%d\n", OutputWidths[v.output_res], OutputHeights[v.output_res]);
     std::fprintf(file, "mute_unfocused=%d\n", int(v.mute_unfocused.load()));
     std::fprintf(file, "sharp_ui=%d\n", int(v.sharp_ui.load()));
+    std::fprintf(file, "dlss_model=%d\n", v.dlss_model.load());
     std::fclose(file);
 }
 

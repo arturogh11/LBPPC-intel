@@ -85,6 +85,31 @@ for package in protobuf abseil-cpp openssl miniupnpc zlib SDL3 ffmpeg; do
     if [[ -f $license ]]; then cp "$license" "$dest/licenses/$package-LICENSE.txt"; fi
 done
 find "$dest" -name __pycache__ -prune -exec rm -r {} +
+# No path of the build PC in what ships (packaging/scan_local_paths.py, from LittleBigPlanet 3 PC): the repository
+# and the user profile in any spelling, as ASCII/UTF-8 and UTF-16, in our binaries (LBPPC.exe with its frozen modules
+# unpacked) and our text files; MSYS2's install paths too in the binaries (run.py names C:\msys64 on purpose, for
+# development builds). The CLANG64 and Python DLLs are third-party builds, not checked. __FILE__ is repo-relative
+# (-fmacro-prefix-map, gpu/CMakeLists.txt).
+home=${USERPROFILE:-$(cygpath -w "/c/Users/$(id -un)")}
+mine=()
+for needle in "$(cygpath -m "$PWD")" "$(cygpath -w "$PWD")" "$(cygpath -m "$home")" "$(cygpath -w "$home")" \
+              "$(cygpath -u "$home")"; do
+    mine+=(--needle "$needle")
+done
+binaries=("$(cygpath -w "$dest/LBPPC.exe")" "$(cygpath -w "$dest/bin/LBPPC-Game.exe")")
+[[ -f $dest/bin/lbppc_dlss.dll ]] && binaries+=("$(cygpath -w "$dest/bin/lbppc_dlss.dll")")
+texts=()
+while IFS= read -r -d '' f; do texts+=("$(cygpath -w "$f")"); done < <(
+    find "$dest/run.py" "$dest/scripts" "$dest/tools" "$dest/patches" "$dest/docs" "$dest"/*.md "$dest"/*.ini \
+         "$dest"/*.env -type f -print0 2>/dev/null)
+scan() { out/pyenv/Scripts/python.exe "$(cygpath -w "$PWD/packaging/scan_local_paths.py")" "$@"; }
+if ! { scan "${mine[@]}" --needle msys64 --needle /clang64/ --allow 'D:/W/B/src/' "${binaries[@]}" &&
+       scan "${mine[@]}" "${texts[@]}"; } > out/path-scan.txt; then
+    echo "The package holds paths of the build PC (out/path-scan.txt):" >&2
+    head -40 out/path-scan.txt >&2
+    exit 1
+fi
+grep '^Local paths:' out/path-scan.txt
 mkdir -p dist
 zip=dist/LBPPC-$version-windows
 rm -f "$zip.zip"

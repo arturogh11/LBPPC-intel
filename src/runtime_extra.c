@@ -67,7 +67,6 @@ static ABI int32_t safe_area(SafeArea *info) {
     info->ratio=1.0f;
     return ORBIS_OK;
 }
-static ABI int32_t pad_light_bar(int32_t handle,const void *color) { (void)handle; (void)color; return ORBIS_OK; }
 static ABI int32_t voice_port_attr(uint32_t port,int32_t attr,void *value,uint32_t size) {
     (void)port; (void)attr;
     if (value && size) memset(value,0,size);
@@ -1124,7 +1123,7 @@ static const RuntimeExport exports[]={
     {"sceFiberOptParamInitialize",fiber_opt_init}, {"_sceFiberInitializeImpl",fiber_init},
     {"sceFiberFinalize",fiber_finalize}, {"sceFiberRun",fiber_run}, {"sceFiberReturnToThread",fiber_return_to_thread},
     {"sceFiberGetSelf",fiber_get_self}, {"sceFiberGetInfo",fiber_get_info},
-    {"sceSystemServiceGetDisplaySafeAreaInfo",safe_area}, {"scePadSetLightBar",pad_light_bar},
+    {"sceSystemServiceGetDisplaySafeAreaInfo",safe_area},
     {"sceVoiceGetPortAttr",voice_port_attr},
     {"sceRtcCheckValid",rtc_check_valid}, {"sceRtcTickAddMinutes",rtc_add_minutes},
     {"sceCameraIsAttached",camera_attached}, {"sceCameraOpen",camera_open}, {"sceCameraClose",camera_not_open},

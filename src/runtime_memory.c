@@ -956,6 +956,19 @@ int runtime_memory_is_mapped(uintptr_t address, uint64_t size) {
     read_unlock();
     return result;
 }
+/* From LittleBigPlanet 3 PC (merge step S1, its 60 fps code reads game memory with it): 1 when [address, +size) is
+ * mapped readable guest memory. */
+int runtime_memory_is_readable(uintptr_t address, uint64_t size) {
+    if (!size || address<USER_MIN || address+size>USER_MAX || address+size<address) return 0;
+    read_lock();
+    size_t i=vma_index(address); uintptr_t at=address; int ok=1;
+    for (; at<address+size; ++i) {
+        if (i==vma_count || vmas[i].start>at || vmas[i].kind==KIND_RESERVED || !(host_prot(vmas[i].prot) & PROT_READ)) { ok=0; break; }
+        at=vmas[i].end;
+    }
+    read_unlock();
+    return ok;
+}
 void runtime_memory_report(void) {
     printf("Runtime: direct memory allocations=%zu, maps=%zu, live=%" PRIu64 ", budget=%" PRIu64 "\n",
            allocations, maps, live_bytes, POOL_SIZE);
