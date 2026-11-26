@@ -1,0 +1,287 @@
+# G1 running notes (vendored gpu/shadps4: their tree as base, ours re-applied)
+
+Resume from here if the PC was rebooted mid-step. Nothing is committed (Ethan: commit only when asked).
+
+## Sources
+
+- Base `d04c7d9`, theirs `0b07b21` (fetched read-only from `research/lbppc-ours` branch `theirs-on-base` into this
+  repo's object store; FETCH_HEAD), ours = working tree at `5d76962` + uncommitted merge step 1 files.
+- Ours before G1 (raw copies of every gpu/shadps4 file their side touched) kept in the scratchpad
+  `g1/ours_raw/` of the session; if lost, ours = `git show HEAD:<path>` (the step 1 files did not touch gpu/shadps4).
+
+## Done
+
+1. Every gpu/shadps4 path their side changed (`git diff --no-renames d04c7d9 0b07b21`), no renames in this tree:
+   - changed by both (57 files): `git merge-file -p` ours(LF) / base / theirs written to the path; 42 had conflicts
+     (145 regions), 15 merged clean.
+   - changed by them only (109) and added by them (35): their file.
+   - deleted by them (19, among them `vk_low_latency.cpp`, the FSR 4.1.x / FSR4VK files, the old FG shaders,
+     `bit_array.h`, `range_lock.h`, `video_core/multi_level_page_table.h`): ours kept (PLAN section 3: never accept
+     their deletions). Dead ones can be removed later once nothing includes them.
+2. `gpu/third_party/sirit`: their `OpNClamp` (+5 lines, sirit upstream fc2b42d) taken: their recompiler needs it.
+
+3. Kept OURS whole for G1 (their versions wait for the step that owns them; listed so nothing is lost):
+   - presentation / upscaling / flip (G3, S2): `vk_presenter.*`, `vk_swapchain.*`, `vk_frame_generation.*`,
+     `vk_temporal_upscaler.*`, `vk_fsr4.*`, `vk_dlss.*`, `vk_instance.*` (+ their device features ported as
+     needed), `host_passes/*`, `core/libraries/videoout/driver.*`, `video_out.cpp`. Reason: their versions
+     remove our FSR 4.1.x / FG 4.0.x / DLSS FG / low-latency / Radeon present fallback wiring and need their
+     whole shim (settings, Reflex, recording, menu); PLAN rows 1-8 are steps G3 / S2.
+   - pipeline subsystem (A4 decides): `vk_pipeline_cache.*`, `vk_pipeline_serialization.*`,
+     `vk_graphics_pipeline.*`, `vk_compute_pipeline.cpp`. Reason: their async compiler / BAKEWAIT / warm-up
+     pool / binary cache is a different design from our background builds + 8 ms wait (#76) + rebuild once
+     (#68) + shader list (players' recordings, launcher "Preparing shaders" lines); PLAN row 12/13 is
+     "combine, A/B A4". Their `vk_async_compiler.h`, `vk_warmup_inbox.h` are in the tree, unused.
+   - `ui_composition.h` (ours is a superset: Sharp UI, from Awaken's Lantern Engine, GPL-3.0; they removed it).
+4. Taken THEIRS whole: `kernel/equeue.cpp` (row 17, shared_ptr lifetime) with our P3.1f handler fix re-applied
+   (the timer handler captures the handle, not `this`).
+5. Shim (minimum for G1, G2 owns the rest): `bbport_toggles.h` gets their toggle bits (clashing bits: ours keep
+   their values; PipelinedCompute = bit 31, FillClear and SmallJitter = 0, i.e. cannot be switched) and
+   counters, plus `namespace Lbp3Toggle = BbToggle; namespace Lbp3Stats = BbStats;`; `bbport_settings.h` gets
+   `bloom`, `async_shaders` and `namespace Lbp3Settings = BbSettings;`; forwarding headers `lbp3_toggles.h`,
+   `lbp3_settings.h`, `lbp3_threads.h`, `lbp3_copy.h`, `lbp3_write_log.h`.
+6. Lost with their buffer cache: the bbport arena collector (`RunArenaCollector`, slabs; 4 GB cards
+   ErrorOutOfDeviceMemory fix). Their buffer cache has no equivalent. OPEN (for Ethan).
+
+7. All 42 conflicted files resolved (no markers left in gpu/shadps4, gpu/shim). Decisions per file are in
+   OURS-GPU.md (ticks). Switches set to OUR behaviour: their fill match + F36/F80/F85 fill paths need
+   `LBPPC_FILL_MATCH=1` (TextureCache::TheirFillMatch); their scene-profile camera only with
+   `LBPPC_LBP_CAMERA=0` (run.py sets 1); their render-size literals only with `LBP3_RENDER_SIZE`/
+   `LBPPC_RENDER_SIZE` (run.py sets neither); our view clamp (#9/#32) on, `LBPPC_VIEW_CLAMP=0` = their F44
+   alone (A3); readbacks: their mode lives in their shim (not used), ours unchanged; GPU clock stays 1000 MHz.
+8. Env names: their code reads `LBP3_X`. `src/runtime_env_compat.c` now also mirrors every BB_X / LBPPC_X that
+   LBP3_X stands for back to LBP3_X (after the M2 mapping), so their code sees run.py's settings.
+9. Cache versions: ShaderBinaryVersion 21, ShaderMetaVersion 10, PipelineKeyVersion 8 (above both trees).
+10. CMake: their host shaders the core needs, `common/slot_vector.cpp`; `vk_record*.cpp` excluded.
+    Shim stubs `lbp3_g1_stubs.cpp` (drawdiff, F83 scan: off) with their headers `lbp3_drawdiff.h`,
+    `lbp3_f83_scan.h` copied verbatim.
+
+11. OURS-GPU.md ticked by `tools/merge/tick_hunks.py <repo> docs/merge/G1-OVERRIDES.tsv --write` (measures
+    each hunk's added lines in the merged file; the TSV gives the reason where a hunk is not kept as it was).
+    Tally of the 351 gpu/shadps4 hunks: kept 294, already in theirs / superseded 36, adapted 20, dropped 1
+    (LBPPC_IMAGE_LOG in the removed InsertImage); 134 gpu/shim hunks are step G2.
+12. Build-driven fixes so far (first Windows build): their rasterizer's 11 hooks on their upscaler are neutral
+    stubs on ours (`vk_temporal_upscaler.h`, their F51/F61/F108/F109 off until G3); our scheduler execution
+    queue + WaitExternal (FSR 4.1.x / FG 4.0.x DX12) ported onto their scheduler; `Common::PreciseSleepUntil`,
+    `Pipeline::IsValid`, our camera-motion FarPlane / WorldCamera / ClipTransforms restored on their files;
+    `vk_common.h` undefines `near`/`far` (our global VK_USE_PLATFORM_WIN32_KHR brings windows.h); their unused
+    `WAIT_TIMEOUT` constant removed; spec.fetch_shader_data by value in our serialization; null vertex-table
+    check re-done without their removed `UdPointerNull`; BB_EARLY_SUBMIT calls dropped (off by default, gone
+    with their draw pipe); `IsMultisampleStorageImageSupported`, `IsFragmentShadingRateSupported` (false: VRS
+    off) on our instance; `IsDeferRtRefreshEnabled` in our shim emulator_settings.h; XeSS instance hook out.
+
+13. FINDING: their tree is not a superset of the base. In files their side took from upstream, base (bbport)
+    fixes are gone without a conflict, so OURS-GPU.md (our hunks only) does not list them. Scan:
+    `python -I <scratchpad>/lost_bbport.py <repo>` (copy in tools/merge/lost_bbport.py). Restored so far:
+    SRT walker fault handling + null-pointer path (`flatten_extended_userdata_pass.cpp`, base file + their
+    codegen mutex; srt-walker-test), `common/signal_context.*` (base), `Pipeline::IsValid`,
+    `PreciseSleepUntil`, driver cache file. STILL LOST (decide before R1): VRAM-full recovery for 4 GB cards
+    (image.cpp CreateOrFallback / allocation_failed, buffer.cpp, vk_scene_resolution, texture_cache
+    ReclaimMemoryFor / InsertImage), the arena collector (buffer_cache), integrated-GPU heap rule (image.cpp),
+    staging VRAM ring idle release, liverpool drain rule comments, RX 570 format fallbacks
+    (liverpool_to_vk.cpp, pixel_format.h), avplayer clear races, semaphore device-loss retry, record-chunk
+    replacement order (vk_scheduler), region_manager early-out, interpolated-integer pass. Some hits may be
+    comment rewording only; each needs a look.
+
+14. Tests: their header tests of the renderer core added to tests/ and gpu/CMakeLists.txt (aliasing,
+    blend-rewrite, depth-stencil-state, async-compiler, warmup-inbox, readback-queue, readback-sources,
+    wait-diagnostics; page-state does not build against their own page_state.h: their test is stale).
+    tests/test_gpu_runtime_stubs.cpp stubs `lbppc_watch_set` / `lbppc_read_trap_set`; test_scene_resolution
+    uses their SlotVector names. Build scripts used: tools/merge/build_win.sh, build_tests.sh (paths point at the
+    session scratchpad: edit `S=` before reuse).
+
+## G1b (2026-11-23): base (bbport) fixes their tree dropped
+
+Found with `tools/merge/lost_bbport.py` (lost `bbport:` comment lines) plus three scratchpad scans that
+caught what that one misses: code after each lost comment present or not, base log/assert strings missing
+from the same file, base member defaults turned into bare declarations. Every hit looked at by hand.
+
+**Restored (real losses):**
+- 4 GB / VRAM-full recovery: `UniqueImage::TryCreate` (over-budget retry, other-heap retry, heap log),
+  `Image::allocation_failed` / `RetryAllocation`, `BB_IMAGE_FAIL_EVERY` (test switch);
+  `TextureCache::InsertImage` (all 5 of their `slot_images.Insert` sites go through it) and
+  `ReclaimMemoryFor` / `ReclaimMemory` (+ `DeleteImage(id, now)`; victims also skip their readback-busy and
+  our NotInBuffer images); scene-proxy retry in `vk_scene_resolution.cpp`; buffer over-budget retry and VMA
+  allocation names (`buffer.cpp`).
+- Arena collector (G1 item 6, was OPEN): slabs, VRAM reserve on NVIDIA-type arenas, system-memory fallback,
+  idle-chunk release (`RunArenaCollector` after the texture GC in `OnSubmit`), `KeepFaultedRange` in the
+  fault manager, unbinds flushed at the start of their `SubmitPendingArenaBinds` (their before_submit bind
+  kept), migration pinning; `IntervalList::Subtract`; `Backing.offset` comment. Their
+  `g_arena_resident_bytes` now goes down on release. Their per-call `allocateMemory` + `Check()` (crash on a
+  full card) replaced by `TakeRun`.
+- Texture GC: our seconds-based ages (`gc_tick_at_second`, idle 20 s, pressure 5 s), relievable marks
+  (`GcRelievable`), GPU-written tiled images kept without using up deletions, emergency pass, kept/dropped
+  report, idle-eviction report, once-a-minute `Memory:` line + `BB_VMA_DUMP`, reserve-corrected usage, VRAM
+  warning to the player + FPS-counter VRAM readout (`BbOverlay::SetVramUsage`, `vram-warning-test`), 60 %
+  pressure mark below 8 GB (kept with upstream's small-card floors: the larger wins), marks in the log.
+  Their `ReadbackBusy` skip, `ResolveReadbacks` before a write-back and F68 `LBP3_FRAME_STATS` VRAM line
+  kept inside it.
+- Integrated-GPU heap rule (`TexturesPreferHost`, `BB_IMAGES_PREFER_HOST`).
+- RX 570 format fallback: `SurfaceFormatFallback` (their `SurfaceFormat` is constexpr in the header now; the
+  fallback is a non-constexpr call on the miss path only).
+- Staging VRAM ring idle release (`keep_vram_blocks`, 600 frames, lowest blocks first) on their
+  `unsynchronized` path.
+- Depth/colour copy buffer sized to the images again (their fixed 128 MiB floor stayed in VRAM a minute;
+  their per-format byte count kept in the max).
+- avplayer clear races (`Pop` under the lock, `GetVideoData` / `GetAudioData` null checks).
+- PM4 garbage header: rest of the buffer dropped with a warning instead of `UNREACHABLE` (type 0 / bad type).
+- Outputless draws skipped (`SkipOutputlessDraw`, `BB_SKIP_EMPTY_DRAWS`; occlusion is still answered with
+  fixed values, so it stays valid) in both their draw paths.
+- MaybeCpuDirty hash: the same range at marking and at refresh (`MaybeDirtyHash`; theirs compared the whole
+  image against its first 8x8 pixels, never equal).
+- Shader cache: `BB_CACHE_MAX_MB` prune (2 GB default), `BB_CACHE_DIR`, `BB_CACHE_STATS`, missing blob = miss.
+- Object motion: RX 6000-and-older off rule (device loss), under-6-GB off rule, `BB_OBJECT_MOTION_CACHE`
+  target cache (+ header fields). The RX 6000 rule had no `bbport:` tag: found by the string scan.
+- `BB_CAMERA_LOG`; `ImageInfo` member defaults (`num_samples = 1`, sizes, formats, address).
+
+**Kept theirs (same problem fixed another way):** semaphore device loss (theirs: `GpuFault::Lost` report +
+exit, 5 s stuck report); record-chunk replacement (their `next_record` swap = our `RetireChunk`);
+region manager early-out and lock-free read-only upload check (upstream `HasEffect` before the lock);
+fetch shader parse cache (upstream #5112 decodes directly); page manager watchers (upstream PageOp form);
+`Pipeline::IsValid`, `PreciseSleepUntil`, SRT walker (G1). BB_EARLY_SUBMIT stays dropped (off by default).
+
+**Only comments / renames:** liverpool drain rule, `VRAM_RING_IDLE_FRAMES` tag, pixel_format SnormNz,
+interpolated-integer pass header, `thread.h`, `vk_pipeline_common.h`, `info.h` null-table (code re-done in
+G1), `vk_platform.cpp` DLSS line, `fetch_shader.cpp` include; `vk_dlss` / pipeline cache / videoout driver
+strings are our own LBPPC changes, not losses; `bbport_prompts` was replaced by our key prompts at HEAD.
+
+**Tests fixed:** `tests/test_probe_stubs.c` has weak `lbppc_watch_set` / `lbppc_read_trap_set` (the Windows
+object-motion-cache, shared-graphics-overlay and scene-resolution tests link the runtime with these stubs;
+the externs are the same at HEAD, so this was older than the merge); `test_scene_resolution.cpp` sizes their
+SlotVector and sets `num_samples`; `test_fsr_driver.cpp` takes the package folder as an optional third
+argument (no vendor package on this PC: package checks skipped, `FSR4VK_PACKAGE_DIR` in build_g1b.sh);
+`test_page_state.cpp` rewritten for their `PageState::Update` (PageOp) API, same cases.
+`shared-graphics-overlay-test` still fails ("FSR 4.1 Settings" text): gpu/shim overlay untouched by G1, so
+this predates the merge; looked at again in G2 (menu merge).
+
+Build: `tools/merge/build_g1b.sh [game|tests|all]` (ninja -j4, refuses under 6 GB free).
+
+## Launch spec for the launch worker (R1, A1 to A4, low-VRAM / iGPU); nothing here was run
+
+Build under test: `out/LBPPC-Game.exe` of this worktree (copied by build_g1b.sh). Game started the usual way
+(`python run.py <game folder>`; run.py sets `LBPPC_LBP_CAMERA=1`). Every launch keeps its log; the numbers
+come from log lines; pictures are judged by Ethan only (no tool opens a frame or screenshot). Baseline =
+0.1.6-beta2 (`5d76962`) with the same route and settings.
+
+| ID | Env (on top of run.py's) | Route | Pass when |
+|---|---|---|---|
+| R1a | none, 1080p, 30 fps | PLAN 6 R1 route: Pod; Gates of Stitchem Manor movie (no input); Killer Whale Survival sticker pickup; Plants vs Zombots zombie deaths; the #9/#32 lights place; a windy place with particles (#43); Create mode with lines (#74) | no exit; `Image sync` and `Clear:` lines as in the baseline; `Texture cache: view ... clamped` lines present at the lights place; volume download line at the wind place; validation errors 0 (if the layer is on); frame time p50/p99 within 5 % of baseline; `Texture cache: VRAM budget ... marks` line once at start; no `Run out of space`, no `PM4 header ... dropped` |
+| R1b | as R1a at 1440p | same | same |
+| R1c | Clear shader cache first (launcher) | cold start, then the Pod and one level (#76, #68) | shader list recorded; skipped-pipeline lines as baseline; no wait over 8 ms beyond baseline count |
+| A1 | arm 1: none; arm 2 needs their readback mode, which lives in their shim (G2): **not runnable before G2** | flare movie, sticker pickup, windy place | wind volume reaches memory (log) or not; frame time; readback waits by source |
+| A2 | arm 1: none (BufferWriteImageSync); arm 2: `LBPPC_FILL_MATCH=1` | flare movie, sticker pickup, zombie deaths | orange-pixel and frame-jump scores (scripts in docs/rendering-fixes.md); GPU ms/frame |
+| A3 | arm 1: none (our clamp + their F44); arm 2: `LBPPC_VIEW_CLAMP=0` | #9/#32 lights place | lights present (Ethan's eyes); clamp lines |
+| A4 | ours only in G1 (their pipeline subsystem is not wired: A4 waits for the pipeline merge step) | cold cache, same level twice, Pod after 5 boots | skipped draws, waits over 8 ms, p99, baked textures |
+| V4 | `BB_GC_BUDGET_MB=3584 BB_ARENA_LIMIT_MB=512 BB_IMAGE_FAIL_EVERY=200 BB_ARENA_DEBUG=1`, 1440p | Pod, then two area changes in a story level, then back to the Pod; 15 min | no `ErrorOutOfDeviceMemory` exit; `GPU: video memory full: ... freed` lines appear and the game goes on; `Game memory: ... released` lines; `Memory:` line each minute, VRAM flat across the area changes; no texture corruption (Ethan) |
+| V4r | the 4 GB card if one is at hand (else skip) | as V4, no env | as V4 |
+| I1g | `BB_GPU_ID=1` (iGPU repro, Radeon iGPU) | Pod, one level, 10 min | `GPU: device-local memory ... textures in shared system memory` line (if its heap is under 1 GiB); no device loss; `Object motion: off` reason line on RX 6000-and-older; no exit |
+
+Later launches (after the steps in STEPS-NOTES.md; same rules):
+
+| ID | Env | Route | Pass when |
+|---|---|---|---|
+| S1z | none (mode 0) | Pod, one level, the movie | log has no "LBP3 60fps" / "FREECAM" install lines; R1a's numbers unchanged (the 60 fps file installs nothing) |
+| S1o | `LBP3_60FPS=3` while signed in online | start only | "online session: ... stay off" line; nothing installed |
+| A8 | `LBPPC_FREECAM=1`; then the menu's Create mouse when the menu step lands | Create mode: place, move, resize, rotate; free camera fly, pause, reset (R / Triangle); teleport after the menu | what works; game input neutral while the camera flies, held buttons not leaking after; then the same in co-op: nothing installed online (guard) |
+| F1 | `LBP3_60FPS=3` (offline), limits as PLAN 6 F1 once S2 brings the limiter | pod, manor, airship, the movie; level load and exit | PLAN 6 F1 (60fps statistics line, sim steps 30/s, no fault at load); `check_60fps_sites.py` PASS on that image first |
+| R2 | after the menu block | PLAN 6 R2 (every page, each upscaler / FG switched in a level, resolution and display mode live, sign-in, invitation) | PLAN 6 R2; plus `dlss_model` and lbp3.ini import lines; shared-graphics-overlay replacement test |
+| A5 | `LBPPC_RENDER_RES=2560x1440` / `3840x2160`, arms: unset / `LBPPC_SHADER_SCALE=theirs`, each with and without `LBPPC_RENDER_RES_EXTRA=1` | PLAN 6 A5 | STEPS-NOTES G4 |
+| L1p | `LBPPC_LOCAL_PLAYERS=2`, two controllers | Pod, one local co-op level | player 2 joins with the second controller, light bars set, logout on unplug, player 1 unchanged |
+| H1 | `LBPPC_SAMPLE=10` | 2 minutes anywhere | SAMPLE lines every 10 s; no hang_report.txt unless a real stall |
+
+Order: R1a, R1b, R1c, V4, I1g, A2, A3 (A1 and A4 after G2 / the pipeline step). Stop rule: any exit or new
+assertion in R1 stops the batch; report the log tail (no pictures).
+
+## Status at the end of the 2026-11-23 run
+
+Done without launches: G1b, L2, L3 (+ sampler), I1, G2 parts 1-2, G3 no-launch parts, G4 no-launch parts, S1, X1, P1
+(details: STEPS-NOTES.md). Deferred: the G2 menu / perf / display block (after R1 and the renderer rebase), the XeSS
+bridge (needs MSVC + Intel SDK, Ethan to decide). Next: launches R1a-c, V4, I1g, A2, A3 (spec above), then the rebase.
+
+## M-R1 launch run (2026-11-25): fixes made in the tree (uncommitted)
+
+Safety copy first: `out/merge-wip-2026-11-25.patch` (git diff --binary HEAD, 1,266,158 bytes) and the 94 untracked
+files in `out/merge-wip-untracked/` (1,539,316 bytes, list in FILELIST.txt). Tools: `out/tools/mdrive.py` (drive2.py
+with a tree choice), `batch.py`, `lsum.py`; logs `out/runs/<name>.log`, summaries `out/runs/<batch>.sum`.
+
+- **Boot crash, `LBPPC-Game.exe+0x32b54b` (null read 0x38, GpuCommandProcessor), first launch m-r1c-try1 at 43 s.**
+  `TextureCache::DeleteImage` passed a named const lambda to `Scheduler::DeferOperation`; `Common::UniqueFunction`'s
+  `template <Functor> UniqueFunction(Functor&&)` then deduces `Functor` as a reference and stores a reference to the
+  dead stack frame, so the deferred erase ran with `this == nullptr` (closure address was below rsp). Fix:
+  `auto erase` + `DeferOperation(std::move(erase))` (texture_cache.cpp). No other lvalue DeferOperation call exists.
+  Not the known +0x4c2b2 IrqController crash.
+- **Validation (layer 1.4.363, pod + movie):** 69 messages vs 11 on support beta4. New:
+  `VUID-RuntimeSpirv-uniformAndStorageBuffer16BitAccess-06332` (18) + `VkShaderModuleCreateInfo-pCode-08740` (19): the
+  merged recompiler puts 16-bit members in uniform blocks and the device never enabled
+  `uniformAndStorageBuffer16BitAccess`. Fix: vk_instance.cpp enables it when the device has it. After: 31
+  messages; left new vs beta4: `VUID-vkCmdDrawIndexed-Input-07939` (20; vs_in_attr0 at Location 0 not given by
+  vkCmdSetVertexInputEXT; valid with vertexAttributeRobustness / maintenance9). Not fixed (needs a look at their fetch
+  path).
+- Test setup, not code: out/ had no `lbppc_dlss.dll`/`nvngx_dlss*.dll`, so DLSS was off; copied from LBPPC-support/out.
+
+### Results (merge vs support beta4 `399ff60`, same scripted route: pod 40 s, movie 75 s; manor level 60 s; 30 fps; RTX 4090)
+
+Baseline 5d76962 has no build, so beta4 (later than 5d76962) is the comparison. Routes are scripted
+(BB_PAD_FILE). Community levels (whale, Zombots, the #9/#32 lights level) and Create mode are not reachable offline
+by script: not run.
+
+| ID | Result |
+|---|---|
+| R1a 1080p | no exit; FPS 30; pacing stddev median 1.8-2.0 ms (beta4 0.8-1.0); p99 median 37.9 ms (beta4 35.1-35.3, +8%: FAIL vs 5 %); latency 15-17 ms (beta4 10.4-10.6); Image sync 6/6, 5/5 equal; Clear: 0/0; view clamped 0/0 (lights place not visited); VRAM budget line once; no Run out of space / PM4 dropped; volume download lines 0 (beta4 21/26; the log only shows sync downloads, so not proven missing) |
+| R1b 1440p | no exit; p99 37.8 (beta4 35.5); same counts |
+| R1c cold | no exit; 101 slow frames (beta4 55), draws skipped >0 in 22 seconds (beta4 8); shader list not checked |
+| picture (numbers only) | pod 10 from the reference (beta4 1.1), map 19 (beta4 1.8); the difference is in the corners, the bottom row and the centre; same with LBP3_FILL_MASKED=0 and LBP3_B1RENDER_ATLAS=1. Frame generation's FinalComp/depth capture lines are missing (support work after 5d76962, not in HEAD either) |
+| V4 1440p, limits | 12.5 min, no OOM exit; 5 `GPU: video memory full: ... freed`; VRAM 2063 MiB flat; 0 `Game memory: released` lines |
+| I1g BB_GPU_ID=1 | FAIL: exit 0x17 at 31 s, `GPU: game memory binding ErrorUnknown` -> assert buffer_cache.cpp:1431 (vkQueueBindSparse). Repeat (m-i1g2): device lost in vkQueueSubmit at 31 s (exit 0x18), shortly after a
+bindSparse (report: out/runs/m-i1g2-gpu_fault_report.txt; it had been written to the worktree root). Support beta4
+ran 118 s on the same iGPU without it. `device-local memory ... shared` and `Object motion: off` lines present |
+| A2 | arm 1: 13 movie frames, orange max 0.01 %; arm 2 (LBPPC_FILL_MATCH=1): twice the map never opened (screen stays at the pod numbers, jump 2.4), so arm 2 FAILS on the route |
+| A3 arm 2 | LBPPC_VIEW_CLAMP=0: no exit, numbers as arm 1; lights need Ethan's eyes in the FNAF level |
+| S1z | R1a logs have no LBP3 60fps / FREECAM lines: pass |
+| S1o | BB_SHADNET_NPID (local dead server) + LBP3_60FPS=3: the "online session ... stay off" line, nothing installed: pass |
+| A8 | LBPPC_FREECAM=1: hooks on ("gooey 15 of 15"), route plays normally; the free camera cannot be turned on without the menu (lbp3gpu_freecam_poll inert) |
+| F1 | LBP3_60FPS=3: check_60fps_sites 15 PASS; statistics line every 5 s, 30.0 synced steps/s, no fault at load; 0 extra frames (limit 30, no S2 limiter yet) |
+| A5 | 1440p / 4K, ours / theirs, with and without EXTRA: no exit, no new lines; scene render size 2560x1440 applied; EXTRA "5 row pitches, GPU heap 1946 / 2658 MiB". Cache: theirs compiles about 20 new pipelines at each new size, ours 4 (ours reuses 1080p pipelines at 1440p/4K). Stripes / SMAA need Ethan's eyes |
+| H1 | LBPPC_SAMPLE=10: sampler line + SAMPLE blocks, no hang_report.txt: pass |
+| R2, L1p, V4r | not run (menu block not merged; needs two controllers; no 4 GB card) |
+
+## M-R2 (2026-11-25): Radeon iGPU device loss at ~31 s (I1g), fixed (uncommitted)
+
+**Cause: not the sparse binding.** Their `StageSpecialization::fetch_shader_data` is a plain `FetchShaderData` now
+(upstream #5112; ours was `std::optional`), so `GetProgram` hands every stage an engaged optional, empty for stages
+without a fetch shader. `RefreshGraphicsStages` kept the last engaged one: on EsGs (geometry) pipelines the Geometry
+stage is bound after the Export (vertex) stage and replaced its fetch data with an empty one. The draw then set no
+vertex inputs while the vertex shader declares them (`VUID-vkCmdDrawIndexed-Input-07939`, the 20 messages of M-R1;
+vs `95fc9845f4fb945c` 6 inputs, `afab4dd4a4c2cf80` 4 inputs, at the pod load). NVIDIA tolerates it; the Radeon iGPU
+faulted: the next `vkQueueBindSparse` returned ErrorUnknown (0x17) or the next submit lost the device (0x18).
+Evidence: every crash log has those two shaders' first empty-input draws a few lines before it; the binds at the
+failure are ordinary (64 KiB blocks, valid slabs, no double binds; same result with the bind done early as beta4 does,
+and with the arena in system memory via `BB_ARENA_LIMIT_MB=32`, so neither bind timing nor heap placement); heap 0
+(256 MiB device-local) is over budget (~358 MiB) in support beta4 as well, which runs fine.
+
+**Fix:** `vk_pipeline_cache.cpp` `RefreshGraphicsStages`: only the `SwStage::Vertex` stage's fetch data is kept.
+Also: `spirv_emit_context.cpp` geometry split no longer lists `gl_InvocationID` in the entry point interface twice
+(`VkShaderModuleCreateInfo-pCode-08737`; DefineVariable already adds it; the same duplicate is in LBPPC-support, not
+the crash cause, support runs with it). Kept as diagnostics: on a failed bind the binds, slabs, per-heap budgets and
+(with `BB_VMA_DUMP`) the allocator statistics are printed (`buffer_cache.cpp`); `vk_rasterizer.cpp` logs once per
+pipeline "vertex shader ... has a fetch shader but no vertex inputs" (silent after the fix).
+
+**Numbers** (podmovie route, fresh caches on the iGPU; pod step reads "not reached" only by the picture distance 10.7,
+the known merge picture difference): I1g before: 6 of 6 runs ended at 31-37 s. After: 4 runs (m-r2-i1g-a/b with a
+re-parse stopgap since removed, c with the root fix, d = final build) 263 s each, no exit, 17.0-17.5 FPS (beta4
+15.7), p99 62-63 ms. 4090 R1a (warm cache copy): FPS 30.0, pacing stddev 1.95 ms,
+p99 37.9 ms (M-R1: 1.81 / 37.9). 4090 validation pod + movie: 07939 0 (was 20), only `RuntimeSpirv-OpEntryPoint-08743`
+4 left (tessellation control reads Location 1 the vertex stage does not write; the iGPU shows it on beta4 too).
+Logs: out/runs/m-r2-*.log, batches r2a-r2i.
+
+**Open:** pipeline cache entries written by earlier merge builds may hold geometry modules with the doubled interface
+(fresh caches were used here); 08743 is shared with beta4 (separate look).
+
+## Left (G1 is NOT ready for R1)
+
+- (done in G1b) Decide and restore the base fixes of item 13.
+- Their features kept inert in G1 (their versions wait for G3 / S2 / A4): upscaler hooks (F51, F61, F108,
+  F109), MIN/MAX blend square pass, F111 thumbnail wait in the pipeline cache, timed flips, VRS, XeSS.
+- WSL / Linux build not run (memory ~6.8 GB free, under the 6 GB floor once a WSL build runs).
+- No synthetic-frame validation test in this tree (it lives in LBPPC-render).
+- object-motion-cache-test and shared-graphics-overlay-test do not link (lbppc_watch_set, same externs at
+  HEAD: probably not new); fsr-driver-test needs its fixture arguments.

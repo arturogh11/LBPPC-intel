@@ -146,6 +146,18 @@ Useful reading: [docs/troubleshooting.md](docs/troubleshooting.md) (the log, lin
 
 ## Credits
 
+**sethlikepie** and **Emre_exe** are co-owners of LBPPC, with me. They made
+[LittleBigPlanet 3 PC](https://github.com/sethlikepie/littlebigplanet3-pc), the other PC port of LittleBigPlanet 3,
+which is being merged into LBPPC (version 0.1.1, commit `07cc7e7`; the plan is in
+[docs/merge/PLAN.md](docs/merge/PLAN.md)). Their port brought, among much else, its 60 FPS work, the in-game menu,
+local multiplayer, and a newer shadPS4 renderer with LittleBigPlanet 3 fixes. Its credits carry over here:
+
+- **sgdc3**, for the LittleBigPlanet 3 work on shadPS4.
+- **FelipePrado0**'s [gow3_pc](https://github.com/FelipePrado0/gow3_pc), the native loader their port grew from, with
+  God of War III fixes from [cuesta4's shadPS4 fork](https://github.com/cuesta4/shadPS4) (and **eltutz**'s blend and
+  depth-stencil fixes from it).
+- **IFreemz**'s DLSS bridge (also listed below).
+
 LBPPC is built on the work of the Bloodborne PC port and the projects behind it. Its runtime and graphics layer were
 imported from version 1.9.5 of the [Bloodborne PC port](https://github.com/Supermedo/bloodborne_pc), at commit
 `ff42e28`, where the full history is.
@@ -170,6 +182,8 @@ some sort of AI assistance. This code is completely open source, so if you are s
 ## Licence
 
 GPL-3.0-or-later; see [LICENSE](LICENSE). Code taken from shadPS4 and the Bloodborne PC port keeps its own notices.
+Code taken from LittleBigPlanet 3 PC keeps its own SPDX lines: most of it is GPL-2.0-or-later (see
+[LICENSE-GPL-2.0](LICENSE-GPL-2.0)), and a few files, such as its DLSS and XeSS bridges, are MIT.
 
 This is an unofficial fan project, not affiliated with or endorsed by Sony Interactive Entertainment or Sumo Digital.
 LittleBigPlanet is a trademark of its owners.
