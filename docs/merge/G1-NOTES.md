@@ -600,3 +600,19 @@ Progress log (newest last):
 - Slow-PC rule proposal (S3 / E8; uncommitted at this line): `LBPPC_60FPS_SLOW_PC=1`, runtime_lbp3_60fps.c reports
   each 5 s window (`lbp3gpu_60fps_window`: synced steps/s, shown extras/s), lbp3_frame_rate.cpp: 3 windows in a row
   under 25 steps/s with >= 5 extras/s -> `slow_pc_30`, FrameRateLimit() 30 for the session. Off by default.
+- `aba5999`: slow-PC proposal committed (off). m6-slow / m6-slow2 (iGPU): fires at 15 s, lifts the worst stretch
+  (4 -> 8.5 steps/s), but a 60 session stays slower than a 30 one: E8 needs a start-up decision (RESULTS.md).
+- R1 after M-R6 (m6-r1): p99 36.2 ms, latency 10.6 ms, FPS 30.0: holds.
+- m6-r2c: the 60-fixed "no return" is their adaptive fallback in that level (also without frame generation, and
+  once before any switch), not the menu.
+
+### M-R6 status at the end (2026-11-27)
+
+| Item | State |
+|---|---|
+| Menu block | done as ours-with-their-rows (decision above): pages, frame rate row (S3 menu half: offline only, default 30), live display mode, Camera page, Create mouse switches (A8, default off; judging Ethan's), trophies switch, bloom |
+| Settings union | done for keys with a feature; their other keys kept by the unknown-key rule |
+| R2 | done except sign-in / invitation (not run: no real-server sign-in); FG / upscaler / display switching live: no crash |
+| Slow-PC rule | proposal behind `LBPPC_60FPS_SLOW_PC=1`, measured; not default; start-up rule proposed |
+| Not taken | their overlay file and look (ui_style), Recording / About / Trophies-list / button-mapping / players tabs, perf_stats layout, display monitor / exclusive-mode list, their test_graphics_settings / test_perf_overlay as such, launcher Debug-page keys (I2 rest) |
+| Open | 60 fixed + their adaptive fallback after a live return (RESULTS m6-r2b/r2c); 30 fps latency gap (M-R5) |

@@ -85,3 +85,9 @@ session started at 60 stays slower than a 30 fps session (~14 FPS = steps on thi
 session itself (60 Hz vblank pacing, hooks), not only the shown extra frames. So a live switch cannot be the whole rule:
 proposal for E8 = the launcher / run.py decide at start (a GPU that ran a 60 session under 25 steps/s, or under 30 FPS
 in a 30 session, starts at 30 next time with a note). Not built; Ethan's call.
+
+m6-r2c (start 60; limit 30 -> 60, then FG on -> off -> 60, no FG before the first return): the same as m6-r2b without
+frame generation: after limit 30 -> 60 the passes stay single (118-141 of 150 per 5 s, extras 1.4-4.2/s) for 15 s and
+after FG -> 60 for 20 s. Before any switch, the same level already fell into their fallback for two windows
+(extras 2.6 / 1.2) and came back (19.9). So the open point is their adaptive fallback in the 60 fixed path (50 ms passes
+in this level, pauses doubling to 8 s), which a live return lands in; not the menu, not frame generation.
