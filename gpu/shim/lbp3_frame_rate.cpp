@@ -239,6 +239,57 @@ extern "C" void lbp3gpu_frame_rate_report(double target_fps, double controller_f
 // steps a second against ~14 at 30). Judged on the runtime's 5 s windows with the game stepping: three in a row
 // under 25 steps a second -> the limit in effect is 30 for the rest of the session (BbSettings::FrameRateLimit; the
 // runtime goes back to single presents within a pass).
+// lbppc (merge M-R7): the start-up half (LBPPC_60FPS_SLOW_START=1, off by default; E8 is Ethan's). Every judged 5 s
+// window of a session that started above 30 is written to frame_rate_history.txt next to lbppc.ini (the session's
+// average steps a second, the window count, BB_GPU_ID); scripts/frame_rate_env.py reads it at the next start and
+// starts at 30 when that session stepped under 25 a second over at least 30 s. Choosing a frame rate in the menu
+// during such a session removes the file (the player's choice wins at the next start).
+namespace {
+std::string HistoryPath() {
+    const char* config = std::getenv("BB_CONFIG");
+    const std::string base = config && *config ? config : "lbppc.ini";
+    const size_t slash = base.find_last_of("/\\");
+    return slash == std::string::npos ? std::string("frame_rate_history.txt")
+                                      : base.substr(0, slash) + "/frame_rate_history.txt";
+}
+bool SlowStartOn() {
+    static const bool on = [] {
+        const char* env = std::getenv("LBPPC_60FPS_SLOW_START");
+        return env && env[0] == '1';
+    }();
+    return on;
+}
+void RecordWindow(double steps_per_s) {
+    static double sum = 0.0;
+    static int windows = 0;
+    sum += steps_per_s;
+    ++windows;
+    const std::string path = HistoryPath();
+    const std::string temp = path + ".tmp";
+    if (FILE* file = std::fopen(temp.c_str(), "w")) {
+        const char* gpu = std::getenv("BB_GPU_ID");
+        std::fprintf(file,
+                     "# LBPPC: the last 60 fps session on this PC (game steps a second over its 5 s windows); read at\n"
+                     "# start by scripts/frame_rate_env.py when LBPPC_60FPS_SLOW_START=1. Safe to delete.\n"
+                     "gpu_id=%s\nwindows=%d\nsteps_per_s=%.2f\nlimit=%d\n",
+                     gpu ? gpu : "", windows, sum / windows, BbSettings::Get().startup_frame_rate_limit);
+        std::fclose(file);
+        std::remove(path.c_str());
+        std::rename(temp.c_str(), path.c_str());
+    }
+}
+} // namespace
+
+namespace BbSettings {
+void ForgetSlowStart() { // the menu's frame rate row, in a session the start-up rule started at 30
+    if (Get().slow_start_30.exchange(false)) {
+        std::remove(HistoryPath().c_str());
+        std::printf("Frame rate: start-up rule cleared (frame_rate_history.txt removed): the next start uses the "
+                    "menu's choice\n");
+    }
+}
+} // namespace BbSettings
+
 extern "C" void lbp3gpu_60fps_window(double steps_per_s, double extra_per_s) {
     static const bool on = [] {
         const char* env = std::getenv("LBPPC_60FPS_SLOW_PC");
@@ -246,6 +297,10 @@ extern "C" void lbp3gpu_60fps_window(double steps_per_s, double extra_per_s) {
     }();
     static int low = 0;
     auto& v = BbSettings::Get();
+    if (SlowStartOn() && v.startup_frame_rate_limit != BbSettings::FrameRateOriginal &&
+        BbSettings::FrameRateLimit() != BbSettings::FrameRateOriginal && steps_per_s > 1.0) {
+        RecordWindow(steps_per_s);
+    }
     if (!on || v.slow_pc_30) {
         return;
     }

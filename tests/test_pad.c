@@ -8,6 +8,13 @@ static int unsetenv(const char *name) { return _putenv_s(name,""); }
 #endif
 
 static int capture;
+/* Video recording input log (gpu/shim/lbp3_record_input.cpp, merge M-R7): never recording here. */
+int lbp3_record_inputs_wanted(void) { return 0; }
+void lbp3_record_pad(const Lbp3PadRecord *record) { (void)record; }
+int lbp3_record_marker_button(void) { return -1; }
+int lbp3_record_marker_scancode(void) { return 0; }
+int lbp3_record_marker_swallow(void) { return 0; }
+void lbp3_record_marker(int player) { (void)player; }
 void bbgpu_input_note_read(void) {}
 void bbgpu_mouse_frame(BbMouseFrame *out) { memset(out,0,sizeof(*out)); }
 int bbgpu_overlay_captures_input(void) { return capture; }

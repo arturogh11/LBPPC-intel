@@ -54,6 +54,8 @@ constexpr Readout Readouts[] = {
     {"show_fps_graph", &Values::show_fps_graph},
     {"graph_game_frames", &Values::graph_game_frames},
     {"counter_colors", &Values::counter_colors},
+    {"show_upscaling", &Values::show_upscaler},  // lbp3 (merge M-R7; not "show_upscaler": no "upscaler=" inside)
+    {"show_ram_total", &Values::show_ram_total}, // lbp3 (merge M-R7)
 };
 
 /// lbp3 (merge M-R6): their switches with a key=0|1 each (LittleBigPlanet 3 PC lbp3_settings.cpp names).
@@ -62,7 +64,18 @@ constexpr Readout Switches[] = {
     {"mouse_create_buttons", &Values::mouse_create_buttons},
     {"mouse_create_menus", &Values::mouse_create_menus},
     {"trophies", &Values::trophies},
+    {"recording", &Values::recording}, // merge M-R7: their video recording, off by default
 };
+
+/// lbp3 (merge M-R7): other modules' keys (RegisterKeys).
+struct KeyHook {
+    bool (*set)(const std::string&, const std::string&);
+    void (*save)(FILE*);
+};
+std::vector<KeyHook>& KeyHooks() {
+    static std::vector<KeyHook> hooks;
+    return hooks;
+}
 
 /// One key=value; false for a key this file does not know (Save keeps those lines as they are).
 bool Set(Values& v, const std::string& key, const std::string& value) {
@@ -159,6 +172,11 @@ bool Set(Values& v, const std::string& key, const std::string& value) {
             }
         }
     } else {
+        for (const KeyHook& hook : KeyHooks()) { // lbp3 (merge M-R7): record_* (lbp3_record.cpp)
+            if (hook.set(key, value)) {
+                return true;
+            }
+        }
         return false;
     }
     return true;
@@ -240,6 +258,11 @@ void Load() {
         v.frame_rate_limit = NormalizeFrameRateLimit(std::atoi(limit));
     }
     v.startup_frame_rate_limit = v.frame_rate_limit;
+    // lbp3 (merge M-R7): run.py's 60-fps start-up rule started this session at 30 (LBPPC_60FPS_SLOW_START=1).
+    if (const char* slow = std::getenv("LBPPC_60FPS_SLOW_STARTED"); slow && *slow) {
+        v.slow_start_30 = true;
+        std::printf("Frame rate: started at 30 by the slow-PC start-up rule (last 60 fps session %s steps/s)\n", slow);
+    }
     // lbp3 (merge X2/M-R6): LBPPC_TROPHIES=0 turns trophies off for a session (the file's choice is kept).
     const char* trophies = std::getenv("LBPPC_TROPHIES");
     trophies_env_off = trophies && trophies[0] == '0';
@@ -535,7 +558,14 @@ void SaveOwn() {
         std::fprintf(file, "%s=%d\n", readout.key, int((v.*readout.member).load()));
     }
     std::fprintf(file, "mouse_create_speed=%.2f\nmenu_tab=%d\n", v.mouse_create_speed.load(), v.menu_tab.load());
+    for (const KeyHook& hook : KeyHooks()) { // lbp3 (merge M-R7)
+        hook.save(file);
+    }
     std::fclose(file);
+}
+
+void RegisterKeys(bool (*set)(const std::string& key, const std::string& value), void (*save)(FILE* file)) {
+    KeyHooks().push_back({set, save});
 }
 
 float PresetScale(int preset) {

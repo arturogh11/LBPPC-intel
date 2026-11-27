@@ -40,6 +40,7 @@ std::unique_ptr<AmdGpu::Liverpool> liverpool;
 // lbp3 60 fps test mode D (lbp3gpu_last_flip): the guest's last submit-and-flip.
 std::atomic<int> g_lbp3_last_flip_handle{-1}, g_lbp3_last_flip_index{-1};
 std::atomic<long long> g_lbp3_last_flip_arg{0};
+std::atomic<unsigned long long> g_lbp3_guest_flips{0}; // lbppc (merge M-R7): sceGnmSubmitAndFlip* calls
 
 namespace Libraries::GnmDriver {
 
@@ -2454,6 +2455,9 @@ s32 PS4_SYSV_ABI sceGnmSubmitAndFlipCommandBuffersForWorkload(
     u32* ccb_sizes_in_bytes, u32 vo_handle, u32 buf_idx, u32 flip_mode, s64 flip_arg) {
     LOG_DEBUG(Lib_GnmDriver, "called [buf = {}]", buf_idx);
     Lbp3OnSubmitFlip();
+    // lbppc (merge M-R7): flips the guest asked for, before the GPU thread gets to them (60 fps DRAIN:
+    // lbp3gpu_guest_flips - lbp3gpu_flips_done = frames between the game and the screen).
+    g_lbp3_guest_flips.fetch_add(1, std::memory_order_relaxed);
     g_lbp3_last_flip_handle = int(vo_handle);
     g_lbp3_last_flip_index = int(buf_idx);
     g_lbp3_last_flip_arg = flip_arg;

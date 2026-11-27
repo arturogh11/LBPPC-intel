@@ -16,6 +16,7 @@
 #include "bbport_settings.h"
 #include "lbp3_freecam.h" // lbp3 (merge M-R6): LittleBigPlanet 3 PC's free camera, teleport and Create mouse
 #include "lbp3_mouse.h"
+#include "lbp3_record.h" // lbp3 (merge M-R7): F9 video recording
 #include "lbp3_teleport.h"
 
 namespace Frontend {
@@ -293,6 +294,9 @@ bool WindowSDL::PollEvents() {
     }
     PollMenuFile(window);   // lbp3 (merge M-R6)
     ApplyDisplay(window);
+    if (BbOverlay::TakeInputReload()) { // lbp3 (merge M-R7): the menu's button mapping wrote input.ini (as F8)
+        reload_requested.store(true, std::memory_order_relaxed);
+    }
     Lbp3Mouse::Tick(window); // LBP3 mouse in Create (their R18): only while the runtime asks for it
     SDL_Event event;
     bool pad_used = false, mouse_used = false; // the cursor follows them too (UpdateCursor)
@@ -449,6 +453,13 @@ bool WindowSDL::PollEvents() {
         // mouse look): only once their runtime hooks report in (LBPPC_FREECAM=1 or the 60 fps hooks); F8 without the
         // free camera stays LBPPC's input.ini reload (handled above).
         if (Lbp3Teleport::HandleEvent(window, event) || Lbp3Freecam::HandleEvent(window, event)) {
+            continue;
+        }
+        // lbp3 (merge M-R7): their F9 starts / stops a video recording, once the menu's Recording page turned it on
+        // (lbppc.ini recording=1); otherwise F9 stays the game's.
+        if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key == SDLK_F9 &&
+            (BbSettings::Get().recording || Lbp3Record::Active())) {
+            Lbp3Record::Toggle();
             continue;
         }
         switch (event.type) {

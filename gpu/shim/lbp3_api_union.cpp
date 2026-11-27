@@ -17,10 +17,13 @@
 #include "../../src/record_pad.h"
 #include "video_core/renderer_vulkan/vk_semaphore.h"
 
+#include "bbport_overlay.h"
 #include "bbport_settings.h"
+#include "lbp3_runtime.h"
 
 extern std::atomic<unsigned long long> g_lbp3_flips_submitted, g_lbp3_flips_done;
 extern std::atomic<int> g_lbp3_last_flip_handle, g_lbp3_last_flip_index; // gnmdriver.cpp
+extern std::atomic<unsigned long long> g_lbp3_guest_flips;                // gnmdriver.cpp (merge M-R7)
 extern std::atomic<long long> g_lbp3_last_flip_arg;
 namespace Libraries::VideoOut { // videoout/driver.cpp, video_out.cpp (merge S2)
 extern std::atomic<bool> g_lbp3_timed_flips, g_lbp3_discard_next_flip;
@@ -42,7 +45,9 @@ int lbp3gpu_choice_begin(const char*, const char* const*, const char* const*, in
 int lbp3gpu_choice_poll(void) {
     return -2;
 }
-void lbp3gpu_trophy_notice(const char*, const char*, int) {}
+void lbp3gpu_trophy_notice(const char* icon, const char* name, int grade) {
+    BbOverlay::ShowTrophy(icon ? icon : "", name ? name : "", grade); // merge M-R7: their corner notice
+}
 
 int lbp3gpu_pad_background(void) {
     return 1;
@@ -94,6 +99,9 @@ uint64_t lbp3gpu_flips_done(void) {
 uint64_t lbp3gpu_flips_submitted(void) {
     return g_lbp3_flips_submitted.load(std::memory_order_relaxed);
 }
+uint64_t lbp3gpu_guest_flips(void) { // merge M-R7: gnmdriver.cpp, before the GPU thread
+    return g_lbp3_guest_flips.load(std::memory_order_relaxed);
+}
 void lbp3gpu_hang_report(FILE* out) {
     Vulkan::GpuFault::HangState(out);
 }
@@ -130,27 +138,20 @@ void lbp3gpu_rate_take(double* out) {
 
 // Free camera, teleport and Create mouse (merge M-R6): their lbp3_freecam.cpp, lbp3_teleport.cpp, lbp3_mouse.cpp.
 
-// Their video recording and bug report input logs (src/record_pad.h; their lbp3_record*.cpp are not taken: E5,
-// recording after the merge release): off.
-int lbp3_record_inputs_wanted(void) {
-    return 0;
-}
+// Their video recording input log is real since M-R7 (lbp3_record_input.cpp); their bug report's input log
+// (lbp3_bug_report.cpp) is not taken: LBPPC's report is the launcher's.
 int lbp3_report_inputs_wanted(void) {
     return 0;
 }
-void lbp3_record_pad(const Lbp3PadRecord*) {}
-int lbp3_record_marker_button(void) {
-    return -1;
-}
-int lbp3_record_marker_scancode(void) {
-    return 0;
-}
-int lbp3_record_marker_swallow(void) {
-    return 0;
-}
-void lbp3_record_marker(int) {}
-int lbp3_record_game_state(const Lbp3GameState*) {
-    return 0;
+
+// lbppc (merge M-R7): the runtime's functions for the menu's Players / Trophies / Recording pages (lbp3_runtime.h).
+static std::atomic<const Lbp3RuntimeServices*> runtime_services{nullptr};
+void lbp3gpu_set_runtime(const Lbp3RuntimeServices* services) {
+    runtime_services = services;
 }
 
 } // extern "C"
+
+const Lbp3RuntimeServices* Lbp3Runtime::Services() {
+    return runtime_services.load();
+}

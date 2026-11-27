@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include "runtime.h"
 #include "gpu/bbgpu.h"
+#include "gpu/lbp3gpu.h" /* lbp3gpu_set_runtime (merge M-R7) */
 #include "p31d_sort_guard.h" /* the draw-list sort guard's rule (render pipeline P3.1d) */
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error This prototype requires x86-64 GCC or Clang (including MinGW).
@@ -3377,6 +3378,10 @@ int main(int argc, char **argv) {
         }
         gpu_enabled=1; /* page tracking starts while the rasterizer registers guest memory */
         if (bbgpu_init(&gpu)) fail("GPU initialization failed");
+        /* The in-game menu's Players / Trophies / Recording pages (merge M-R7). */
+        static const Lbp3RuntimeServices services={runtime_trophy_count,runtime_trophy_get,runtime_pad_player,
+                                                   runtime_file_user_dir};
+        lbp3gpu_set_runtime(&services);
         printf("GPU: window and Vulkan presenter ready; SDK 0x%08x, %u HLE symbols\n",(unsigned)sdk,bbgpu_symbol_count());
     }
     unsigned char *traps = allocate(round_page((import_count + 1) * 32));

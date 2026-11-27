@@ -152,6 +152,7 @@ add_host_shader(camera_motion_vp.comp camera_motion_vp_tex_comp OBJ_TEX=1)
 add_host_shader(mask_fill.comp mask_fill_comp)
 add_host_shader(stable_depth.comp stable_depth_comp)
 add_host_shader(overlay_aa.comp overlay_aa_comp)
+add_host_shader(record_nv12.comp record_nv12_comp) # lbp3 (merge M-R7): video recording
 foreach(BPP IN ITEMS 8 16 32 64 96 128)
     add_host_shader(tiling.comp tiling_micro_${BPP}_comp BITS_PER_PIXEL=${BPP} IS_MACRO_TILED=0)
     add_host_shader(tiling.comp tiling_macro_${BPP}_comp BITS_PER_PIXEL=${BPP} IS_MACRO_TILED=1)
@@ -161,8 +162,8 @@ add_custom_target(host_shaders DEPENDS ${SHADER_HEADERS})
 file(GLOB_RECURSE VIDEO_CORE CONFIGURE_DEPENDS shadps4/video_core/*.cpp)
 file(GLOB_RECURSE RECOMPILER CONFIGURE_DEPENDS shadps4/shader_recompiler/*.cpp)
 list(FILTER VIDEO_CORE EXCLUDE REGEX "renderdoc\\.cpp$")
-# lbp3 (merge G1): their video recording needs their shim (lbp3_record); adapted later (PLAN section 2).
-list(FILTER VIDEO_CORE EXCLUDE REGEX "vk_record\\.cpp$")
+# lbp3 (merge M-R7): their video recording (vk_record.cpp, shim/lbp3_record*.cpp) is in; off unless lbppc.ini
+# recording=1 (the menu's Recording page).
 
 # bbport: the shader build, a fingerprint of the sources that decide what the pipeline cache
 # holds (the recompiler, the registers it reads, the pipeline keys and their serialization).
@@ -520,6 +521,12 @@ add_executable(settings-union-test EXCLUDE_FROM_ALL ../tests/test_settings_union
     shim/bbport_settings.cpp shim/lbp3_menu_options.cpp)
 target_include_directories(settings-union-test PRIVATE shim)
 target_compile_options(settings-union-test PRIVATE -UNDEBUG)
+
+# lbp3 (merge M-R7): the menu's Button mapping on input.ini, checked with the runtime's parser: ninja input-map-test.
+add_executable(input-map-test EXCLUDE_FROM_ALL ../tests/test_input_map.cpp shim/bbport_input_map.cpp
+    ../src/runtime_input_config.c)
+target_include_directories(input-map-test PRIVATE shim ../src)
+target_link_libraries(input-map-test PRIVATE PkgConfig::SDL3)
 
 if (WIN32)
     add_library(fsr-driver-fixture SHARED EXCLUDE_FROM_ALL ../tests/test_fsr_driver_fixture.cpp)

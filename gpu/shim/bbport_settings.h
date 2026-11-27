@@ -6,6 +6,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdio>
 #include <string>
 
 namespace BbSettings {
@@ -83,6 +84,10 @@ struct Values {
     std::atomic<bool> show_cpu{false};
     std::atomic<bool> show_ram{false};
     std::atomic<bool> show_fps_graph{false};
+    /// lbp3 (merge M-R7; their perf overlay's "Upscaler" and "RAM (game / total)" items): the upscaler in use and the
+    /// PC's total memory. lbppc.ini show_upscaling, show_ram_total; off by default.
+    std::atomic<bool> show_upscaler{false};
+    std::atomic<bool> show_ram_total{false};
     /// lbppc: the graph plots the game's own frames (its flips: 30 a second in LBP3) instead of every
     /// presented image, generated ones included, which hide the game's stutter (lbppc.ini graph_game_frames).
     std::atomic<bool> graph_game_frames{true};
@@ -186,6 +191,13 @@ struct Values {
     std::atomic<float> mouse_create_speed{1.0f};
     /// lbp3 (merge M-R6): trophies recorded (src/runtime_trophies.c; lbppc.ini trophies, LBPPC_TROPHIES=0 for a session).
     std::atomic<bool> trophies{true};
+    /// lbp3 (merge M-R7): their video recording (lbp3_record.h; F9, the menu's Recording page). lbppc.ini recording,
+    /// off by default: F9 does nothing until the page turns it on. Their record_* keys are lbppc.ini lines too.
+    std::atomic<bool> recording{false};
+    /// lbp3 (merge M-R7): the menu's 60-fps start-up rule for slow PCs (LBPPC_60FPS_SLOW_START=1, off by default):
+    /// set by Load when the last 60-fps session on this PC stepped the game under 25 times a second, so this session
+    /// starts at 30 (lbp3_frame_rate.cpp writes the measurement, <user>/frame_rate_history.txt).
+    std::atomic<bool> slow_start_30{false};
     /// lbp3 (merge M-R6): the in-game menu's last page (lbppc.ini menu_tab).
     std::atomic<int> menu_tab{0};
     /// lbp3 (merge M-R6; their Display tab): the window, changed live by the menu, applied by the window thread
@@ -224,6 +236,9 @@ bool ExtraFramesWanted();
 /// lbp3 F119 (merge M-R6; their rule): what the menu and the menu file's frame_rate_limit= call: sets the limit and,
 /// for any value but 30, turns frame generation off (never both). The new value is saved (a session override is not).
 void SetFrameRateLimit(int limit);
+/// lbp3 (merge M-R7; lbp3_frame_rate.cpp): the menu's frame rate row was used in a session the 60-fps start-up rule
+/// started at 30 (slow_start_30): the measurement is removed so the next start uses the player's choice.
+void ForgetSlowStart();
 /// The limit cannot change in this session: online (30 there, S3) or the extra-frame hooks were not installed at start.
 bool FrameRateOnline();
 /// lbp3 (merge M-R6): lbppc.ini trophies, unless LBPPC_TROPHIES=0 turned them off for this session.
@@ -235,6 +250,9 @@ bool Apply(const std::string& key, const std::string& value);
 
 /// Reads the file, then the environment overrides. Called once at start.
 void Load();
+/// lbp3 (merge M-R7): another module's lbppc.ini keys (their lbp3_record.cpp record_* keys): `set` gets every line
+/// this file does not know (true: taken), `save` writes that module's lines. Call before Load (a static initializer).
+void RegisterKeys(bool (*set)(const std::string& key, const std::string& value), void (*save)(FILE* file));
 /// Checks the loaded choice before the first frame; unsupported FSR 4 uses FSR 3.1.
 void ConfigureUpscalerSupport(bool fsr4, bool fsr411, const char* fsr411_problem = nullptr);
 /// After device creation: DLSS availability; a DLSS setting falls back to FSR 3.1 without it.

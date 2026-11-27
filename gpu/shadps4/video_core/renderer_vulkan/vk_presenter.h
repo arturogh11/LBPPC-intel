@@ -16,6 +16,7 @@
 #include "video_core/renderer_vulkan/host_passes/pp_pass.h"
 #include "video_core/renderer_vulkan/vk_frame_generation.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
+#include "video_core/renderer_vulkan/vk_record.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
@@ -165,6 +166,9 @@ private:
     Scheduler flip_scheduler;
     Swapchain swapchain;
     Runtime runtime;
+    /// lbp3 (merge M-R7): video recording (lbp3_record.h), fed from PrepareFrame: the game's own frames.
+    RecordPass record_pass{instance, draw_scheduler};
+    double record_last_prepare = 0.0;
     std::unique_ptr<Rasterizer> rasterizer;
     VideoCore::TextureCache& texture_cache;
     vk::UniqueCommandPool command_pool;

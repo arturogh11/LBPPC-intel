@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "bbgpu.h"
+#include "../src/trophy_info.h" /* RuntimeTrophy (merge M-R7: the menu's Trophies page) */
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -53,6 +54,8 @@ void lbp3gpu_player_status(int player, const char *text);
 /* Hang watchdog (src/runtime_sampler.c): VideoOut flips completed / submitted by the guest. */
 uint64_t lbp3gpu_flips_done(void);
 uint64_t lbp3gpu_flips_submitted(void);
+/* lbppc (merge M-R7): flips the guest asked for (sceGnmSubmitAndFlip*), before the GPU thread processed them. */
+uint64_t lbp3gpu_guest_flips(void);
 /* Hang watchdog: GPU state (timeline wait in progress, queue trace, breadcrumbs) into out. */
 void lbp3gpu_hang_report(FILE *out);
 /* LittleBigPlanet 3 60 fps mode (src/runtime_lbp3_60fps.c): 1 while the menu option is on and
@@ -104,6 +107,25 @@ typedef struct Lbp3MouseInput {
 } Lbp3MouseInput;
 int lbp3gpu_mouse_poll(Lbp3MouseInput *out);
 void lbp3gpu_mouse_want_relative(int on); /* capture / hide the pointer (Popit cursor mode) */
+
+/* lbppc (merge M-R7): what the in-game menu's Players, Trophies and Recording pages read from the runtime. The
+ * runtime (src/probe.c) hands the functions over once after bbgpu_init; renderer tests never do, and the pages then
+ * say "not available". Their overlay called runtime_trophy_count / runtime_pad_binding directly. */
+typedef struct Lbp3PadPlayer {
+    int32_t connected;   /* a controller drives this player now */
+    int32_t motion;      /* its motion sensors are on */
+    int32_t light_set;   /* the game set a light bar colour (light) */
+    uint8_t light[3];
+    char name[128];      /* the controller's name, empty without one */
+} Lbp3PadPlayer;
+typedef struct Lbp3RuntimeServices {
+    int (*trophy_count)(char *title, uint64_t title_size);  /* src/runtime_trophies.c (trophy_info.h) */
+    int (*trophy_get)(int index, RuntimeTrophy *out);
+    int (*pad_player)(int player, Lbp3PadPlayer *out);     /* player 0..3; returns the local player count */
+    const char *(*user_dir)(void);                         /* runtime_file_user_dir */
+} Lbp3RuntimeServices;
+void lbp3gpu_set_runtime(const Lbp3RuntimeServices *services);
+int runtime_pad_player(int player, Lbp3PadPlayer *out); /* src/runtime_pad.c (the runtime's, for the services) */
 #ifdef __cplusplus
 }
 #endif

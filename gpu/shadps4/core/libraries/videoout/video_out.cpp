@@ -64,6 +64,7 @@ std::atomic<bool> g_lbp3_discard_next_flip{false};
 extern std::atomic<double> g_lbp3_next_flip_target;
 extern thread_local int t_lbp3_flip_kind;
 extern thread_local double t_lbp3_flip_target;
+extern thread_local int t_lbp3_flip_rate; // merge M-R7
 
 static std::unique_ptr<VideoOutDriver> driver;
 
@@ -232,6 +233,7 @@ s32 PS4_SYSV_ABI sceVideoOutSubmitFlip(s32 handle, s32 bufferIndex, s32 flipMode
 
     t_lbp3_flip_kind = g_lbp3_next_flip_kind.exchange(0);
     t_lbp3_flip_target = g_lbp3_next_flip_target.exchange(0.0); // lbp3: F94
+    t_lbp3_flip_rate = port->flip_rate;                          // merge M-R7: latched at the guest's call
     if (!driver->SubmitFlip(port, bufferIndex, flipArg)) {
         LOG_ERROR(Lib_VideoOut, "Flip queue is full");
         return ORBIS_VIDEO_OUT_ERROR_FLIP_QUEUE_FULL;
@@ -409,6 +411,8 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
     const bool discard = g_lbp3_discard_next_flip.exchange(false);
     const int lbp3_kind = g_lbp3_next_flip_kind.exchange(0);
     const double lbp3_target = g_lbp3_next_flip_target.exchange(0.0);
+    // lbppc (merge M-R7): the flip rate as the guest had it when it asked for this flip (driver.cpp LatchedRate).
+    const int lbp3_rate = port->flip_rate;
 
     Platform::IrqC::Instance()->RegisterOnce(
         Platform::InterruptId::GfxFlip, [=](Platform::InterruptId irq) {
@@ -439,6 +443,7 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
             }
             t_lbp3_flip_kind = lbp3_kind;
             t_lbp3_flip_target = lbp3_target;
+            t_lbp3_flip_rate = lbp3_rate;
             const auto result = driver->SubmitFlip(port, buf_id, flip_arg, true, discard);
             ASSERT_MSG(result, "EOP flip submission failed");
         });

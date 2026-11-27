@@ -2,6 +2,8 @@
 // lbp3: in-engine video recording, encoder side (see lbp3_record.h, research R16_recording.md).
 #include "lbp3_record.h"
 #include "lbp3_record_input.h"
+#include "lbp3_runtime.h"   // lbppc (merge M-R7): the runtime's user folder
+#include "bbport_settings.h" // lbppc (merge M-R7): record_* keys live in lbppc.ini
 
 #include <algorithm>
 #include <chrono>
@@ -95,11 +97,16 @@ void SetStatus(std::string* field, const std::string& value) {
 }
 
 std::string DefaultFolder() {
+    // lbppc (merge M-R7): <user>/videos, the runtime's user folder (lbp3gpu_set_runtime); theirs was
+    // <LBP3_DATA_DIR>/user/videos.
+    const char* user = Lbp3Runtime::UserDir();
     const char* data = std::getenv("LBP3_DATA_DIR");
-    std::filesystem::path base = data && *data ? std::filesystem::path(data) : std::filesystem::current_path();
+    std::filesystem::path base = user && *user   ? std::filesystem::path(user)
+                                 : data && *data ? std::filesystem::path(data) / "user"
+                                                 : std::filesystem::current_path() / "user";
     std::error_code ec;
     const auto absolute = std::filesystem::absolute(base, ec);
-    return ((ec ? base : absolute) / "user" / "videos").string();
+    return ((ec ? base : absolute) / "videos").string();
 }
 
 void SizeFor(int resolution, int source_width, int source_height, int& w, int& h) {
@@ -568,7 +575,7 @@ std::string TimeName(int container) {
     localtime_r(&now, &tm);
 #endif
     char name[64];
-    std::strftime(name, sizeof(name), "LBP3_%Y-%m-%d_%H-%M-%S", &tm);
+    std::strftime(name, sizeof(name), "LBPPC_%Y-%m-%d_%H-%M-%S", &tm); // lbppc: LBPPC_ (theirs LBP3_)
     return std::string(name) + (container == ContainerMkv ? ".mkv" : ".mp4");
 }
 
@@ -675,8 +682,19 @@ void SaveKeys(FILE* file) {
                  int(settings.marker_pass.load()), int(settings.motion.load()), settings.audio_gain.load());
 }
 
+namespace {
+// lbppc (merge M-R7): their lbp3.ini record_* keys, read and written with lbppc.ini (BbSettings).
+[[maybe_unused]] const bool keys_registered =(BbSettings::RegisterKeys(&SetKey, &SaveKeys), true);
+} // namespace
+
 void Toggle() {
     int s = state;
+    // lbppc (merge M-R7): video recording is off unless the menu's Recording page (lbppc.ini recording=1) turned it
+    // on; stopping always works.
+    if (s == StateIdle && !BbSettings::Get().recording) {
+        std::printf("Recording: off (menu > Recording, lbppc.ini recording=1)\n");
+        return;
+    }
     if (s == StateIdle) {
         state.compare_exchange_strong(s, StateStarting);
     } else if (s == StateStarting) {

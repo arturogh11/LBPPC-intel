@@ -14,6 +14,7 @@
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "bbport_overlay.h"
 #include "bbport_settings.h"
+#include "lbp3_record.h" // lbp3 (merge M-R7): video recording
 #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
 #include "common/thread.h"
 #include "video_core/renderer_vulkan/vk_low_latency.h"
@@ -590,6 +591,17 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         runtime.FlushBarriers();
     }
     expected_ratio = static_cast<float>(image_size.width) / static_cast<float>(image_size.height);
+
+    // lbp3 (merge M-R7): video recording (lbp3_record.h; off unless lbppc.ini recording=1 and F9): the game image at
+    // the recording size, independent of the window. LBPPC's generated frames (frame generation) are not recorded:
+    // a video of a frame-generation session has the game's own frames.
+    {
+        const double record_now = Lbp3Record::Now();
+        record_last_prepare = record_now;
+        const bool record_srgb =
+            view_info.format == vk::Format::eR8G8B8A8Srgb || view_info.format == vk::Format::eB8G8R8A8Srgb;
+        record_pass.Capture(cmdbuf, image_view, image_size, record_srgb, record_now);
+    }
 
     image_view = fsr_pass.Render(cmdbuf, image_view, image_size, {frame->width, frame->height},
                                  fsr_settings, frame->is_hdr);

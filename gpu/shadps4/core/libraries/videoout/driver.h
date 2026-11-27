@@ -107,6 +107,7 @@ private:
         bool eop;
         double lbp3_target_ms = 0.0; // lbp3: F94: shown at this time (QPC ms) instead of on a vblank, 0 = vblank flip
         int lbp3_kind = 0;           // lbp3: 'E' extra, 'R' real, 'S' single (their 60 fps file), 0 = the game's own
+        int lbp3_rate = -1;          // lbppc (merge M-R7): the flip rate when the guest asked for it, -1 = not known
 
         operator bool() const noexcept {
             return frame != nullptr;

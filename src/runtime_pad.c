@@ -16,6 +16,8 @@
 #define _GNU_SOURCE
 #include "runtime.h"
 #include "gpu/bbgpu.h"
+#include "gpu/lbp3gpu.h" /* Lbp3PadPlayer (the menu's Players page, merge M-R7) */
+#include "record_pad.h"  /* video recording input log (merge M-R7) */
 #include "runtime_input_config.h"
 #include "runtime_motion.h"
 #include "runtime_mouse_touch.h"
@@ -1158,17 +1160,68 @@ static ABI int32_t pad_close(int32_t handle) {
     pthread_mutex_unlock(&lock);
     return r;
 }
+/* Video recording (from LittleBigPlanet 3 PC's runtime_pad.c, R16b/R16c; merge M-R7): the marker button and this read
+ * as the game got it, for the input log next to a video (gpu/shim/lbp3_record_input.cpp). Only while a recording
+ * wants inputs (lbp3_record_inputs_wanted). Under `lock`; p = player 0..3, g = its controller (or NULL). */
+static void record_marker_check(PadData *d, int p) {
+    static int prev[MAX_PLAYERS];
+    static const uint32_t bits[]={BTN_TOUCHPAD,BTN_R1,BTN_L1,BTN_R3,BTN_L3,0};
+    const int choice=lbp3_record_marker_button();
+    const uint32_t bit=choice>=0 && choice<6 ? bits[choice] : 0;
+    int down=bit && (d->buttons & bit);
+    const int sc=lbp3_record_marker_scancode();
+    if (p==0 && sc>0 && sc<SDL_SCANCODE_COUNT && !bbgpu_overlay_captures_input()) { /* the keyboard is player 1's */
+        const bool *k=SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetKeyboardState(NULL) : NULL;
+        if (k && k[sc]) down=1;
+    }
+    if (down && !prev[p]) lbp3_record_marker(p+1);
+    prev[p]=down;
+    if (down && bit && lbp3_record_marker_swallow()) {
+        d->buttons&=~bit;
+        if (bit==BTN_TOUCHPAD) { d->touch_count=0; memset(d->touches,0,sizeof(d->touches)); }
+    }
+}
+static void record_pad_read(const PadData *d, int p, SDL_Gamepad *g, int logged_in) {
+    Lbp3PadRecord r;
+    memset(&r,0,sizeof(r));
+    r.player=p+1; r.logged_in=logged_in; r.connected=d->connected;
+    r.buttons=d->buttons; r.lx=d->left_x; r.ly=d->left_y; r.rx=d->right_x; r.ry=d->right_y; r.l2=d->l2; r.r2=d->r2;
+    r.touch_count=d->touch_count>2 ? 2 : d->touch_count;
+    for (int i=0;i<r.touch_count;++i) { r.touch_x[i]=d->touches[i].x; r.touch_y[i]=d->touches[i].y; r.touch_id[i]=d->touches[i].id; }
+    for (int i=0;i<3;++i) { r.accel[i]=d->acceleration[i]; r.gyro[i]=d->angular_velocity[i]; }
+    for (int i=0;i<4;++i) r.orientation[i]=d->orientation[i];
+    r.keyboard=p==0;
+    r.freecam=runtime_freecam_capture;
+    r.menu=bbgpu_overlay_captures_input();
+    if (g) {
+        r.has_pad=1;
+        static const SDL_GamepadAxis ax[6]={SDL_GAMEPAD_AXIS_LEFTX,SDL_GAMEPAD_AXIS_LEFTY,SDL_GAMEPAD_AXIS_RIGHTX,
+                                            SDL_GAMEPAD_AXIS_RIGHTY,SDL_GAMEPAD_AXIS_LEFT_TRIGGER,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER};
+        for (int i=0;i<6;++i) { const float v=SDL_GetGamepadAxis(g,ax[i])/32767.0f; r.raw_axes[i]=v<-1.0f ? -1.0f : v; }
+        for (int b=0;b<SDL_GAMEPAD_BUTTON_COUNT && b<32;++b) if (SDL_GetGamepadButton(g,(SDL_GamepadButton)b)) r.raw_buttons|=1u<<b;
+        const char *name=SDL_GetGamepadName(g);
+        snprintf(r.device,sizeof(r.device),"%s%s",name ? name : "controller",r.keyboard ? " + keyboard" : "");
+    } else {
+        snprintf(r.device,sizeof(r.device),"%s",r.keyboard ? "keyboard" : "none");
+    }
+    lbp3_record_pad(&r);
+}
 static ABI int32_t pad_read_state(int32_t handle, PadData *data) {
     if (!handle_ok(handle)) return ERR_INVALID_HANDLE;
     if (!data) return ERR_INVALID_ARG;
     if (handle!=PAD_HANDLE) {
         pthread_mutex_lock(&lock);
         sample_local(data,&local[handle-1]); ++reads;
+        if (lbp3_record_inputs_wanted()) {
+            record_marker_check(data,handle-1);
+            record_pad_read(data,handle-1,local[handle-1].pad,local[handle-1].logged_in);
+        }
         pthread_mutex_unlock(&lock);
         return 0;
     }
     pthread_mutex_lock(&lock);
     sample(data); ++reads;
+    if (lbp3_record_inputs_wanted()) { record_marker_check(data,0); record_pad_read(data,0,gamepad,1); }
     pthread_mutex_unlock(&lock);
     /* Online: each change of the buttons and touches, to see what opened something in a shared game. */
     static int online=-1, told;
@@ -1235,6 +1288,27 @@ static ABI int32_t pad_light_bar(int32_t handle, const uint8_t *rgb) {
     if (g) SDL_SetGamepadLED(g,rgb[0],rgb[1],rgb[2]);
     pthread_mutex_unlock(&lock);
     return 0;
+}
+/* The in-game menu's Players page (merge M-R7; lbp3gpu_set_runtime): player `player` (0..3) now. Returns the
+ * session's local player count (LBPPC_LOCAL_PLAYERS). */
+int runtime_pad_player(int player, Lbp3PadPlayer *out) {
+    const int players=local_players();
+    if (!out) return players;
+    memset(out,0,sizeof(*out));
+    if (player<0 || player>=MAX_PLAYERS) return players;
+    pthread_mutex_lock(&lock);
+    SDL_Gamepad *g=player==0 ? gamepad : local[player].pad;
+    if (g) {
+        const char *name=SDL_GetGamepadName(g);
+        snprintf(out->name,sizeof(out->name),"%s",name ? name : "Controller");
+        out->connected=1;
+        out->motion=player==0 ? motion_sensors : local[player].motion_sensors;
+    }
+    const uint8_t *light=player==0 ? p1_light : local[player].light;
+    out->light_set=player==0 ? p1_light_set : local[player].light_set;
+    memcpy(out->light,light,3);
+    pthread_mutex_unlock(&lock);
+    return players;
 }
 static ABI int32_t pad_ok_handle(int32_t handle) { return handle_ok(handle) ? 0 : ERR_INVALID_HANDLE; }
 static ABI int32_t pad_ok_handle_flag(int32_t handle, uint8_t flag) { (void)flag; return pad_ok_handle(handle); }

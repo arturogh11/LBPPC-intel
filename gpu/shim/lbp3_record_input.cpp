@@ -16,7 +16,6 @@
 #include "../../src/record_pad.h"
 #include "lbp3_overlay.h"
 #include "lbp3_record.h"
-#include "lbp3_bug_report.h" // lbp3: PT4-REPORT
 
 namespace Lbp3RecordInput {
 
@@ -420,9 +419,8 @@ extern "C" int lbp3_record_inputs_wanted(void) {
 
 extern "C" void lbp3_record_pad(const Lbp3PadRecord* record) {
     using namespace Lbp3RecordInput;
-    if (record) {
-        Lbp3BugReport::NotePad(*record); // lbp3: PT4-REPORT: the report's last 30 s of input
-    }
+    // lbppc (merge M-R7): their bug report's input log (Lbp3BugReport::NotePad) is not taken: LBPPC's report is the
+    // launcher's (privacy rules there).
     if (!Wanted() || !record || record->player < 1 || record->player > Players) {
         return;
     }

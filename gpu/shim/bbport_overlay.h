@@ -46,6 +46,12 @@ void SetMenuOpen(int open);
 /// "counter", its title or its number). False: no such page.
 bool ShowTab(const std::string& name);
 
+/// lbp3 (merge M-R7): window thread, once per poll: the menu's button mapping wrote input.ini, reload it (as F8).
+bool TakeInputReload();
+/// lbp3 (merge M-R7; their ShowTrophy, lbp3gpu_trophy_notice): a trophy unlock notice in the corner for a few
+/// seconds, queued after one still shown. icon: a PNG path or empty; grade 1 platinum .. 4 bronze, 0 unknown.
+void ShowTrophy(const std::string& icon, const std::string& name, int grade);
+
 /// Window thread: the game's text dialog (sceImeDialog). Shown as a box on screen until
 /// `active` is false; typing goes to the window (sdl_window), the box only displays it.
 void SetTextEntry(bool active, const std::string& prompt, const std::string& text);
