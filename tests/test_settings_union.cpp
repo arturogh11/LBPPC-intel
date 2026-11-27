@@ -11,6 +11,7 @@
 #include <string>
 #include "bbport_settings.h"
 #include "lbp3_menu_options.h"
+#include "lbp3_window_fit.h"
 
 static void SetEnv(const char* name, const char* value) {
 #ifdef _WIN32
@@ -167,6 +168,26 @@ int main() {
         assert(fit == (O::Size{2536, 1312}));
         auto wl = O::WindowSizeOptions(fit, {1920, 1080});
         assert(wl.labels[wl.current] == "1920 x 1080" && wl.sizes.size() == 4);
+        // merge M-R9 (lbp3_window_fit in the Display page and the window): their PT3B-CLAMP asserts.
+        assert(O::FitWindow({2560, 1440}, fit) == fit && O::FitWindow({1920, 1080}, fit) == (O::Size{1920, 1080}));
+        assert(O::FitWindow({2560, 1440}, {}) == (O::Size{2560, 1440}) && O::WindowFit({0, 0}, {16, 39}) == O::Size{});
+        wl = O::WindowSizeOptions(fit, {2560, 1440}); // too big: selects the size it opens at
+        assert(wl.sizes.size() == 4 && wl.labels.back() == "Fits the screen (2536 x 1312)" && wl.current == 3);
+        wl = O::WindowSizeOptions(fit, {1700, 1000});
+        assert(wl.labels[wl.current] == "1700 x 1000 (custom)" && wl.sizes.size() == 5);
+        wl = O::WindowSizeOptions({3840, 2112}, {2560, 1440}); // 4K at 100%: 2560 x 1440 fits; 3840 x 2160 doesn't
+        assert(wl.labels[wl.current] == "2560 x 1440" && wl.labels.back() == "Fits the screen (3840 x 2112)");
+        wl = O::WindowSizeOptions({}, {3840, 2160}); // fit unknown: every preset
+        assert(wl.sizes.size() == 6 && wl.labels[wl.current] == "3840 x 2160");
+        // This PC's main monitor (Windows; {0, 0} elsewhere): a fit rounded as WindowFit rounds.
+        const O::Size here = Lbp3WindowFit::ForMonitorIndex(0);
+#ifdef _WIN32
+        assert(here.w >= 320 && here.h >= 180 && here.w % 8 == 0 && here.h % 2 == 0);
+        assert(Lbp3WindowFit::ForMonitorIndex(99) == here); // no such monitor: the main one
+        assert(!Lbp3WindowFit::CenterInWorkArea(nullptr) && Lbp3WindowFit::ForWindow(nullptr) == O::Size{});
+#else
+        assert(here == O::Size{});
+#endif
         const auto fr = O::FrameRateOptions(239.76, true);
         assert(fr.front().label == "30 (original)" && fr.back().value == O::FrameRateCustom);
         assert(fr[fr.size() - 4].label == "239 (your display)" && fr[fr.size() - 3].label == "Match display (239.76 Hz)");

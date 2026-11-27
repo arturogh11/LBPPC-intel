@@ -687,17 +687,24 @@ void DisplayRows() {
         s.display_mode = mode;
         ++s.display_request;
     }
-    static constexpr int sizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
-    char preview[48];
-    std::snprintf(preview, sizeof(preview), "%d x %d", s.windowed_width.load(), s.windowed_height.load());
+    // lbp3: PT3B-CLAMP (merge M-R9; their window size list, Lbp3Options::WindowSizeOptions): the presets that fit the
+    // window's monitor (work area minus the window frame, lbp3_window_fit), "Fits the screen" for the biggest, the
+    // current size as "(custom)" when it is none of them. Pixels, as the window thread applies them.
+    const Lbp3Display::State display = Lbp3Display::Snapshot();
+    Lbp3Options::Size fit{};
+    if (!display.monitors.empty()) {
+        const auto& here = display.monitors[std::clamp(display.window_monitor, 0, int(display.monitors.size()) - 1)];
+        fit = {here.fit_width, here.fit_height};
+    }
+    const bool sized = s.windowed_width > 0 && s.windowed_height > 0; // 0: started fullscreen, no windowed size yet
+    const Lbp3Options::WindowSizeList sizes = Lbp3Options::WindowSizeOptions(
+        fit, sized ? Lbp3Options::Size{s.windowed_width.load(), s.windowed_height.load()} : Lbp3Options::Size{1920, 1080});
     ImGui::BeginDisabled(mode != 0);
-    if (ImGui::BeginCombo("Window size", preview)) {
-        for (const auto& size : sizes) {
-            char label[48];
-            std::snprintf(label, sizeof(label), "%d x %d", size[0], size[1]);
-            if (ImGui::Selectable(label, size[0] == s.windowed_width && size[1] == s.windowed_height)) {
-                s.windowed_width = size[0];
-                s.windowed_height = size[1];
+    if (ImGui::BeginCombo("Window size", sizes.labels[sizes.current].c_str())) {
+        for (int i = 0; i < int(sizes.sizes.size()); ++i) {
+            if (ImGui::Selectable(sizes.labels[i].c_str(), i == sizes.current) && i != sizes.current) {
+                s.windowed_width = sizes.sizes[i].w;
+                s.windowed_height = sizes.sizes[i].h;
                 ++s.display_request;
             }
         }
@@ -706,7 +713,6 @@ void DisplayRows() {
     ImGui::EndDisabled();
     // lbp3 (merge M-R8; their Display tab): the monitor and the exclusive fullscreen mode, from the list the window
     // thread publishes (lbp3_display.h).
-    const Lbp3Display::State display = Lbp3Display::Snapshot();
     if (!display.monitors.empty()) {
         const int shown = std::clamp(s.monitor >= 0 ? s.monitor.load() : display.window_monitor, 0,
                                      int(display.monitors.size()) - 1);

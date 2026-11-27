@@ -22,10 +22,21 @@
 #include "lbp3_mouse.h"
 #include "lbp3_record.h" // lbp3 (merge M-R7): F9 video recording
 #include "lbp3_teleport.h"
+#include "lbp3_window_fit.h" // lbp3 (merge M-R9): window sizes that fit the work area
 
 namespace Frontend {
 
 namespace {
+// lbp3 (merge M-R9): the window's HWND for Lbp3WindowFit (null elsewhere: the fit is then unknown).
+void* NativeHandle(SDL_Window* window) {
+#ifdef _WIN32
+    return SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+#else
+    (void)window;
+    return nullptr;
+#endif
+}
+
 // lbp3 (merge M-R6; LittleBigPlanet 3 PC window.cpp PollMenuFile): LBPPC_MENU_FILE (LBP3_MENU_FILE) names a file of
 // menu commands, read again whenever it changes (tests and scripted launches; never on in a player's start):
 // "open" / "close" / "toggle" (the menu), "save" (write lbppc.ini), "tab=<page>", "key_press=<SDL key name>", their
@@ -130,8 +141,8 @@ int Millihertz(float hz) {
     return int(std::lround(double(hz) * 1000.0));
 }
 
-// lbp3 (merge M-R8; their PublishDisplays, without their window-fit sizes): the monitor list for the menu's Display
-// page (names, sizes, exclusive modes) and where the window is.
+// lbp3 (merge M-R8; their PublishDisplays; merge M-R9 with their window-fit sizes): the monitor list for the menu's
+// Display page (names, sizes, the biggest window that fits, exclusive modes) and where the window is.
 void PublishDisplays(SDL_Window* window) {
     Lbp3Display::State state;
     const SDL_DisplayID primary = SDL_GetPrimaryDisplay();
@@ -151,6 +162,11 @@ void PublishDisplays(SDL_Window* window) {
         const float density = desktop && bounds.w > 0 ? float(desktop->w) / float(bounds.w) : 1.0f;
         m.usable_width = int(usable.w * density);
         m.usable_height = int(usable.h * density);
+        { // lbp3: PT3B-CLAMP (merge M-R9): the biggest windowed size here, for the menu's window size list
+            const Lbp3Options::Size fit = Lbp3WindowFit::ForPoint(int((bounds.x + bounds.w / 2) * density),
+                                                                  int((bounds.y + bounds.h / 2) * density));
+            m.fit_width = fit.w, m.fit_height = fit.h;
+        }
         m.refresh_mhz = desktop ? Millihertz(desktop->refresh_rate) : 0;
         int count = 0;
         SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(id, &count);
@@ -210,11 +226,56 @@ void ApplyDisplay(SDL_Window* window) {
     bool ok = true;
     if (mode == 0) {
         ok = SDL_SetWindowFullscreen(window, false);
-        const int w = s.windowed_width, h = s.windowed_height;
-        if (ok && w > 0 && h > 0) {
-            ok = SDL_SetWindowSize(window, w, h);
-            SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display),
-                                  SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+        if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) {
+            SDL_RestoreWindow(window);
+        }
+        int w = s.windowed_width, h = s.windowed_height;
+        if (w <= 0 || h <= 0) { // merge M-R9: started fullscreen, no size chosen: their default (then fitted)
+            w = 1920, h = 1080;
+        }
+        if (ok) {
+            // lbp3: PT3B-CLAMP (merge M-R9; their ApplyDisplay): the size is in pixels; window coordinates may differ
+            // (display scaling). No bigger than the monitor's work area minus the window frame at its DPI
+            // (Lbp3WindowFit): Windows would keep a monitor-sized window inside the work area itself.
+            SDL_SyncWindow(window);
+            int lw = 0, lh = 0, pw = 0, ph = 0;
+            SDL_GetWindowSize(window, &lw, &lh);
+            SDL_GetWindowSizeInPixels(window, &pw, &ph);
+            const float scale = lw > 0 && pw > 0 ? float(pw) / float(lw) : 1.0f;
+            const Lbp3Options::Size fit = Lbp3WindowFit::ForWindow(NativeHandle(window));
+            SDL_Rect usable{};
+            if (fit.w > 0 && fit.h > 0) {
+                const Lbp3Options::Size opens = Lbp3Options::FitWindow({w, h}, fit);
+                if (opens.w != w || opens.h != h) {
+                    std::printf("Window: %dx%d does not fit this screen (work area minus the window frame); "
+                                "opening at %dx%d\n", w, h, opens.w, opens.h);
+                }
+                w = opens.w, h = opens.h;
+            } else if (display && SDL_GetDisplayUsableBounds(display, &usable) && usable.w > 0 && usable.h > 0) {
+                w = std::min(w, int(usable.w * scale)); // room for the title bar and borders
+                h = std::min(h, int((usable.h - 40) * scale));
+            }
+            ok = SDL_SetWindowSize(window, std::max(1, int(std::lround(w / scale))),
+                                   std::max(1, int(std::lround(h / scale))));
+            SDL_SyncWindow(window);
+            SDL_GetWindowSizeInPixels(window, &pw, &ph); // one correction (rounding, the scale changed)
+            if ((pw != w || ph != h) && pw > 0 && ph > 0) {
+                SDL_GetWindowSize(window, &lw, &lh);
+                SDL_SetWindowSize(window, std::max(1, int(std::lround(double(lw) * w / pw))),
+                                  std::max(1, int(std::lround(double(lh) * h / ph))));
+                SDL_SyncWindow(window);
+            }
+            // Centred in the work area, title bar included (SDL centres the client area).
+            if (!Lbp3WindowFit::CenterInWorkArea(NativeHandle(window))) {
+                SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display),
+                                      SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+            }
+            // The size the window really has is the windowed size from now on (as dragging its edge).
+            SDL_GetWindowSizeInPixels(window, &pw, &ph);
+            if (pw > 0 && ph > 0) {
+                s.windowed_width = pw;
+                s.windowed_height = ph;
+            }
         }
     } else {
         SDL_DisplayMode chosen{};
@@ -268,12 +329,33 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title) : width{width_}
     const bool full = exclusive || (mode ? !std::strcmp(mode, "borderless") : fullscreen && fullscreen[0] == '1');
     // A window larger than the screen's free area (taskbar excluded) is made smaller, keeping
     // its aspect: the title bar stays reachable.
-    SDL_Rect usable{};
-    if (!full && width_ > 0 && height_ > 0 && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable) &&
-        usable.w > 0 && usable.h > 0) {
-        const double fit = std::min({1.0, double(usable.w) / width_, double(usable.h - 40) / height_});
-        width_ = std::max(640, int(width_ * fit));
-        height_ = std::max(360, int(height_ * fit));
+    // lbp3: PT3B-CLAMP (merge M-R9): the free area is the work area minus the window frame at the monitor's DPI
+    // (Lbp3WindowFit, in pixels, turned into window coordinates); the usable area less 40 for the title bar where
+    // that is unknown (not Windows), as before.
+    if (!full && width_ > 0 && height_ > 0) {
+        const SDL_DisplayID primary = SDL_GetPrimaryDisplay();
+        double room_w = 0.0, room_h = 0.0;
+        const Lbp3Options::Size fit = Lbp3WindowFit::ForMonitorIndex(0);
+        const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(primary);
+        SDL_Rect bounds{}, usable{};
+        if (fit.w > 0 && fit.h > 0 && desktop && SDL_GetDisplayBounds(primary, &bounds) && bounds.w > 0) {
+            const double density = double(desktop->w) / double(bounds.w);
+            room_w = fit.w / density;
+            room_h = fit.h / density;
+        } else if (SDL_GetDisplayUsableBounds(primary, &usable) && usable.w > 0 && usable.h > 0) {
+            room_w = usable.w;
+            room_h = usable.h - 40;
+        }
+        if (room_w > 0.0 && room_h > 0.0) {
+            const double scale = std::min({1.0, room_w / width_, room_h / height_});
+            if (scale < 1.0) {
+                std::printf("Window: %dx%d does not fit this screen (work area minus the window frame); opening at "
+                            "%dx%d\n", width_, height_, std::max(640, int(width_ * scale)),
+                            std::max(360, int(height_ * scale)));
+            }
+            width_ = std::max(640, int(width_ * scale));
+            height_ = std::max(360, int(height_ * scale));
+        }
     }
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title);
@@ -344,10 +426,13 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title) : width{width_}
         s.display_mode = exclusive ? 2 : full ? 1 : 0;
         s.display_applied = s.display_mode.load();
         if (!full) {
-            int lw = 0, lh = 0;
-            SDL_GetWindowSize(window, &lw, &lh);
-            s.windowed_width = lw;
-            s.windowed_height = lh;
+            // merge M-R9: centred in the work area, title bar included (Lbp3WindowFit; SDL centred the client area),
+            // and the windowed size in pixels (the Display page's sizes; ApplyDisplay converts).
+            Lbp3WindowFit::CenterInWorkArea(NativeHandle(window));
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(window, &pw, &ph);
+            s.windowed_width = pw;
+            s.windowed_height = ph;
         }
     }
     if (on_hdr_display) {
