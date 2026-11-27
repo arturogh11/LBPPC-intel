@@ -55,6 +55,16 @@ void NoteVblankApi(VblankApi api, const void* caller) {
 }
 } // namespace
 
+// lbp3 (merge S2, from LittleBigPlanet 3 PC): their 60 fps file marks the guest's next flip: its present kind
+// ('E' extra, 'R' real, 'S' single; lbp3gpu_mark_next_flip), discarded (lbp3gpu_discard_next_flip: completed for the
+// game, never presented) and its F94 timed target (lbp3gpu_flip_target_ms). Handed to VideoOutDriver::SubmitFlip by
+// thread-local (driver.cpp).
+std::atomic<int> g_lbp3_next_flip_kind{0};
+std::atomic<bool> g_lbp3_discard_next_flip{false};
+extern std::atomic<double> g_lbp3_next_flip_target;
+extern thread_local int t_lbp3_flip_kind;
+extern thread_local double t_lbp3_flip_target;
+
 static std::unique_ptr<VideoOutDriver> driver;
 
 void PS4_SYSV_ABI sceVideoOutSetBufferAttribute(BufferAttribute* attribute, PixelFormat pixelFormat,
@@ -220,6 +230,8 @@ s32 PS4_SYSV_ABI sceVideoOutSubmitFlip(s32 handle, s32 bufferIndex, s32 flipMode
     LOG_DEBUG(Lib_VideoOut, "bufferIndex = {}, flipMode = {}, flipArg = {}", bufferIndex, flipMode,
               flipArg);
 
+    t_lbp3_flip_kind = g_lbp3_next_flip_kind.exchange(0);
+    t_lbp3_flip_target = g_lbp3_next_flip_target.exchange(0.0); // lbp3: F94
     if (!driver->SubmitFlip(port, bufferIndex, flipArg)) {
         LOG_ERROR(Lib_VideoOut, "Flip queue is full");
         return ORBIS_VIDEO_OUT_ERROR_FLIP_QUEUE_FULL;
@@ -393,6 +405,10 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
     if (!port) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
     }
+    // lbp3 (merge S2): their 60 fps file's marks for this flip (discarded, kind, timed target), taken now.
+    const bool discard = g_lbp3_discard_next_flip.exchange(false);
+    const int lbp3_kind = g_lbp3_next_flip_kind.exchange(0);
+    const double lbp3_target = g_lbp3_next_flip_target.exchange(0.0);
 
     Platform::IrqC::Instance()->RegisterOnce(
         Platform::InterruptId::GfxFlip, [=](Platform::InterruptId irq) {
@@ -421,7 +437,9 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
             if (LbppcDrawPos::Enabled()) {
                 LbppcDrawPos::FlipStage(2);
             }
-            const auto result = driver->SubmitFlip(port, buf_id, flip_arg, true);
+            t_lbp3_flip_kind = lbp3_kind;
+            t_lbp3_flip_target = lbp3_target;
+            const auto result = driver->SubmitFlip(port, buf_id, flip_arg, true, discard);
             ASSERT_MSG(result, "EOP flip submission failed");
         });
 

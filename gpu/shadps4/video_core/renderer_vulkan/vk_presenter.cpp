@@ -45,6 +45,7 @@
 #include <thread>
 #include <vector>
 #include <vk_mem_alloc.h>
+#include "lbp3_frame_rate.h"
 #include "video_core/buffer_cache/lbppc_drawpos.h"
 #ifdef MemoryBarrier
 #undef MemoryBarrier // bbport: winnt.h macro (through fmt), clashes with vk::MemoryBarrier
@@ -808,6 +809,34 @@ Frame* Presenter::PrepareBlankFrame(bool present_thread) {
     return frame;
 }
 
+// lbp3 (merge S2, from LittleBigPlanet 3 PC vk_presenter.cpp): the GPU has finished a frame (F94 timed flips).
+void Presenter::WaitRendered(vk::Semaphore ready, u64 tick) {
+    if (!ready) {
+        return;
+    }
+    const vk::SemaphoreWaitInfo info{
+        .semaphoreCount = 1,
+        .pSemaphores = &ready,
+        .pValues = &tick,
+    };
+    // A lost device ends the process with a report; a timeout waits again (reported once > 5 s).
+    for (int seconds = 1;; ++seconds) {
+        const vk::Result result = instance.GetDevice().waitSemaphores(&info, 1'000'000'000);
+        if (result == vk::Result::eSuccess) {
+            break;
+        }
+        if (result == vk::Result::eErrorDeviceLost) {
+            GpuFault::Lost(instance.GetDevice(), "waitSemaphores (frame rendered)");
+        }
+        if (result != vk::Result::eTimeout) {
+            break;
+        }
+        if (seconds == 5) {
+            GpuFault::Report(instance.GetDevice(), "frame-rendered wait stuck > 5 s", result);
+        }
+    }
+}
+
 void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame) {
     if (!is_reusing_frame && is_game_frame && LbppcDrawPos::Enabled()) {
         LbppcDrawPos::FlipStage(6);
@@ -1205,6 +1234,7 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last) {
                          vk::Filter::eLinear);
         // bbport: the settings menu / FPS counter over the frame, at display resolution.
         BbOverlay::NotePresent();
+        Lbp3FrameRate::NotePresent(); // lbp3 F119 (merge S2): presents per second for the frame rate status
         const bool overlay = BbOverlay::Visible();
         const std::array post_barriers{
             vk::ImageMemoryBarrier{

@@ -57,6 +57,10 @@ struct Frame {
     bool pillarbox{}; ///< lbppc: a wide frame without a 3D scene (a movie, a loading screen), shown 16:9
     /// lbppc (#71): when the game's flip for this frame came (EOP flips), for LBPPC_PRESENT_PACE.
     std::chrono::steady_clock::time_point flip_time{};
+    /// lbp3 (merge S2, LittleBigPlanet 3 PC): their 60 fps file's present kind ('E', 'R', 'S', 0 = the game's own) and
+    /// F94 timed-flip times (QPC ms: target, queued, the flip before it done, flipped, GPU finished).
+    u8 lbp3_kind{};
+    double lbp3_target_ms{0.0}, lbp3_queued_ms{0.0}, lbp3_start_ms{0.0}, lbp3_flip_ms{0.0}, lbp3_ready_ms{0.0};
 };
 
 enum SchedulerType {
@@ -118,6 +122,8 @@ public:
     Frame* PrepareBlankFrame(bool present_thread);
 
     void Present(Frame* frame, bool is_reusing_frame = false, bool is_game_frame = true);
+    /// lbp3 (merge S2): waits until the GPU has finished a frame (their F94 timed flips).
+    void WaitRendered(vk::Semaphore ready, u64 tick);
     Frame* PrepareLastFrame();
 
 private:
