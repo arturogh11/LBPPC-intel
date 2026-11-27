@@ -65,6 +65,39 @@ class FrameRateEnvTest(unittest.TestCase):
         self.assertEqual(frame_rate_env.apply(env, self.ini('frame_rate_limit=60\n')), '')
         self.assertNotIn('BB_VBLANK_HZ', env)
 
+    def history(self, ini, text):
+        (ini.parent / frame_rate_env.HISTORY).write_text(text, encoding='utf-8')
+
+    def test_slow_start_rule_is_off_by_default(self):
+        ini = self.ini('frame_rate_limit=60\n')
+        self.history(ini, 'gpu_id=\nwindows=20\nsteps_per_s=11.8\n')
+        env = {}
+        self.assertIn('extra frames on', frame_rate_env.apply(env, ini))
+        self.assertEqual(env['LBPPC_FRAME_RATE_LIMIT'], '60')
+
+    def test_slow_start_rule_starts_a_slow_pc_at_30(self):
+        ini = self.ini('frame_rate_limit=60\n')
+        self.history(ini, '# note\ngpu_id=1\nwindows=20\nsteps_per_s=11.8\nlimit=60\n')
+        env = {'LBPPC_60FPS_SLOW_START': '1', 'BB_GPU_ID': '1'}
+        line = frame_rate_env.apply(env, ini)
+        self.assertIn('started at 30', line)
+        self.assertEqual(env['LBPPC_FRAME_RATE_LIMIT'], '30')
+        self.assertEqual(env['LBPPC_60FPS_SLOW_STARTED'], '11.8')
+        self.assertNotIn('LBPPC_60FPS', env)
+        # Another GPU, too short a session, a fast session, a broken file: 60 as chosen.
+        for text, gpu in (('gpu_id=1\nwindows=20\nsteps_per_s=11.8\n', '0'),
+                          ('gpu_id=1\nwindows=3\nsteps_per_s=11.8\n', '1'),
+                          ('gpu_id=1\nwindows=20\nsteps_per_s=29.9\n', '1'),
+                          ('gpu_id=1\nwindows=x\n', '1')):
+            self.history(ini, text)
+            env = {'LBPPC_60FPS_SLOW_START': '1', 'BB_GPU_ID': gpu}
+            self.assertIn('extra frames on', frame_rate_env.apply(env, ini))
+            self.assertEqual(env['LBPPC_FRAME_RATE_LIMIT'], '60')
+        # A tester's session limit is not second-guessed.
+        self.history(ini, 'gpu_id=\nwindows=20\nsteps_per_s=11.8\n')
+        env = {'LBPPC_60FPS_SLOW_START': '1', 'LBPPC_FRAME_RATE_LIMIT': '60'}
+        self.assertIn('extra frames on', frame_rate_env.apply(env, ini))
+
 
 if __name__ == '__main__':
     unittest.main()

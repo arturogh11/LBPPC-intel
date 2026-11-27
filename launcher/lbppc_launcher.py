@@ -172,13 +172,20 @@ DIAGNOSTICS = [('frame_stats', 'BB_FRAME_STATS', N_('Frame log'), N_('Frame rate
                 N_('What the game\'s Friends menu holds, every 5 seconds while online.'), False),
                ('async_shaders', 'BB_ASYNC_PIPELINES', N_('Background shader builds'),
                 N_('A shader the game hasn\'t used before is built without pausing the game. Off: no pop-in, but '
-                   'the game can freeze for a moment the first time.'), True)]
+                   'the game can freeze for a moment the first time.'), True),
+               # merge M-R7: the 60 fps start-up rule for slow PCs (off; E8). Only acts with a frame rate above 30.
+               ('slow_start', 'LBPPC_60FPS_SLOW_START', N_('Start slow PCs at 30'),
+                N_('With a frame rate above 30: if the last such session ran the game under 25 steps a second on '
+                   'this PC, the next one starts at 30.'), False)]
 # The Debug page's Performance overlay: lbppc.ini switches, which the in-game menu (Insert) also changes.
 OVERLAY = [('show_fps', N_('Frame rate'), False), ('show_frame_times', N_('Frame times'), False),
            ('show_latency', N_('Render latency'), False), ('show_vram', N_('Video memory'), False),
            ('show_gpu', N_('GPU usage'), False), ('show_cpu', N_('CPU usage'), False), ('show_ram', N_('RAM usage'), False),
            ('show_fps_graph', N_('Frame time graph'), False), ('graph_game_frames', N_('Graph the game\'s own frames'), True),
-           ('counter_colors', N_('Colour-coded values'), True)]
+           ('counter_colors', N_('Colour-coded values'), True),
+           # merge M-R7: LittleBigPlanet 3 PC's counter items, video recording and Create mouse (the menu's keys).
+           ('show_upscaling', N_('Upscaler'), False), ('show_ram_total', N_("PC's total RAM"), False),
+           ('recording', N_('Video recording (F9)'), False), ('mouse_create', N_('Mouse in Create mode'), False)]
 DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': 'dlss', 'latency': 'on',
             'upscaling': 'off', 'sharpening': 'medium', 'beta_notice_seen': False,
             'online': False, 'online_name': '', 'password': '', 'lbppc_signin': None, 'discord_presence': True, 'save_file': save_files.MAIN, 'discord_app_id': '',

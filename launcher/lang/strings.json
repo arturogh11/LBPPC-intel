@@ -497,5 +497,11 @@
  "Choose the LittleBigPlanet 3 PC folder",
  "Imported from LittleBigPlanet 3 PC: {what}",
  "No LittleBigPlanet 3 PC saves or settings in that folder",
- "Import failed: {error}"
+ "Import failed: {error}",
+ "Start slow PCs at 30",
+ "With a frame rate above 30: if the last such session ran the game under 25 steps a second on this PC, the next one starts at 30.",
+ "Upscaler",
+ "PC's total RAM",
+ "Video recording (F9)",
+ "Mouse in Create mode"
 ]

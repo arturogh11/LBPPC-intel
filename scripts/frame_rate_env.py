@@ -15,6 +15,30 @@ from pathlib import Path
 
 DEFAULT_MODE = '23'  # their default (lbp3_settings.h lbp3_60fps_mode: X, the full interpolation)
 
+# The slow-PC start-up rule (merge M-R7, LBPPC_60FPS_SLOW_START=1, off by default; E8): the game writes this file next
+# to lbppc.ini during a 60 fps session (gpu/shim/lbp3_frame_rate.cpp). A session on the same GPU (BB_GPU_ID) that
+# stepped the game under SLOW_STEPS times a second over at least SLOW_WINDOWS 5 s windows starts the next one at 30.
+HISTORY = 'frame_rate_history.txt'
+SLOW_STEPS = 25.0
+SLOW_WINDOWS = 6
+
+
+def slow_history(path: Path, gpu_id: str):
+    """The last 60 fps session's steps a second when the start-up rule applies to it, else None."""
+    values = {}
+    try:
+        for line in path.read_text(encoding='utf-8', errors='replace').splitlines():
+            key, sep, value = line.partition('=')
+            if sep and not key.startswith('#'):
+                values[key.strip()] = value.strip()
+        steps = float(values.get('steps_per_s', ''))
+        windows = int(values.get('windows', '0'))
+    except (OSError, ValueError):
+        return None
+    if values.get('gpu_id', '') != gpu_id or windows < SLOW_WINDOWS or steps >= SLOW_STEPS:
+        return None
+    return steps
+
 
 def normalize(limit: int) -> int:
     """As BbSettings::NormalizeFrameRateLimit: 30, 31..1000, 0 or -1."""
@@ -67,6 +91,13 @@ def apply(env: dict, ini: Path) -> str:
     if frame_gen != 'off':
         env['LBPPC_FRAME_RATE_LIMIT'] = '30'
         return f'Frame rate: limit {limit} off while frame generation ({frame_gen}) is on'
+    if env.get('LBPPC_60FPS_SLOW_START') == '1' and not env.get('LBPPC_FRAME_RATE_LIMIT'):
+        steps = slow_history(ini.parent / HISTORY, env.get('BB_GPU_ID', ''))
+        if steps is not None:
+            env['LBPPC_FRAME_RATE_LIMIT'] = '30'
+            env['LBPPC_60FPS_SLOW_STARTED'] = f'{steps:.1f}'
+            return (f'Frame rate: limit {limit} started at 30: the last 60 fps session on this PC ran {steps:.1f} game '
+                    f'steps a second (under {SLOW_STEPS}; LBPPC_60FPS_SLOW_START)')
     env['LBPPC_FRAME_RATE_LIMIT'] = str(limit)
     env.setdefault('LBPPC_60FPS', DEFAULT_MODE)
     env.setdefault('BB_VBLANK_HZ', '60')

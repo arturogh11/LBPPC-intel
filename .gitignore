@@ -59,3 +59,4 @@ lbppc.ini
 # A tester's switches (run.py); packaging/beta.env is the template the beta packages ship
 /beta.env
 bbport.ini
+frame_rate_history.txt
