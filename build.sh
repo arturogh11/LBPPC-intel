@@ -125,4 +125,7 @@ if [[ ${1:-} == --test ]]; then
     out/mp3-test tests/data/sine.mp3
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${includes[@]}" -I. -Isrc tests/test_videodec.c "${ffmpeg[@]}" "${libraries[@]}" -o out/videodec-test
     out/videodec-test tests/data/tiny.h264
+    # Trophies (from LittleBigPlanet 3 PC, merge step X2): unlock rules, the platinum, the launcher's trophies.log.
+    "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_trophies.c -o out/trophies-test
+    out/trophies-test
 fi

@@ -489,5 +489,13 @@
  "Save backups",
  "Press Restore again to go back to {when}.",
  "Saves restored from {when}",
- "The backup could not be restored: {error}"
+ "The backup could not be restored: {error}",
+ "Import from LittleBigPlanet 3 PC...",
+ "Drawn by the game, 60 FPS (beta, offline)",
+ "Drawn by the game, 120 FPS (beta, offline)",
+ "Drawn by the game, display rate (beta, offline)",
+ "Choose the LittleBigPlanet 3 PC folder",
+ "Imported from LittleBigPlanet 3 PC: {what}",
+ "No LittleBigPlanet 3 PC saves or settings in that folder",
+ "Import failed: {error}"
 ]

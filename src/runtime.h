@@ -65,6 +65,7 @@ uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *n
 uintptr_t runtime_kernel_resolve(const char *name);
 uintptr_t runtime_file_resolve(const char *name);
 uintptr_t runtime_services_resolve(const char *name);
+uintptr_t runtime_trophies_resolve(const char *name); /* runtime_trophies.c (merge X2) */
 void runtime_file_report(void);
 /* LittleBigPlanet 3 PC's LBP3_* variable names (runtime_env_compat.c): applied before main, reported once. */
 void runtime_env_compat_apply(void);
@@ -110,6 +111,8 @@ int runtime_memory_is_readable(uintptr_t address, uint64_t size);
 void runtime_lbp3_60fps_install(unsigned char *image, uint64_t size);
 /* Where the player is, for the Discord status (runtime_lbp3_60fps.c; safe from any thread). */
 void runtime_lbp3_place(char *details, size_t details_size, char *state, size_t state_size);
+/* LittleBigPlanet 3 PC's Discord status from the game (runtime_discord.c, merge X2). */
+void runtime_discord_start(void);
 int runtime_lbp3_report_context(char *out, size_t size);
 const char *runtime_thread_name(void);
 /* LBP3_60FPS_PROBE: which memory the extra frame writes and who writes it (runtime_lbp3_probe.c). */

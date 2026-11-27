@@ -3454,6 +3454,9 @@ int main(int argc, char **argv) {
        checks see our rewrites done (docs/merge/CLASH.md); LBP3_60FPS unset (mode 0) and LBP3_FREECAM unset install
        nothing. */
     if (!cpu_only) runtime_lbp3_60fps_install(image, size);
+    /* Their Discord status in the game (runtime_discord.c, merge step X2): the "Place:" log always, the status itself
+       only with LBPPC_DISCORD_IN_GAME=1. After the 60 fps install, which checks the image it reads the place from. */
+    if (!cpu_only) runtime_discord_start();
     stub_memory_seal();
 #ifdef _WIN32
     /* LBPPC_START_TEST_EXIT=1 (tools/start_test.py --game): the start ends here, once the patches are in. */

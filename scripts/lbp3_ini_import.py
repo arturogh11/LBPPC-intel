@@ -15,7 +15,9 @@ import sys
 
 DONE_KEY = 'lbp3_ini_imported'
 RENAMED = {'frame_generation': 'frame_gen'}
-SKIPPED = {'pad_map', 'key_map'}
+# pad_map / key_map: the Controllers page and input.ini. online_id: accounts are LBPPC's (PLAN section 4, never their
+# fixed-code sign-in). lbp3_60fps / lbp3_60fps_rate: their old 60 fps keys (frame_rate_limit is the one setting).
+SKIPPED = {'pad_map', 'key_map', 'online_id', 'lbp3_60fps', 'lbp3_60fps_rate'}
 VALUES = {  # LBPPC's names (bbport_settings.cpp UpscalerName / FrameGenName)
     'upscaler': {'off', 'fsr3', 'fsr4', 'fsr411', 'taa', 'dlss', 'fsr412'},
     'frame_gen': {'off', 'fsr3', 'dlss', 'fsr401', 'fsr402'},

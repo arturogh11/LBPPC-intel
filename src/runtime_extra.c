@@ -422,12 +422,6 @@ static ABI int32_t thread_set_param(void *thread,int32_t policy,const void *para
 }
 
 /* Trophies Bloodborne never used: nothing is unlocked yet. */
-static ABI int32_t trophy_unlock_state(int32_t ctx,int32_t handle,uint32_t *flags,uint32_t *count) {
-    (void)ctx; (void)handle;
-    if (flags) memset(flags,0,16); /* SceNpTrophyFlagArray: 128 bits */
-    if (count) *count=0;
-    return ORBIS_OK;
-}
 /* Store icon, commerce dialog and in-game messages: offline, nothing to show or send. */
 static ABI int32_t zero_result(void *result) { if (result) memset(result,0,32); return ORBIS_OK; }
 static ABI int32_t np_new_id(void) { static int32_t next=1; return next++; }
@@ -1097,8 +1091,6 @@ static const RuntimeExport exports[]={
     {"sceNpWebApiCreateHandle",new_object}, {"sceNpWebApiDeleteHandle",ok_void},
     {"sceNpWebApiCreateServicePushEventFilter",new_object}, {"sceNpWebApiDeleteServicePushEventFilter",ok_void},
     {"sceNpWebApiRegisterServicePushEventCallback",new_object}, {"sceNpWebApiGetErrorCode",webapi_error},
-    {"sceNpTrophyDestroyHandle",ok_void}, {"sceNpTrophyDestroyContext",ok_void},
-    {"sceNpTrophyGetTrophyUnlockState",trophy_unlock_state},
     {"sceNpCommerceDialogGetResult",zero_result}, {"sceNpCommerceShowPsStoreIcon",ok_void},
     {"sceNpCommerceHidePsStoreIcon",ok_void},
     {"sceNpInGameMessageInitialize",np_new_id}, {"sceNpInGameMessageTerminate",ok_void},

@@ -47,6 +47,7 @@ import game_files  # noqa: E402
 import save_import  # noqa: E402
 import save_files  # noqa: E402
 import save_backup  # noqa: E402
+import lbp3_import  # noqa: E402
 import log_privacy  # noqa: E402
 import discord_presence  # noqa: E402
 import updater  # noqa: E402
@@ -95,6 +96,13 @@ SHARPENING = [(N_('Off'), 'off'), (N_('Low'), 'low'), (N_('Medium'), 'medium'), 
 SHARPENING_ATTENUATION = {'low': 800, 'medium': 250, 'high': 100, 'max': 0}
 # BB_LOW_LATENCY: NVIDIA Reflex (AMD Anti-Lag 2 on AMD), with the 30 FPS limit kept before each game frame.
 LATENCY = [(N_('On (NVIDIA Reflex / AMD Anti-Lag 2)'), 'on'), (N_('On + Boost (NVIDIA)'), 'boost'), (N_('Off'), 'off')]
+# lbppc.ini frame_rate_limit (LittleBigPlanet 3 PC's 60 fps, merge step S3): the game draws the in-between frames
+# itself. In the same list as frame generation because only one of them can run (lbppc.ini frame_gen=off with it);
+# online sessions stay at 30 for now (scripts/frame_rate_env.py).
+FRAME_RATES = {'rate60': '60', 'rate120': '120', 'rate0': '0'}
+FRAME_GENS += [(N_('Drawn by the game, 60 FPS (beta, offline)'), 'rate60'),
+               (N_('Drawn by the game, 120 FPS (beta, offline)'), 'rate120'),
+               (N_('Drawn by the game, display rate (beta, offline)'), 'rate0')]
 OPTIONS = [('resolution', N_('Resolution'), RESOLUTIONS, N_('Wider than 16:9 shows more of the level.')),
            ('display', N_('Display'), DISPLAY_MODES, N_('Borderless suits most screens; a full-size window is shrunk.')),
            ('frame_gen', N_('Frame generation'), FRAME_GENS, N_('The game runs 30 steps a second; this shows 60.')),
@@ -306,6 +314,12 @@ def load_settings():
         settings = dict(DEFAULTS)
         settings['diagnostics'] = dict(DEFAULTS['diagnostics'])
     settings['frame_gen'] = ini_frame_gen() or settings['frame_gen']
+    # The game's own extra frames (frame_rate_limit above 30, frame generation off) show in the same list.
+    limit = ini_values().get('frame_rate_limit')
+    if settings['frame_gen'] == 'off' and limit in FRAME_RATES.values():
+        settings['frame_gen'] = next(key for key, value in FRAME_RATES.items() if value == limit)
+    elif settings['frame_gen'] in FRAME_RATES and ini_frame_gen() is None:
+        settings['frame_gen'] = 'off'
     return settings
 
 
@@ -342,7 +356,15 @@ def _save_settings(values):
     # lbppc.ini: frame_gen set, its other lines kept.
     lines = INI.read_text(encoding='utf-8').splitlines() if INI.is_file() else []
     lines = [line for line in lines if not line.startswith('frame_gen=')]
-    lines.append(f"frame_gen={values['frame_gen']}")
+    chosen = values['frame_gen']
+    lines.append(f"frame_gen={'off' if chosen in FRAME_RATES else chosen}")
+    # frame_rate_limit: the game's own extra frames, or 30 with frame generation (or none). A limit the in-game menu
+    # set that the launcher does not offer is kept while frame generation stays off.
+    current = next((line.split('=', 1)[1].strip() for line in lines if line.startswith('frame_rate_limit=')), None)
+    limit = FRAME_RATES.get(chosen, '30')
+    if chosen in FRAME_RATES or chosen != 'off' or current is None or current in FRAME_RATES.values():
+        lines = [line for line in lines if not line.startswith('frame_rate_limit=')]
+        lines.append(f'frame_rate_limit={limit}')
     INI.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
@@ -2087,6 +2109,7 @@ class Launcher(tk.Tk):
 
     NEW_SAVE = N_('New save file...')
     RESTORE_SAVE = N_('Restore a backup...')
+    IMPORT_LBP3 = N_('Import from LittleBigPlanet 3 PC...')
 
     def fill_save_files(self):
         current = self.settings.get('save_file') or save_files.MAIN
@@ -2094,7 +2117,7 @@ class Launcher(tk.Tk):
         if current not in names:
             current = self.settings['save_file'] = save_files.MAIN
         shown = [t('Main') if n == save_files.MAIN else n for n in names]
-        self.save_box.configure(values=shown + [t(self.NEW_SAVE), t(self.RESTORE_SAVE)])
+        self.save_box.configure(values=shown + [t(self.NEW_SAVE), t(self.RESTORE_SAVE), t(self.IMPORT_LBP3)])
         self.save_names = dict(zip(shown, names))
         self.save_var.set(t('Main') if current == save_files.MAIN else current)
         if hasattr(self, 'save_edit'):
@@ -2103,10 +2126,27 @@ class Launcher(tk.Tk):
     def save_file_chosen(self):
         """A save file chosen, or New save file... from the same list (SaveFileCard)."""
         choice = self.save_var.get()
-        if self.process and (choice in (t(self.NEW_SAVE), t(self.RESTORE_SAVE)) or
+        if self.process and (choice in (t(self.NEW_SAVE), t(self.RESTORE_SAVE), t(self.IMPORT_LBP3)) or
                              self.save_names.get(choice) != self.settings.get('save_file')):
             self.set_state(t('Close the game before changing save files'), WARN)
             self.fill_save_files()
+            return
+        if choice == t(self.IMPORT_LBP3):
+            # LittleBigPlanet 3 PC's saves, lbp3.ini and trophy unlocks (scripts/lbp3_import.py), after a backup of ours.
+            self.fill_save_files()
+            folder = filedialog.askdirectory(parent=self, title=t('Choose the LittleBigPlanet 3 PC folder'))
+            if not folder:
+                return
+            name = self.settings.get('save_file') or save_files.MAIN
+            try:
+                done = lbp3_import.import_install(folder, DATA, USER, save_dir=save_files.folder(USER, name))
+            except OSError as error:
+                self.set_state(t('Import failed: {error}', error=error), ERROR)
+                return
+            if done:
+                self.set_state(t('Imported from LittleBigPlanet 3 PC: {what}', what='; '.join(done)), GOOD)
+            else:
+                self.set_state(t('No LittleBigPlanet 3 PC saves or settings in that folder'), WARN)
             return
         if choice == t(self.RESTORE_SAVE):
             # Backups of the chosen save file (scripts/save_backup.py), made before every start.
@@ -2199,6 +2239,10 @@ class Launcher(tk.Tk):
         """On a thread: the game shown on the player's Discord profile (nothing when Discord isn't running)."""
         app_id = self.settings.get('discord_app_id') or DISCORD_APP_ID
         if not (app_id and self.settings.get('discord_presence', True)):
+            return
+        # The game's own status (src/runtime_discord.c, from LittleBigPlanet 3 PC: where the player is) replaces this
+        # one when it is switched on for a test; two would fight over the profile.
+        if os.environ.get('LBPPC_DISCORD_IN_GAME') == '1':
             return
         presence = discord_presence.Presence(app_id)
 

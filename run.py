@@ -338,6 +338,13 @@ def main(argv):
     script('content_profile.py', game, '--out', OUT, *with_update)
     # Quit Game in the pause menu: the game files it changes are shown changed by the runtime (out/file_edits.bin).
     script('quit_menu.py', game, '--out', OUT, *with_update)
+    # Trophy pictures and list (scripts/trophies.py, from LittleBigPlanet 3 PC): names and grades need the player's own
+    # trophy key (LBPPC_TROPHY_KEY, or a shadPS4 keys.json beside lbppc.ini); without it trophies still unlock and are
+    # logged for the launcher's Trophies page, without names. LBPPC_TROPHIES=0: none unlock (src/runtime_trophies.c).
+    if (game / 'sce_sys' / 'trophy' / 'trophy00.trp').is_file():
+        script('trophies.py', game, '--out', OUT, '--keys', DATA / 'keys.json', '--console-dir', DATA / 'trophy',
+               '--quiet')
+        os.environ.setdefault('LBPPC_TROPHY_DIR', str(OUT / 'trophy'))
     # A LittleBigPlanet 3 PC lbp3.ini beside lbppc.ini (their install's settings, copied here): its keys lbppc.ini lacks
     # are added once (scripts/lbp3_ini_import.py; never overwriting ours).
     if (DATA / 'lbp3.ini').is_file():
@@ -403,6 +410,11 @@ def main(argv):
     # LBP3 steps its world once per frame (30 per second), so 60 FPS comes from frame generation; its
     # camera, which frame generation needs, is recovered from the draws' matrices (lbp_camera.h).
     env.setdefault('LBPPC_LBP_CAMERA', '1')
+    # The frame rate limit (lbppc.ini frame_rate_limit, 30 by default): above 30, LittleBigPlanet 3 PC's extra frames
+    # (60 fps and more; offline only for now) with the game paced on 60 Hz vblanks (scripts/frame_rate_env.py).
+    import frame_rate_env
+    if line := frame_rate_env.apply(env, DATA / 'lbppc.ini'):
+        print(line, flush=True)
     # Lower input latency: NVIDIA Reflex (AMD Anti-Lag 2 on AMD) with the 30 FPS limit kept before each game frame
     # instead of the game waiting on 60 Hz vblanks: from 84 to 29 ms between a frame's start and its present.
     env.setdefault('BB_LOW_LATENCY', 'on')

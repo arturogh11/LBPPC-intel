@@ -425,3 +425,90 @@ it); PLAN row 15's "never both" (BufferWriteImageSync skipped for fills their pa
 - No synthetic-frame validation test in this tree (it lives in LBPPC-render).
 - object-motion-cache-test and shared-graphics-overlay-test do not link (lbppc_watch_set, same externs at
   HEAD: probably not new); fsr-driver-test needs its fixture arguments.
+
+## M-R5 (2026-11-26): status of every PLAN step and launch, then the remaining steps
+
+Worker M-R5, branch `merge-lbp3pc-b4` from `3faef96`. Ethan: "bring EVERYTHING over". Local commits only.
+`tools/merge/build_g1b.sh` / `build_win.sh` now `cd` to their own repository (they pointed at LBPPC-merge).
+
+### Status at the start (evidence = these notes, STEPS-NOTES.md, the tree)
+
+| Step | State | Evidence / what is missing |
+|---|---|---|
+| M0 | done | `c2665b0`: PLAN, README credits (sethlikepie, Emre_exe co-owners), licence notes |
+| M1 | done | `tools/merge/clash_check.py`, CLASH.md (one clash 0xb2aa, resolved in X1) |
+| M2 | partly | alias layer (`src/runtime_env_compat.c`, `scripts/lbp3_compat.py`, env-compat test), ini import (`scripts/lbp3_ini_import.py` + test) done. `NAMES.tsv` + rename script not made: their names are kept through `gpu/lbp3gpu.h` (STEPS-NOTES G2) |
+| L1 | partly | `packaging/scan_local_paths.py` in both package.sh (Windows, Linux). Their `tools/hostprof.py`, `tools/gen_import_names.py` not taken |
+| L2 | done | save backups + restore page, test_save_backup 9 pass |
+| L3 | done | MP3, Videodec (tests pass both platforms), hang sampler (H1 passed) |
+| G0 | done | OURS-GPU.md, ticked |
+| G1 | done | G1, G1b, M-R1 to M-R4; R1 numbers as beta 4 after M-R4 |
+| G2 | partly | API union, settings keep unknown keys, lbp3.ini import. Not: frame-rate limiter (-> S2), perf stats, display modes, menu (the deferred block) |
+| G3 | partly | FSR patch review (nothing to take), Reflex review (ours kept), DLSS model (`dlss_model`). Not: XeSS bridge (MSVC + Intel SDK), DLSS file chooser (I2), their FG / scene-profile path kept inert |
+| G4 | partly | our carrier + their literal rescale behind `LBPPC_SHADER_SCALE=theirs`, 6 extra sites behind `LBPPC_RENDER_RES_EXTRA=1`. Not: their F108 output modes |
+| G5 | not done | waits for A1 to A7 |
+| I1 | done in code | `LBPPC_LOCAL_PLAYERS` 2-4, light bar; pad tests pass (WSL). L1p not run |
+| I2 | not done | |
+| X1 | done in code | 0xb2aa ours removed, their hooks behind `LBPPC_FREECAM=1`; A8 partial (hooks on, camera cannot be turned on without the menu) |
+| X2 | not done | trophies, Discord presence in the game |
+| P1 | partly | `.github/workflows/windows-ci.yml` written; its commands never run locally |
+| S1 | done | mode 0 default, S1z / S1o pass, check_60fps_sites 15 PASS |
+| S2 | not done | flip plumbing, limiter |
+| S3 | not done | |
+
+| Launch | State | Evidence |
+|---|---|---|
+| R1 | done (scripted part) | M-R3/M-R4: p99 35.9 vs 35.0, picture 0.4-0.6 / 1.9; community levels and Create not reachable offline |
+| R2, R3 | not run | menu block missing / after S3 |
+| A1 | not run | their readback mode lives in their shim |
+| A2 | done | M-R4: fill match on = beta 4 flare series; default on |
+| A3 | numbers only | arm 2 no exit; lights = Ethan's eyes (FNAF level) |
+| A4 | not run | their pipeline subsystem not wired (ours kept) |
+| A5 | numbers only | no exit, sizes applied; stripes / SMAA = Ethan's eyes |
+| A6, A7 | not run | their FSR 3 FG / scene profile kept inert in G1 |
+| A8 | partly | hooks install; rest needs the menu, then co-op (Ethan) |
+| A9, A10 | not run | DualSense tilt; latency per low-latency path |
+| F1 | partly | 30 sim steps/s, no fault, 0 extra frames (no S2 limiter) |
+| F2 | not run | two PCs (Ethan) |
+| F3 to F6 | not run | after S2 / S3 |
+| V4, H1, I1g | done | M-R1, M-R2, M-R3/M-R4 |
+| V4r, L1p | not run | no 4 GB card; two controllers |
+
+### M-R5 progress log (newest last)
+
+- Order taken: S2 (with G2's frame-rate limiter, which only means something with S2) first, then X2, then the menu block,
+  I2, P1, G5. Reason: S2/S3 are the steps with launches this PC can judge; the menu needs R2.
+- **S2 (code, uncommitted at this line):** `lbppc.ini frame_rate_limit` (BbSettings, default 30 = off; saved only when
+  the menu changes it; `LBPPC_FRAME_RATE_LIMIT` session override), `BbSettings::FrameRateLimit()` (30 when started at
+  30 or frame generation is on), their `lbp3_frame_rate.cpp` (status, display refresh, FR pacing lines) and
+  `lbp3_menu_options.*` (verbatim), their flip plumbing in `videoout/driver.cpp` + `video_out.cpp` (discarded flips ->
+  `FlipDone`, present kind per frame, F94 timed flips with the frame watcher and `Lbp3RateTake`), `Presenter::WaitRendered`,
+  `lbp3_api_union.cpp` 60fps/flip functions real. `scripts/frame_rate_env.py` (run.py): limit != 30 -> `LBPPC_60FPS=23`,
+  `BB_VBLANK_HZ=60`, `BB_FPS_LIMIT=0` (their pacing; LBPPC's 480 Hz vblank + 30 FPS limit would hold every second flip);
+  online -> limit 30 (S3 rule, F2 pending). `tests/test_frame_rate_env.py` 6 pass. Game builds, 0 errors / warnings.
+  Extra 'E' flips do not count as game frames for the touchpad mouse / overlay.
+- **X2 (code):** `src/runtime_trophies.c` (their trophy part of runtime_services.c, verbatim + lbppc: own file, resolved
+  before the services table, also logs `<user>/trophies.log` for the launcher page and reads it back as unlocked, on
+  unless `LBPPC_TROPHIES=0`, no WAV), `src/trophy_info.h`, `scripts/trophies.py` (+ `LBPPC_TROPHY_KEY`), run.py unpacks
+  the set into out/trophy. Our stubs removed from runtime_services.c / runtime_extra.c. `tests/test_trophies.c` passes
+  (Windows clang). `src/runtime_discord.c` theirs with LBPPC's app ID / asset, off unless `LBPPC_DISCORD_IN_GAME=1`
+  (launcher's presence then stays quiet); place read in every mode through `place_g` (image checked, reads only);
+  "Place:" log line per change always. Not launched with Discord (nothing posted).
+- **S2 launches** (docs/merge/RESULTS.md has the table): R1 after S2 x3 as M-R4 (p99 35.8-36.5, stddev 1.04-1.35,
+  latency 10.5-10.8); F1 at 60 / 120 / match display / unlimited: 59.8 / 99 / 85 / 118 FPS, sim 30 steps/s, no fault;
+  F4 (start-up only): FG on + limit 60 -> 30 + FG (FG wins), no crash. Live FG switching (the 0.1.6 crash case) needs
+  the menu: not run. F5 (Radeon, forced DXGI / GDI fallback) and F3 (Radeon / iGPU) not run yet.
+- **Volume download check (open since M-R1): closed.** The merge's CPU-read downloads go through their batched
+  `RecordImageDownload` path, which had no `LBPPC_DISPATCH_LOG` line; added (`(batched)` in the line). m5-r1b: 22 volume
+  download lines, the first `0x10536f5b00 bytes 131072 zero 32768 means 255.0 255.0 255.0 0.0 pitch 64`, the same
+  bytes as beta 4's first (s-r1a). The wind volume reaches guest memory.
+- **Latency gap (1.5-2 ms above beta 4): located, not fixed.** All of it is the GPU command thread: per-frame latency
+  parts (median) beta 4 m4-s game 2.7 / GPU thread 5.9 ms; merge m4v/m5 2.7-2.8 / 8.0-8.3 ms. Frame stats: 4.03 us per
+  draw on beta 4, 7.3-7.65 us on the merge, same ~740 draws a frame (+2.4 ms a frame). Their rasterizer's draw path
+  costs twice ours per draw; which part needs a host-frame profile of the GPU thread (`LBPPC_SAMPLE` with
+  `LBPPC_SAMPLE_HOST=1`, or their `LBP3_PROFILE`), next step.
+- I2 (part): `scripts/lbp3_import.py` + launcher save list entry "Import from LittleBigPlanet 3 PC..." (their saves after
+  a backup of ours, lbp3.ini keys we lack, trophy unlocks we lack; never caches, online_id, keys);
+  `tests/test_lbp3_import.py` 4 pass. lbp3_ini_import also skips online_id and their old lbp3_60fps keys. Launcher:
+  frame generation list has "Drawn by the game, 60 / 120 FPS / display rate (beta, offline)" (lbppc.ini frame_gen=off +
+  frame_rate_limit; S3's launcher half). 8 new launcher texts in strings.json, English until translated (as L2's 12).

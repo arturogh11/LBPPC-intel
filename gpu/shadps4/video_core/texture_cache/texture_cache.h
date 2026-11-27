@@ -521,6 +521,8 @@ private:
         VAddr guest_address;
         u32 size;
         Vulkan::StagingBufferRef staging;
+        bool is_volume = false; ///< lbppc (#43 diagnostics, merge M-R5): LBPPC_DISPATCH_LOG's volume download line
+        u32 pitch = 0;
     };
     /// Records the copy of a GPU-modified image into a deferred staging allocation.
     std::optional<PendingDownload> RecordImageDownload(ImageId image_id);

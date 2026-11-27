@@ -379,6 +379,24 @@ void TextureCache::ProcessDownloadImages() {
     scheduler.Finish();
     for (const PendingDownload& download : pending) {
         download.staging.Invalidate();
+        // lbppc diagnostics (#43, merge M-R5): LBPPC_DISPATCH_LOG: a downloaded volume's bytes (zero count, channel
+        // means), as DownloadImageMemory prints for its sync downloads; with their batched downloads (this path, the
+        // one CPU reads take) the line was missing, so the wind volume's download could not be seen in a log.
+        static const bool dispatch_log = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
+        static u32 volume_downloads = 0;
+        if (dispatch_log && download.is_volume && volume_downloads++ % 150 == 0) {
+            const u8* p = static_cast<const u8*>(download.staging.mapped);
+            u64 zeros = 0, sum[4] = {};
+            for (u32 k = 0; k < download.size; ++k) {
+                zeros += p[k] == 0;
+                sum[k & 3] += p[k];
+            }
+            const double n = double(std::max<u32>(download.size / 4, 1));
+            std::printf("Dispatch log: volume download %#llx bytes %u (batched) zero %llu means %.1f %.1f %.1f "
+                        "%.1f pitch %u\n",
+                        (unsigned long long)download.guest_address, download.size, (unsigned long long)zeros,
+                        sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n, download.pitch);
+        }
         Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(download.guest_address),
                                                   download.staging.mapped, download.size);
         runtime.GetStagingPool().FreeDeferred(download.staging);
@@ -436,7 +454,8 @@ std::optional<TextureCache::PendingDownload> TextureCache::RecordImageDownload(I
         runtime.GetStagingPool().FreeDeferred(download);
         return std::nullopt;
     }
-    return PendingDownload{image.info.guest_address, download_size, download};
+    return PendingDownload{image.info.guest_address, download_size, download, bool(image.info.props.is_volume),
+                           image.info.pitch};
 }
 
 void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
