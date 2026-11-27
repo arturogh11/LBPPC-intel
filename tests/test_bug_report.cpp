@@ -95,6 +95,8 @@ int main() {
         BbBugReport::NotePad(r);
     }
     assert(BbBugReport::TakePictureRequest().empty()); // nothing asked
+    // merge M-R9: the overlay's perf line (their sampler), a synthetic one here.
+    BbBugReport::SetPerfLine([] { return std::string("Test GPU 12%   CPU 3%   RAM 1.0 / 2.0 GB   VRAM n/a"); });
     assert(BbBugReport::Request("test"));
     for (int i = 0; i < 100 && BbBugReport::Busy(); ++i) {
         assert(BbBugReport::TakePictureRequest().empty()); // no picture: report_picture is off
@@ -116,6 +118,7 @@ int main() {
     assert(report.find("trigger: test") != std::string::npos && report.find("place: Pod") != std::string::npos);
     assert(report.find("player 1: Test controller") != std::string::npos);
     assert(report.find("picture: none") != std::string::npos);
+    assert(report.find("perf now: Test GPU 12%   CPU 3%") != std::string::npos);
     assert(settings.find("show_fps=1") != std::string::npos && settings.find("key_map=cross=k") != std::string::npos);
     assert(settings.find("online_password=(left out)") != std::string::npos);
     assert(settings.find("refresh_token=(left out)") != std::string::npos);

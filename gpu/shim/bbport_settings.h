@@ -91,6 +91,12 @@ struct Values {
     /// PC's total memory. lbppc.ini show_upscaling, show_ram_total; off by default.
     std::atomic<bool> show_upscaler{false};
     std::atomic<bool> show_ram_total{false};
+    /// lbp3 (merge M-R9; their lbp3_perf_stats.cpp sampler, its own thread at 2 Hz, started only when one of these is
+    /// on or bug_report is): VRAM as the driver reports it (VK_EXT_memory_budget: in use / budget now, their VRAM
+    /// item) and the GPU's 3D engines summed for this process (their GPU item; LBPPC's GPU row is the busiest
+    /// engine). lbppc.ini show_vram_driver, show_gpu_3d; off by default.
+    std::atomic<bool> show_vram_driver{false};
+    std::atomic<bool> show_gpu_3d{false};
     /// lbppc: the graph plots the game's own frames (its flips: 30 a second in LBP3) instead of every
     /// presented image, generated ones included, which hide the game's stutter (lbppc.ini graph_game_frames).
     std::atomic<bool> graph_game_frames{true};

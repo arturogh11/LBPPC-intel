@@ -503,5 +503,7 @@
  "Upscaler",
  "PC's total RAM",
  "Video recording (F9)",
- "Mouse in Create mode"
+ "Mouse in Create mode",
+ "Video memory (driver)",
+ "GPU 3D engine"
 ]

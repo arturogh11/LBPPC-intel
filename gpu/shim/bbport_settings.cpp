@@ -56,6 +56,8 @@ constexpr Readout Readouts[] = {
     {"counter_colors", &Values::counter_colors},
     {"show_upscaling", &Values::show_upscaler},  // lbp3 (merge M-R7; not "show_upscaler": no "upscaler=" inside)
     {"show_ram_total", &Values::show_ram_total}, // lbp3 (merge M-R7)
+    {"show_vram_driver", &Values::show_vram_driver}, // lbp3 (merge M-R9; their perf-stats sampler)
+    {"show_gpu_3d", &Values::show_gpu_3d},           // lbp3 (merge M-R9)
 };
 
 /// lbp3 (merge M-R6): their switches with a key=0|1 each (LittleBigPlanet 3 PC lbp3_settings.cpp names).

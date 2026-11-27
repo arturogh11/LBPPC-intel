@@ -185,6 +185,8 @@ OVERLAY = [('show_fps', N_('Frame rate'), False), ('show_frame_times', N_('Frame
            ('counter_colors', N_('Colour-coded values'), True),
            # merge M-R7: LittleBigPlanet 3 PC's counter items, video recording and Create mouse (the menu's keys).
            ('show_upscaling', N_('Upscaler'), False), ('show_ram_total', N_("PC's total RAM"), False),
+           # merge M-R9: their perf-stats sampler's figures.
+           ('show_vram_driver', N_('Video memory (driver)'), False), ('show_gpu_3d', N_('GPU 3D engine'), False),
            ('recording', N_('Video recording (F9)'), False), ('mouse_create', N_('Mouse in Create mode'), False)]
 DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': 'dlss', 'latency': 'on',
             'upscaling': 'off', 'sharpening': 'medium', 'beta_notice_seen': False,

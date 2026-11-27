@@ -35,6 +35,9 @@ bool ToastActive();
 /// The last result for the About page, empty before the first report.
 std::string LastResult();
 
+/// merge M-R9: the overlay's "perf now" line (their perf-stats sampler: GPU, CPU, RAM, VRAM), in report.txt when set.
+void SetPerfLine(std::string (*line)());
+
 /// For tests: the lbppc.ini text with secret-looking keys left out.
 std::string ScrubSettings(const std::string& ini);
 

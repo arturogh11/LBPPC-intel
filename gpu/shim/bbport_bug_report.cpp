@@ -46,6 +46,7 @@ struct Read {
 };
 std::deque<Read> reads;
 const Clock::time_point start = Clock::now();
+std::atomic<std::string (*)()> perf_line{nullptr}; // merge M-R9 (SetPerfLine)
 
 double Now() {
     return std::chrono::duration<double>(Clock::now() - start).count();
@@ -118,6 +119,9 @@ std::string ReportText(const std::string& trigger) {
                   double(s.game_fps.load()), double(s.guest_flip_ms.load()), double(s.latency_ms.load()),
                   BbSettings::FrameRateLimit());
     out << stats;
+    if (const auto line = perf_line.load()) { // merge M-R9: their perf_now (GPU, CPU, RAM, VRAM)
+        out << "perf now: " << line() << "\n";
+    }
     for (int p = 0; p < 4; ++p) {
         Lbp3PadPlayer player{};
         const int count = Lbp3Runtime::PadPlayer(p, &player);
@@ -323,6 +327,10 @@ bool ToastActive() {
 std::string LastResult() {
     std::scoped_lock lock{mutex};
     return last_result;
+}
+
+void SetPerfLine(std::string (*line)()) {
+    perf_line = line;
 }
 
 std::string ScrubSettings(const std::string& ini) {

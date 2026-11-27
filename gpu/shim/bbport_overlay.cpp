@@ -45,6 +45,8 @@
 #include "lbp3_display.h"      // lbp3 (merge M-R8): monitors and exclusive modes
 #include "lbp3_drawdiff.h"     // lbp3 (merge M-R8): effect capture (F10)
 #include "lbp3_ui_style.h"     // lbp3 (merge M-R8): their menu look
+#include "lbp3_perf_stats.h"   // lbp3 (merge M-R9): their perf-stats sampler (driver VRAM, 3D engine)
+#include "lbp3_window_fit.h"   // lbp3 (merge M-R9): the Display page's window sizes that fit
 #include <cstring>
 #include <filesystem>
 #include "imgui.h"
@@ -259,6 +261,35 @@ u64 TotalMemory() { // lbp3 (merge M-R7)
 }
 void StartGpuSampler() {}
 #endif
+
+// lbp3 (merge M-R9): their perf-stats sampler (lbp3_perf_stats.cpp, its own thread, 2 Hz) for the show_vram_driver /
+// show_gpu_3d rows and the bug report's "perf now" line. Started once, only when one of those is wanted (nothing runs
+// for a player who never turns them on). The counter takes a copy at most 4 times a second, so a frame costs one clock
+// read: no lock, no string copy, no getenv.
+const Vulkan::Instance* perf_instance = nullptr; // Init
+std::atomic<bool> perf_started{false};
+void StartPerfStats() {
+    if (!perf_started.load(std::memory_order_relaxed) && perf_instance) {
+        perf_started = true;
+        Lbp3PerfStats::Start(*perf_instance);
+    }
+}
+const Lbp3PerfStats::Sample& PerfNow() { // present thread
+    static Lbp3PerfStats::Sample sample;
+    static std::chrono::steady_clock::time_point next{};
+    StartPerfStats();
+    if (const auto now = std::chrono::steady_clock::now(); now >= next) {
+        next = now + std::chrono::milliseconds(250);
+        sample = Lbp3PerfStats::Latest();
+    }
+    return sample;
+}
+// The bug report's line (BbBugReport::SetPerfLine): their GPU / CPU / RAM / VRAM items on one line.
+std::string PerfLine() {
+    StartPerfStats();
+    namespace P = Lbp3PerfStats;
+    return P::Format(P::Latest(), P::Gpu | P::Cpu | P::Ram | P::Vram, true);
+}
 
 // The frame-time graph (NotePresent writes, FpsCounter reads, both on the present thread).
 constexpr size_t FrameHistorySize = 240; ///< about four seconds at 60 Hz
@@ -2245,6 +2276,12 @@ void Menu() {
     Checkbox("Upscaler", s.show_upscaler);
     ImGui::SameLine();
     Checkbox("PC's total RAM", s.show_ram_total);
+    // lbp3 (merge M-R9): their perf-stats sampler's own figures.
+    Checkbox("VRAM (driver)", s.show_vram_driver);
+    ImGui::SameLine();
+    Checkbox("GPU 3D engine", s.show_gpu_3d);
+    Hint("VRAM (driver): in use and the budget the driver gives the game now. GPU 3D engine: this game's share of the "
+         "GPU's 3D engines (the GPU usage line shows the busiest engine). Sampled twice a second.");
     Checkbox("Colour-coded values", s.counter_colors);
     // lbp3 (merge M-R8; their overlay Appearance): the counter's place, size, background and layout.
     ImGui::SeparatorText("Appearance");
@@ -2589,6 +2626,19 @@ void FpsCounterLine() {
         std::snprintf(part, sizeof(part), "PC %.0f GB", double(TotalMemory()) / gb);
         add(part);
     }
+    if (s.show_vram_driver || s.show_gpu_3d) { // lbp3 (merge M-R9): their sampler, their item texts
+        const Lbp3PerfStats::Sample& perf = PerfNow();
+        if (s.show_gpu_3d) {
+            std::snprintf(part, sizeof(part), perf.gpu_percent < 0.0f ? "GPU 3D n/a" : "GPU 3D %.0f%%",
+                          double(perf.gpu_percent));
+            add(part);
+        }
+        if (s.show_vram_driver) {
+            std::snprintf(part, sizeof(part), perf.vram_used_gb < 0.0 ? "VRAM (driver) n/a" : "VRAM (driver) %.1f / %.1f GB",
+                          perf.vram_used_gb, perf.vram_total_gb);
+            add(part);
+        }
+    }
     if (!text.empty()) {
         ImGui::TextUnformatted(text.c_str());
     }
@@ -2625,6 +2675,9 @@ void FpsCounter() {
     float column = 0.0f;
     for (const char* label : {"FPS:", "Frame:", "Latency:", "VRAM:", "GPU:", "CPU:", "RAM:", "Upscaler:", "PC RAM:"}) {
         column = std::max(column, ImGui::CalcTextSize(label).x);
+    }
+    if (s.show_vram_driver || s.show_gpu_3d) { // merge M-R9: wider only with their rows (LBPPC's counter as it was)
+        column = std::max(column, ImGui::CalcTextSize("VRAM (driver):").x);
     }
     column += 10.0f * base_scale;
     if (s.show_fps) {
@@ -2761,6 +2814,26 @@ void FpsCounter() {
             ImGui::TextDisabled("--");
         }
     }
+    // lbp3 (merge M-R9; their perf overlay's GPU and VRAM items, from their sampler).
+    if (s.show_vram_driver || s.show_gpu_3d) {
+        const Lbp3PerfStats::Sample& perf = PerfNow();
+        if (s.show_gpu_3d) {
+            Label("GPU 3D:", column);
+            if (perf.gpu_percent < 0.0f) {
+                ImGui::TextDisabled("--");
+            } else {
+                ImGui::TextColored(LoadColor(perf.gpu_percent, 90.0f, 97.0f), "%.0f%%", double(perf.gpu_percent));
+            }
+        }
+        if (s.show_vram_driver) {
+            Label("VRAM (driver):", column);
+            if (perf.vram_used_gb < 0.0) {
+                ImGui::TextDisabled("--");
+            } else {
+                ImGui::Text("%.1f / %.1f GB", perf.vram_used_gb, perf.vram_total_gb);
+            }
+        }
+    }
     // lbppc: the game's own frames when asked (the default) and the game has flipped; otherwise every
     // presented image.
     const size_t game_count = game_history_count.load(std::memory_order_relaxed);
@@ -2848,6 +2921,11 @@ void Init(const Vulkan::Instance& instance, vk::Format format, u32 image_count) 
         return;
     }
     gpu_name = std::string(instance.GetModelName());
+    perf_instance = &instance; // merge M-R9: their sampler, started when wanted
+    BbBugReport::SetPerfLine(&PerfLine);
+    if (BbSettings::Get().bug_report) {
+        StartPerfStats(); // the first report has numbers
+    }
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -3045,7 +3123,8 @@ bool HandleEvent(const SDL_Event& event) {
 bool ReadoutsOn() {
     const auto& s = BbSettings::Get();
     return s.show_fps || s.show_frame_times || s.show_latency || s.show_vram || s.show_gpu ||
-           s.show_cpu || s.show_ram || s.show_fps_graph || s.show_upscaler || s.show_ram_total;
+           s.show_cpu || s.show_ram || s.show_fps_graph || s.show_upscaler || s.show_ram_total || s.show_vram_driver ||
+           s.show_gpu_3d;
 }
 
 bool Visible() {
