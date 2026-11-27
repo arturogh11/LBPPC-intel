@@ -750,3 +750,20 @@ Progress log (newest last):
   60 (marker artefact noted in M-R7). Same cause as 11a: the GPU thread's per-draw getenv. Their fallback no longer
   engages there; flip-rate latch stays off (not needed for this).
 - Apply: menu-file keys monitor=<n>, fullscreen_mode=desktop|WxH@Hz (their names; live only) for the R2 pass.
+- `cc3e6c5` (ours): the per-draw fix + menu-file monitor= / fullscreen_mode=.
+- R2-style pass m8-r2 (r8 plan): every page opened (Menu: page lines), look 1 / 2 / 0 live, counter one line /
+  bottom right / 150 % / 20 %, monitor=0 ("Window: windowed 1920x1080, monitor 1"), F12 report (zip: report.txt,
+  lbppc.ini, inputs.csv 266 lines; no picture; "nothing was sent"), F10 capture (16 presents, 138 KB draw list, under
+  the run's user/captures; not opened), keyboard player 0 / 1, player1_pad none / auto, gyro 2 / 1, then 30 -> 60 ->
+  FSR 3 FG -> off -> 30 live in the movie: no exit, no fault; pictures 0.5 / 1.8. lbppc.ini restored after each run.
+  No controller was connected: the controller choice ran with none (the pad tests cover "local player 2").
+- m8-rec2 (record_generated=1, FSR 3 FG, F9 10 s, BB_VK_VALIDATION=1 with VK_ADD_LAYER_PATH=C:\msys64\clang64\bin):
+  301 conversions per 5 s (60/s: game + generated frames), 664 frames, 0 dropped; validation: only the known
+  RuntimeSpirv-OpEntryPoint-08743 x4. Video in the run's user/videos (not opened).
+- R1 (podmovie x3 after the fix): p99 36.2 / 35.6 / 36.3, latency 9.2 / 8.4 / 8.4, stddev 0.87-0.97, FPS 30.0.
+- Python tests: 9 of 10 (test_launcher_input mouse, known). C++: 37 of 39 (fsr-driver-test harness,
+  shared-graphics-overlay-test known).
+- WSL (Ubuntu 24.04, gcc-14, ~/lbppc-m7 rsynced; .sh/.py line ends fixed in the copy): build OK, no warnings in
+  touched files; build.sh --test: all pass except runtime-test posix_mutexes (known); pad-test passes there (incl.
+  local player 2). AppImage dist/LBPPC-0.1.6-beta4-linux-x86_64.AppImage built, "Local paths: 0 found" (4 and 35
+  binaries). The save list with pictures: the game opened no SaveDataDialog on any route, so not launch-tested.

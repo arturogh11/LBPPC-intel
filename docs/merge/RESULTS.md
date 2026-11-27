@@ -91,3 +91,18 @@ frame generation: after limit 30 -> 60 the passes stay single (118-141 of 150 pe
 after FG -> 60 for 20 s. Before any switch, the same level already fell into their fallback for two windows
 (extras 2.6 / 1.2) and came back (19.9). So the open point is their adaptive fallback in the 60 fixed path (50 ms passes
 in this level, pauses doubling to 8 s), which a live return lands in; not the menu, not frame generation.
+
+## M-R8 launches (2026-11-27, RTX 4090, 240 Hz display, 1080p, MATCH=2; logs in out/runs)
+
+| Run | Settings | FPS | pacing median / stddev / p99 ms | latency median ms | GPU thread us/draw | pictures (pod / map-movie) |
+|---|---|---|---|---|---|---|
+| m8-p30 | podmovie, defaults + host profiler (before the fix) | 30.0 | 33.32 / 1.36 / 37.4 | 11.4 | - | 0.4-0.5 / 1.8 |
+| m8-r1 | podmovie, defaults (after the per-draw getenv fix) | 30.0 | 33.33 / 0.87 / 36.2 | 9.2 | 3.34-3.55 | 0.5 / 1.8 |
+| m8-r1b | as m8-r1 | 30.0 | 33.33 / 0.97 / 35.6 | 8.4 | 3.5-5.6 | 0.6 / 1.8 |
+| m8-r1c | as m8-r1 | 30.0 | 33.33 / 0.93 / 36.3 | 8.4 | 2.7-5.7 | 0.4-0.6 / 1.9 |
+| m8-f60 | r7n route, LBPPC_FRAME_RATE_LIMIT=60 | 60.0 | 16.64 / 0.95 / 17.6 | 150 (marker artefact at 60) | - | - |
+| m8-r2 | r8 plan: every page, look 0/1/2 live, counter options, monitor=0, F12 report, F10 capture, keyboard / controller choice, gyro, 30-60-FG-off live | 30 / 60 | no exit, no fault | - | - | 0.5 / 1.8 |
+
+m8-f60 single-present passes per 5 s window: 1-3 in every window (m7-r2n, same route before the fix: 87-142 from the
+movie level's heavy part to the end). m8-r2: report zip 3 entries (report.txt, lbppc.ini, inputs.csv; no picture),
+drawdiff capture 16 presents saved under the run's user folder (not opened).
