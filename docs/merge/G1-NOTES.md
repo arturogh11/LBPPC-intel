@@ -734,3 +734,19 @@ Progress log (newest last):
     fixture args, shared-graphics-overlay-test known). pad-test hangs on Windows at HEAD too (WSL is its platform).
   Profiler (for item 11): runtime_sampler.c `LBPPC_PROFILE_HOST_FILE=<f>` + `LBPPC_PROFILE_THREADS=<words>` (their
   LBP3_PROFILE_HOST record format for tools/hostprof.py; off unless both set).
+- `54cd475` (ours): step 1 committed.
+- Item 11a (m8-p30: podmovie, 30 fps, host profile of GpuCommandProcessor 130-200 s, 42,157 samples): 12.8 % of the
+  GPU thread's time is two getenv calls (LBP3_60FPS_BLOOMTICK / _BLOOMHZ, vk_rasterizer.cpp F98 block) made on EVERY
+  draw (~1100 a frame; ucrt lock + environment scan): ~4 ms a frame with the profiler, the +2.4 ms / 7.3 vs 4.0 us a
+  draw. Their own fix (F103 HOTENV: only the two bloom shaders read them) was off by default; now ON
+  (LBPPC_F103_HOTENV=0 = old), same behaviour (the block acts only on those shaders). Other GPU-thread time:
+  ProcessDownloadImages -> Scheduler::Finish 10.8 % (sync CPU-read downloads, as beta 4's DownloadImageMemory sync;
+  their deferred readback stays off), DrawRecord rest ~9 %, GetGraphicsPipeline 3.4 %, BindResources 4.0 %.
+  Tool: scratchpad callsites.py (call sites into a module, with source lines) next to tools/hostprof.py.
+- After the fix: m8-r1 (podmovie, defaults, 30): GPU thread 3.34-3.55 us/draw (was 7.3-7.7; beta 4 4.0), latency
+  median 9.2 ms (was 10.5-11.3), p99 36.2, stddev 0.87, FPS 30.0; pod 0.5 / map-movie 1.8 (as M-R4).
+- Item 11b: m8-f60 (r7n route, LBPPC_FRAME_RATE_LIMIT=60, no latch): single-present passes per window 1-3 all the way
+  (m7-r2n: 87-142 from the heavy part to the end); 60.0 FPS, p99 17.6, stddev 0.95; the latency line reads 150 ms at
+  60 (marker artefact noted in M-R7). Same cause as 11a: the GPU thread's per-draw getenv. Their fallback no longer
+  engages there; flip-rate latch stays off (not needed for this).
+- Apply: menu-file keys monitor=<n>, fullscreen_mode=desktop|WxH@Hz (their names; live only) for the R2 pass.

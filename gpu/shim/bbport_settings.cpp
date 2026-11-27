@@ -395,6 +395,25 @@ bool Apply(const std::string& key, const std::string& value) {
         ++v.display_request;
         return true;
     }
+    if (key == "monitor") { // merge M-R8 (their Display tab's keys; live only): 0 = the main monitor, 1.. the others
+        v.monitor = std::clamp(std::atoi(value.c_str()), 0, 15);
+        ++v.display_request;
+        return true;
+    }
+    if (key == "fullscreen_mode") { // merge M-R8: "desktop" or WxH@Hz (their format; Hz may have decimals)
+        int w = 0, h = 0;
+        double hz = 0.0;
+        const int n = std::sscanf(value.c_str(), "%dx%d@%lf", &w, &h, &hz);
+        const bool mode = n >= 2 && w >= 320 && h >= 180;
+        if (!mode && value != "desktop") {
+            return false;
+        }
+        v.fullscreen_width = mode ? w : 0;
+        v.fullscreen_height = mode ? h : 0;
+        v.fullscreen_refresh_mhz = mode && n == 3 ? int(hz * 1000.0 + 0.5) : 0;
+        ++v.display_request;
+        return true;
+    }
     return Set(v, key, value);
 }
 

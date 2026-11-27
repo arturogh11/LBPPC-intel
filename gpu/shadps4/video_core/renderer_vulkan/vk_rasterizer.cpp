@@ -2343,10 +2343,15 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     // lbp3 F103 HOTENV (LBP3_F103_HOTENV=1 on, default off): the block below acts only on the two bloom
     // pixel shaders, but it read two environment variables on every draw (CRT lock + scan of the
     // environment, ~1100 draws per frame). It now runs only for those shaders or a kick file.
+    // lbppc (merge M-R8): ON by default. The host profile of the GPU thread (m8-p30, movie level, 30 fps) had 12.8 % of
+    // its time in these two getenv calls (ucrtbase from the lines below), about +2.4 ms a frame: the merge's per-draw
+    // cost over beta 4 (7.3 against 4.0 us a draw). The block only acts on the two bloom shaders (and a kick file),
+    // so skipping it for other draws changes nothing else. LBPPC_F103_HOTENV=0 (or their LBP3_F103_HOTENV=0) brings
+    // back the read on every draw.
     static const bool f103_hotenv = [] {
-        const char* e = std::getenv("LBP3_F103_HOTENV");
-        const bool on = e && e[0] == '1';
-        std::printf("F103 HOTENV: %s (LBP3_F103_HOTENV)\n", on ? "on" : "off");
+        const char* e = std::getenv("LBPPC_F103_HOTENV");
+        const bool on = !(e && e[0] == '0');
+        std::printf("F103 HOTENV: %s (LBPPC_F103_HOTENV)\n", on ? "on" : "off");
         return on;
     }();
     static const char* const f103_kick_file = std::getenv("LBP3_60FPS_BLOOMKICK");
