@@ -106,3 +106,23 @@ in this level, pauses doubling to 8 s), which a live return lands in; not the me
 m8-f60 single-present passes per 5 s window: 1-3 in every window (m7-r2n, same route before the fix: 87-142 from the
 movie level's heavy part to the end). m8-r2: report zip 3 entries (report.txt, lbppc.ini, inputs.csv; no picture),
 drawdiff capture 16 presents saved under the run's user folder (not opened).
+
+## M-R9 launches (2026-11-27, RTX 4090, 3440x1440 display, 1080p output, MATCH=2; logs in out/runs)
+
+| Run | Settings | FPS | pacing median / stddev / p99 ms | latency median ms | pictures (map-movie) |
+|---|---|---|---|---|---|
+| m9-r1 | podmovie, defaults (step-4 build) | 30.0 | 33.32 / 1.18 / 36.2 | 8.6 | 1.6 |
+| m9-r1b | as m9-r1, final build | 30.0 | 33.33 / 0.96 / 36.3 | 9.7 | 1.8 |
+| m9-r1c | as m9-r1b | 30.0 | 33.34 / 0.95 / 36.1 | 8.6 | 2.0 |
+| m9-r2 | r9 plan, BB_CONFIG = synthetic lbp3-style ini: show_vram_driver / show_gpu_3d (both layouts), look 3 (sidebar) every page, Q/E, windowed, 3840x2160 (fitted to 3424x1400) | 30 | DEVICE LOST 2 s after the live resize to 3424x1400 (waitSemaphores timeline, presenter) | - | - |
+| m9-r2b | r9b: look 3, Q/E stepping, windowed 1600x900 / 2560x1080 / 1920x1080, borderless, F12 | 30 | no exit, no fault | - | - |
+| m9-r2c | r9c: F12 at once, windowed 3424x1400 direct, 1920x1080, 3840x2160 (fitted), borderless; menu closed | 30 | no exit, no fault | - | - |
+| m9-r2d | r9d: m9-r2's sequence again (look 3 open, 3840x2160 twice, fitted) | 30 | no exit, no fault | - | - |
+
+m9-r2 to r2d: "Settings: LittleBigPlanet 3 PC's overlay keys ... read as LBPPC's counter" (the synthetic file came out
+show_fps / show_frame_times / show_gpu / show_vram = 1, the rest 0, as asked); "Window: 3840x2160 does not fit this
+screen ...; opening at 3424x1400" each time; "Menu: page" lines for every page with look 3 and for Q / E after the
+fix (none before it: letters did not reach ImGui). F12 report.txt: "perf now: NVIDIA GeForce RTX 4090 47%   CPU 5%
+RAM 1.5 / 31.1 GB   VRAM 1.6 / 22.8 GB" (m9-r2c; m9-r2b, made 3 s after bug_report=1, read "n/a" before the wait
+fix). The m9-r2 device loss did not come back in 5 more big live resizes (r2c, r2d) with or without the menu open:
+open, cause unknown (gpu_fault_report.txt kept as out/runs/m9-r2-gpu_fault_report.txt; no device-fault extension).

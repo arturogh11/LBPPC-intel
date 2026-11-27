@@ -784,3 +784,66 @@ Progress log (newest last):
 | 10 their two tests | adapted (perf-overlay-test, graphics-settings-test) + bug-report-test; pass |
 | 11 60 fps cost | found and fixed: per-draw getenv in their F98 block (12.8 % of the GPU thread); 30: 3.3-3.5 us/draw, latency 8.4-9.2; 60: movie level holds 60 (1-3 single passes per window) |
 | Still not theirs | their overlay layout itself; their perf_stats module and overlay_fps..overlay_vram item keys (lbp3_ini_import does not translate them to show_*); lbp3_window_fit work-area clamp; their deferred readback (off; ProcessDownloadImages Finish is 10.8 % of the GPU thread at 30, as beta 4's sync downloads) |
+
+## M-R9 (2026-11-27): the last pieces (perf stats, overlay keys, window fit, their page layout)
+
+Worker M-R9, branch `merge-lbp3pc-b4` from `2fb1e23`. Local commits only (no push). Our menu stays the base.
+
+Progress log (newest last):
+- `48b48cd` (theirs, verbatim, byte-identical but line ends): lbp3_perf_stats.{h,cpp}, lbp3_window_fit.{h,cpp}.
+  (Committer on this one is sethlikepie too, not Ethan as on 5760ee5; left as is: no history rewriting.)
+- `b8971ea` step 1: their sampler wired in. New counter rows `show_vram_driver` (VK_EXT_memory_budget in use / budget
+  now = their VRAM item) and `show_gpu_3d` (3D engines summed for this process = their GPU item), off by default;
+  menu Counter page + launcher Debug page (2 new English texts: "Video memory (driver)", "GPU 3D engine"). The thread
+  starts only when one is on or bug_report=1; the counter takes a copy at most every 250 ms (per frame: one clock
+  read; no lock / string copy / getenv). Both off: counter unchanged (label column too). F12 report.txt gets
+  "perf now: <GPU> n%   CPU n%   RAM x / y GB   VRAM x / y GB" (BbBugReport::SetPerfLine). Their Format /
+  CpuPercent asserts in perf-overlay-test; bug-report-test checks the line.
+- `09c5a6b` step 2: lbp3.ini overlay keys. Their show_fps = overlay on; overlay_fps / frametime / upscaler / gpu / cpu /
+  ram / vram = items (fps, frame time, upscaler without any). lbp3_ini_import.py translates (OVERLAY_ITEMS: RAM item
+  -> show_ram + show_ram_total, VRAM item -> show_vram; their one-line layout when overlay_layout is missing) and no
+  longer copies the item keys; the game does the same for a lbp3.ini read as lbppc.ini (TranslateTheirOverlay: their
+  item keys and no show_frame_times line, so a file LBPPC wrote is never touched). The LBP3_* variable layer needed
+  nothing: their only overlay / perf variables (LBP3_OVERLAY_DBG, LBP3_PERF_DIAG) already reach their code through
+  the mirror (point 8 above). Synthetic-ini tests: test_lbp3_ini_import.py (4 tests), perf-overlay-test.
+- `8b31e7f` step 3: window fit. Start-up window: the exact work area minus frame (aspect kept; old rule where
+  unknown), centred in the work area; menu live windowed size: their ApplyDisplay (pixels -> window coordinates,
+  fitted with a log line, one correction, centred, the size it gets becomes the windowed size; no size yet: 1920x1080
+  fitted); monitor list carries fit_width/height; Display page list = their WindowSizeOptions. The windowed size is
+  now in pixels (was window coordinates). Their PT3B-CLAMP asserts + this PC's monitor in settings-union-test. Our
+  launcher has no window-size choice (window = render size), so nothing to add there.
+- `bd0ee9e` step 4: their page layout = Menu look 3 "LittleBigPlanet 3 PC (their menu: sidebar)", default stays 0.
+  Their frame (blueprint sheet, stitched edge, sidebar of sticker tags, Quit with confirmation, heading + close,
+  per-page scrolling body, footer with button prompts and the restart button) around OUR pages, which are unchanged:
+  their Toggle switch for our Checkbox and their paper section label for our section titles
+  (ImGui::SeparatorText -> PageSection, LBPPC's separator in looks 0-2). Size: ~330 lines, no page rewritten.
+  NOT taken: their two-column rows (Row / CheckRow / ChoiceRow / InfoRow / SliderRow: name + short note left, control
+  right), paper tooltips, "Advanced" folds, DevRows: they would mean rewriting every one of our ten pages (~1,000 lines
+  of rows), which the brief said to stop at.
+- `e9e7fe8` (menu-pass fixes): Q / E did not reach ImGui (KeyFromSdl had no letters); the report's perf line now waits
+  up to 1.5 s (its own thread) for the sampler's first numbers.
+- Tests: C++ 35 of 37 runnable targets pass every time (fsr-driver-test needs fixture args, shared-graphics-overlay-test
+  known); Python 9 of 10 (test_launcher_input mouse, known; the launcher tests need user site-packages, so not -I).
+- Launches (RESULTS.md M-R9): R1 x3 p99 36.2 / 36.3 / 36.1, latency 8.6 / 9.7 / 8.6, FPS 30.0; menu passes m9-r2..r2d
+  (synthetic lbp3-style ini via BB_CONFIG): translation line, new rows in both layouts, look 3 every page + Q/E, live
+  windowed sizes incl. 2560x1080 and the fitted 3424x1400, F12 report with numbers. ONE device loss (m9-r2, 2 s after
+  the live resize to 3424x1400, menu open); not reproduced in 5 more such resizes: open. lbppc.ini restored (hash
+  8C9EB9F6...).
+- WSL (Ubuntu 24.04, gcc-14, ~/lbppc-m7 as M-R8's ~/wsl_m8.sh; script ~/m9wsl.sh): build OK, no warnings in touched
+  files; build.sh --test: all pass except runtime-test posix_mutexes (known); AppImage built, "Local paths: 0 found"
+  (4 and 35 binaries). Slip: my first two rsyncs into the copy lacked M-R8's excludes and overwrote the copy's
+  build.sh (M-R7's 2-line patch-loop change put back, diff checked: 2 lines) and lbppc.ini (removed), and refreshed
+  files in the copy's user/ (that folder was already there from M-R7; nothing new left the PC).
+
+### M-R9 status at the end (2026-11-27)
+
+| Item | State |
+|---|---|
+| 1 perf stats | in: their sampler (verbatim) feeds show_vram_driver / show_gpu_3d (off) and the F12 report line; no per-frame cost when off, one clock read per frame when on |
+| 2 lbp3.ini overlay keys | in: import translates to show_* (and stops copying the item keys), the game reads a lbp3.ini the same way; synthetic tests + launch check |
+| 3 window fit | in: start-up window, live windowed size, monitor list, Display page list (their WindowSizeOptions); windowed size now in pixels |
+| 4 their page layout | frame in as look 3 (default stays LBPPC's); their two-column rows NOT (would rewrite our pages) |
+| Tests | C++ 35/37 (known two), Python 9/10 (known), WSL all but runtime-test (known) |
+| R1 | holds: p99 36.2 / 36.3 / 36.1, latency 8.6 / 9.7 / 8.6 |
+| Open | one device loss on a live 3424x1400 resize (m9-r2), not reproduced in 5 tries |
+| Theirs NOT in (final list) | their two-column rows / paper tooltips / Advanced folds / DevRows (rewrite of our pages); their native launcher (launcher/native/lbp3_launcher.cpp: ours is the Python launcher) and scripts/graphics_options.py window planning in run.py (our window = the render size, no window-size setting to plan); their render-scale / readback / engine-fps settings and FSR 1 path (M-R6: no feature here); deferred readback (in the tree, off: not proven); XeSS (needs MSVC + Intel SDK); their online sign-in with a fixed code and the bbnet removal (PLAN: ours kept); in the bug report: screenshot by default, note box, last_context.json every 10 s, teleport.json, scripts/bug_report.py (LBPPC privacy rules); their launcher's perf_diag switch (LBP3_PERF_DIAG works as a variable only); their test_graphics_settings / test_perf_overlay parts for their Lbp3Settings / Lbp3Graphics (no counterpart) |
