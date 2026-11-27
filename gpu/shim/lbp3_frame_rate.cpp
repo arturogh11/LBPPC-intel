@@ -233,3 +233,33 @@ extern "C" void lbp3gpu_frame_rate_report(double target_fps, double controller_f
     Lbp3FrameRate::g_reported.store(true, std::memory_order_relaxed);
     BbSettings::Get().frame_rate_live = live != 0;
 }
+
+// lbppc (merge M-R6): slow-PC rule, a proposal behind LBPPC_60FPS_SLOW_PC=1 (off by default; docs/merge/RESULTS.md).
+// On a PC that cannot draw 30 frames a second, the extra frames slow the game itself (M-R5, Radeon iGPU: 5-12 synced
+// steps a second against ~14 at 30). Judged on the runtime's 5 s windows with the game stepping: three in a row
+// under 25 steps a second -> the limit in effect is 30 for the rest of the session (BbSettings::FrameRateLimit; the
+// runtime goes back to single presents within a pass).
+extern "C" void lbp3gpu_60fps_window(double steps_per_s, double extra_per_s) {
+    static const bool on = [] {
+        const char* env = std::getenv("LBPPC_60FPS_SLOW_PC");
+        return env && env[0] == '1';
+    }();
+    static int low = 0;
+    auto& v = BbSettings::Get();
+    if (!on || v.slow_pc_30) {
+        return;
+    }
+    // m6-slow (Radeon iGPU): their adaptive fallback already holds most passes at one present (0-1.2 extras/s), yet
+    // the game runs 9-12 steps/s in the level against ~14 in a 30 fps session: judged on the steps alone.
+    (void)extra_per_s;
+    const bool judged = BbSettings::FrameRateLimit() != BbSettings::FrameRateOriginal && steps_per_s > 1.0;
+    low = judged && steps_per_s < 25.0 ? low + 1 : judged ? 0 : low;
+    std::printf("Frame rate: slow-PC check %.1f steps/s, %.1f extra frames/s%s (%d of 3)\n", steps_per_s, extra_per_s,
+                judged ? "" : ", not judged", low);
+    if (low >= 3) {
+        v.slow_pc_30 = true;
+        std::printf("Frame rate: this PC keeps %.1f game steps a second with extra frames (under 25 for 15 s): 30 for "
+                    "the rest of this session (LBPPC_60FPS_SLOW_PC)\n", steps_per_s);
+    }
+    std::fflush(stdout);
+}

@@ -255,7 +255,7 @@ void Load() {
 
 int FrameRateLimit() {
     const auto& v = Get();
-    if (v.startup_frame_rate_limit == FrameRateOriginal || v.ActiveFrameGen() != FrameGenOff) {
+    if (v.startup_frame_rate_limit == FrameRateOriginal || v.ActiveFrameGen() != FrameGenOff || v.slow_pc_30) {
         return FrameRateOriginal;
     }
     return v.frame_rate_limit.load();

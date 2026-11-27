@@ -592,3 +592,11 @@ Progress log (newest last):
 - Their test_graphics_settings.cpp / test_perf_overlay.cpp: not taken as such. They test their Lbp3Settings
   implementation (render_scale, readbacks, engine_fps, fps_limit, their overlay_* perf layout), which the merged tree
   does not have; their Lbp3Options asserts are in settings-union-test.
+- R2 (m6-r2a, m6-r2b; RESULTS.md M-R6): every page, each FG type and upscaler switched live in the movie level, output
+  resolution, display mode (borderless / exclusive / windowed + size) live, settings saved: no exit, no fault. Sign-in /
+  invitation part not run. FINDING (open, their 60 fps path): back to "60 fixed" after single-present passes (FG on or
+  limit 30), extra frames stay off (50 ms passes -> their fallback loops); variable rate recovers; start at 60 fine.
+- `out/tools/mdrive.py` (not in git): plan op `menu <cmd> ...` writes runs/<name>.menu (LBPPC_MENU_FILE).
+- Slow-PC rule proposal (S3 / E8; uncommitted at this line): `LBPPC_60FPS_SLOW_PC=1`, runtime_lbp3_60fps.c reports
+  each 5 s window (`lbp3gpu_60fps_window`: synced steps/s, shown extras/s), lbp3_frame_rate.cpp: 3 windows in a row
+  under 25 steps/s with >= 5 extras/s -> `slow_pc_30`, FrameRateLimit() 30 for the session. Off by default.

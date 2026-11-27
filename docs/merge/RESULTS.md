@@ -46,3 +46,42 @@ can be a default anywhere (E8).
 No exit, no fault, no device loss in any run; the movie part of 60 fps runs presents once per pass ("30 fps in menus and
 loading screens"). Latency in 60 fps sessions is in the GPU command thread and the present wait (frames queue on 60 Hz
 vblanks: 22.6 / 13.6 ms of the 61): their port has the same pacing (no low-latency limit).
+
+## M-R6 launches (2026-11-27, RTX 4090, 240 Hz display; podmovie route; commands through `LBPPC_MENU_FILE`)
+
+R2 (menu block). m6-r2a (limit 30): every page opened (`Menu: page picture / frame_rate / display / camera /
+controls / counter`), then in the movie level, live: frame generation FSR 3.1 -> DLSS -> ML-FG 4.0.1 -> 4.0.2 -> off
+(4.0.x on the 4090: "requires a Radeon RX 9000", FSR 3.1 kept as the fallback, as designed), upscaler FSR 3.1 -> FSR 4
+-> FSR 4.1.2 (Vulkan, then DX12 backend) -> FSR 4.1.1 -> TAA -> DLSS -> off, FSR 3.1 + FSR 3 FG, DLSS + DLSS FG, FG
+off, output 2560x1440 -> 1920x1080, window borderless -> exclusive fullscreen -> windowed 1600x900 -> 1920x1080, then
+mouse_create / bloom / multiplier saved. 40 menu-file commands, 0 unknown; no exit, no fault, no device loss (route to
+the end, 301 s); FPS median 30.0, pacing p99 median 36.4, latency median 17.4 ms (switching run, not an R1 number).
+Saved lbppc.ini: frame_gen=off, frame_gen_multiplier=3, bloom=0, mouse_create=1, trophies=1, menu_tab=5 (read back:
+settings-union-test round trip). Sign-in / invitation part of R2: not run (no real-server sign-in in this run).
+
+m6-r2b (started at 60, `LBPPC_FRAME_RATE_LIMIT=60`): FSR 3 FG on -> limit 30 at once (extra frames 0/s, FG on top);
+limit 60 -> FG off; DLSS FG -> 30; limit 120 / match (240) / unlimited: variable rate, 60-65 flips/s, extras 20-35/s;
+limit 30 -> extras 1.8/s; limit 60 -> "60 fixed". Game steps 29-30/s in every window: the never-both rule holds live,
+no crash. **Finding: back to 60 fixed after a stretch of single-present passes (FG on, or limit 30), the extra frames
+do not come back**: passes take 50 ms (`slow pass 50.0 ms (extra frame 32.7 / 15.4 ms)`, three 60 Hz vblanks), their
+adaptive fallback then holds single presents (140 of 150 passes per 5 s; extras 1.2-5.4/s) for the rest of the
+session. Variable rate (above 61) recovers. A session started at 60 is fine. Open: their flip pacing in the 60 fixed
+path after a live return (vblank parity of flip rate 1 in videoout/driver.cpp, or the runtime's pass timing).
+
+R1 after M-R6 (m6-r1, defaults, 30): FPS 30.0, pacing p99 median 36.2 ms, stddev 1.29, latency median 10.6 ms, map
+distance 1.9: holds (M-R5: p99 35.8-36.5, latency 10.5-10.8).
+
+Slow-PC rule proposal (`LBPPC_60FPS_SLOW_PC=1`, off by default; Radeon iGPU `BB_GPU_ID=1`, limit 60, podmovie; steps /
+shown extras per 5 s window):
+
+| Run | Rule | pod (steps/s) | movie level (steps/s) | last 25 s | FPS median | p99 ms |
+|---|---|---|---|---|---|---|
+| m6-slow | on, first judge (only windows with >= 5 extras/s) | 18.2-19.5, extras 0-1.2 | 5.4-13.6 | 4.0-4.1 (extras 4.0-4.1) | 13.8 | 101.0 |
+| m6-slow2 | on, judged on steps alone: fired at 15 s (18.2) | 18.7-19.5, extras 0 | 8.1-13.8 | 8.3-8.9 (extras 0) | 13.7 | 100.9 |
+
+Their adaptive fallback already holds most passes at one present here (extras 0-1.2/s), yet the game steps 8-14 a
+second in the level; the rule (limit 30 live) takes the last extras away and lifts the worst stretch (4 -> 8.5), but a
+session started at 60 stays slower than a 30 fps session (~14 FPS = steps on this route, M-R4): the cost is the 60 fps
+session itself (60 Hz vblank pacing, hooks), not only the shown extra frames. So a live switch cannot be the whole rule:
+proposal for E8 = the launcher / run.py decide at start (a GPU that ran a 60 session under 25 steps/s, or under 30 FPS
+in a 30 session, starts at 30 next time with a note). Not built; Ethan's call.

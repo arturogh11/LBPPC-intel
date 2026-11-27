@@ -289,6 +289,8 @@ void lbp3gpu_timed_flips(int on); void lbp3gpu_flip_target_ms(double ms); void l
 /* lbp3: F119 (playtest 2): lbp3.ini frame_rate_limit (gpu/shim/lbp3_frame_rate.h), read every pass: 30 / 31..1000 / 0 = the display's refresh / -1 unlimited */
 double lbp3gpu_display_refresh_hz(void); int lbp3gpu_frame_rate_limit(void); int lbp3gpu_vsync(void);
 void lbp3gpu_frame_rate_report(double target_fps, double controller_fps, int live);
+/* lbppc (merge M-R6): every 5 s stats window: synced sim steps and shown extra frames per second (slow-PC rule). */
+void lbp3gpu_60fps_window(double steps_per_s, double extra_per_s);
 static int fps_n = 2, pass_n = 2, extra_k = 1; /* most presents per pass (2 = the 60 mode), this pass's presents, extra frame being drawn */
 static float extra_t = 0.5f, delay_t = 1.0f;
 /* lbp3: F94 round 2: variable rate. Each pass (33.3 ms) presents pass_n = 2 .. fps_n frames, spaced evenly on the clock (timed flips, driver.cpp),
@@ -2360,6 +2362,8 @@ static void stats_tick(uint64_t game) {
         fflush(stdout);
     }
     if (trace) fflush(trace);
+    /* lbppc (merge M-R6): the slow-PC rule proposal (LBPPC_60FPS_SLOW_PC=1, gpu/shim/lbp3_frame_rate.cpp) judges these. */
+    lbp3gpu_60fps_window(st.steps / s, (extra_unshown ? 0 : st.mids) / s);
     memset(&st, 0, sizeof(st));
     st.window_start = t;
     st.sim_frame_start = frame;

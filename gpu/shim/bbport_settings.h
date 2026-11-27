@@ -170,6 +170,9 @@ struct Values {
     /// Set by the runtime (src/runtime_lbp3_60fps.c): Lbp3FpsStatus, and whether a rate change applies at once.
     std::atomic<int> lbp3_60fps_status{0};
     std::atomic<bool> frame_rate_live{false};
+    /// lbppc (merge M-R6, proposal behind LBPPC_60FPS_SLOW_PC=1): this PC could not keep the game's own 30 steps a
+    /// second with the extra frames on (lbp3_frame_rate.cpp): 30 for the rest of the session.
+    std::atomic<bool> slow_pc_30{false};
     /// Set by VideoOut: the guest's average flip interval in milliseconds.
     std::atomic<float> guest_flip_ms{33.3f};
 
