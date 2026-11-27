@@ -9,12 +9,128 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "sdl_window.h"
+#include <string>
+#include <sys/stat.h>
 #include "bbport_overlay.h"
 #include "bbport_invite.h"
+#include "bbport_settings.h"
+#include "lbp3_freecam.h" // lbp3 (merge M-R6): LittleBigPlanet 3 PC's free camera, teleport and Create mouse
+#include "lbp3_mouse.h"
+#include "lbp3_teleport.h"
 
 namespace Frontend {
 
 namespace {
+// lbp3 (merge M-R6; LittleBigPlanet 3 PC window.cpp PollMenuFile): LBPPC_MENU_FILE (LBP3_MENU_FILE) names a file of
+// menu commands, read again whenever it changes (tests and scripted launches; never on in a player's start):
+// "open" / "close" / "toggle" (the menu), "save" (write lbppc.ini), "tab=<page>", "key_press=<SDL key name>", their
+// teleport_* / freecam_* / mouse_* commands, or a lbppc.ini line "key=value" applied live as if chosen in the menu
+// (BbSettings::Apply; display_mode= and window_size= change the window). Each command is logged ("Menu file: ...").
+void PollMenuFile(SDL_Window* window) {
+    static const char* path = std::getenv("LBPPC_MENU_FILE");
+    if (!path || !*path) {
+        return;
+    }
+    static Uint64 last_check = 0;
+    static long long last_stamp = -1;
+    const Uint64 now = SDL_GetTicks();
+    if (now - last_check < 50) {
+        return;
+    }
+    last_check = now;
+    struct stat st{};
+    if (stat(path, &st) != 0) {
+        return;
+    }
+    const long long stamp = (long long)st.st_mtime * 1000003LL + (long long)st.st_size;
+    if (stamp == last_stamp) {
+        return;
+    }
+    last_stamp = stamp;
+    FILE* file = std::fopen(path, "r");
+    if (!file) {
+        return;
+    }
+    char line[256];
+    while (std::fgets(line, sizeof(line), file)) {
+        std::string text{line};
+        text.erase(text.find_last_not_of(" \t\r\n") + 1);
+        if (text.empty() || text[0] == '#') {
+            continue;
+        }
+        if (text == "open" || text == "close" || text == "toggle") {
+            BbOverlay::SetMenuOpen(text == "open" ? 1 : text == "close" ? 0 : -1);
+        } else if (text == "save") {
+            BbSettings::Save();
+        } else if (text.rfind("tab=", 0) == 0) {
+            BbOverlay::ShowTab(text.substr(4));
+        } else if (text.rfind("key_press=", 0) == 0) {
+            const SDL_Keycode key = SDL_GetKeyFromName(text.c_str() + 10);
+            if (key == SDLK_UNKNOWN) {
+                std::printf("Menu file: unknown key in '%s'\n", text.c_str());
+                continue;
+            }
+            SDL_Event e{};
+            e.type = SDL_EVENT_KEY_DOWN;
+            e.key.windowID = SDL_GetWindowID(window);
+            e.key.key = key;
+            e.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
+            e.key.down = true;
+            SDL_PushEvent(&e);
+            e.type = SDL_EVENT_KEY_UP;
+            e.key.down = false;
+            SDL_PushEvent(&e);
+        } else if (Lbp3Teleport::MenuCommand(text) || Lbp3Freecam::MenuCommand(text) ||
+                   Lbp3Mouse::MenuCommand(window, text)) {
+        } else if (const auto eq = text.find('='); eq != std::string::npos) {
+            if (!BbSettings::Apply(text.substr(0, eq), text.substr(eq + 1))) {
+                std::printf("Menu file: unknown key in '%s'\n", text.c_str());
+                continue;
+            }
+        } else {
+            std::printf("Menu file: unknown command '%s'\n", text.c_str());
+            continue;
+        }
+        std::printf("Menu file: %s\n", text.c_str());
+    }
+    std::fclose(file);
+    std::fflush(stdout);
+}
+
+// lbp3 (merge M-R6; their Display tab, window.cpp ApplyDisplay): the menu's window mode and windowed size, live.
+void ApplyDisplay(SDL_Window* window) {
+    static unsigned applied = 0;
+    auto& s = BbSettings::Get();
+    const unsigned request = s.display_request.load();
+    if (request == applied) {
+        return;
+    }
+    applied = request;
+    const int mode = std::clamp(s.display_mode.load(), 0, 2);
+    bool ok = true;
+    if (mode == 0) {
+        ok = SDL_SetWindowFullscreen(window, false);
+        const int w = s.windowed_width, h = s.windowed_height;
+        if (ok && w > 0 && h > 0) {
+            ok = SDL_SetWindowSize(window, w, h);
+            SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        }
+    } else {
+        const SDL_DisplayMode* desktop =
+            mode == 2 ? SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window)) : nullptr;
+        ok = SDL_SetWindowFullscreenMode(window, desktop) && SDL_SetWindowFullscreen(window, true);
+    }
+    SDL_SyncWindow(window);
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(window, &w, &h);
+    static constexpr const char* names[] = {"windowed", "borderless", "exclusive fullscreen"};
+    std::printf("Window: %s %dx%d (menu)%s%s\n", names[mode], w, h, ok ? "" : ": ", ok ? "" : SDL_GetError());
+    std::fflush(stdout);
+    if (ok) {
+        s.display_applied = mode;
+    }
+}
+
 // MOU-007: each wheel step keeps its direction's bit set for 33 ms (shadPS4's pulse length,
 // ported so a config's mouse_movement_params tuning carries over); consecutive steps extend
 // it rather than stacking. One expiry timestamp per direction, window-thread only.
@@ -107,6 +223,17 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title) : width{width_}
     width = w;
     height = h;
     LOG_INFO(Frontend, "Window {}x{} on {}", w, h, driver);
+    { // lbp3 (merge M-R6): the menu's Display rows start from what the launcher opened
+        auto& s = BbSettings::Get();
+        s.display_mode = exclusive ? 2 : full ? 1 : 0;
+        s.display_applied = s.display_mode.load();
+        if (!full) {
+            int lw = 0, lh = 0;
+            SDL_GetWindowSize(window, &lw, &lh);
+            s.windowed_width = lw;
+            s.windowed_height = lh;
+        }
+    }
     if (on_hdr_display) {
         std::printf("Display: HDR on in Windows\n");
     }
@@ -164,6 +291,9 @@ bool WindowSDL::PollEvents() {
     if (!text_active) {
         BbOverlay::UpdateTextInput(window);
     }
+    PollMenuFile(window);   // lbp3 (merge M-R6)
+    ApplyDisplay(window);
+    Lbp3Mouse::Tick(window); // LBP3 mouse in Create (their R18): only while the runtime asks for it
     SDL_Event event;
     bool pad_used = false, mouse_used = false; // the cursor follows them too (UpdateCursor)
     // Mouse input counts once the batch is read, and only when no controller was in use during it:
@@ -311,7 +441,14 @@ bool WindowSDL::PollEvents() {
                                                              : event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH);
             continue;
         }
+        Lbp3Mouse::HandleEvent(window, event); // lbp3 (merge M-R6): observes only
         if (BbOverlay::HandleEvent(event)) {
+            continue;
+        }
+        // lbp3 (merge M-R6): LittleBigPlanet 3 PC's teleport (T, F2..F5) and free camera (F6, F7, F8 while it is on,
+        // mouse look): only once their runtime hooks report in (LBPPC_FREECAM=1 or the 60 fps hooks); F8 without the
+        // free camera stays LBPPC's input.ini reload (handled above).
+        if (Lbp3Teleport::HandleEvent(window, event) || Lbp3Freecam::HandleEvent(window, event)) {
             continue;
         }
         switch (event.type) {
@@ -351,7 +488,10 @@ bool WindowSDL::PollEvents() {
 bool WindowSDL::WantsMouseCapture() const {
     // MOU-003: all of mouse mode on, window focused, menu closed, text dialog inactive.
     // BbOverlay::CapturesInput() already covers both the menu and the text entry box.
-    return mouse_mode_on.load(std::memory_order_relaxed) && window_focused && !BbOverlay::CapturesInput();
+    // lbp3 (merge M-R6): the free camera, when flying, owns the mouse (right button looks).
+    const auto& freecam = Lbp3Freecam::Get();
+    return mouse_mode_on.load(std::memory_order_relaxed) && window_focused && !BbOverlay::CapturesInput() &&
+           !(freecam.active && !freecam.lock);
 }
 
 void WindowSDL::UpdateMouseCapture() {

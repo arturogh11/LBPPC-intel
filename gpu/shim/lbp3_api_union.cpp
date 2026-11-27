@@ -4,8 +4,8 @@
 //   controllers: gyro on unless LBPPC_MOTION_SENSORS=0, sensitivity 1, every player "auto", the keyboard is player 1,
 //     input read with the window in the background (as LBPPC's runtime_pad.c), button maps from input.ini (none here);
 //   hang watchdog: flip counters of videoout/driver.cpp, the GPU state report of vk_semaphore.cpp (GpuFault::HangState);
-//   60 fps flips (S2): real (videoout driver); free camera / teleport / Create mouse (X1), trophies and Discord in the
-//     game (X2), the save-list chooser: inert (off, nothing drawn, no request).
+//   60 fps flips (S2): real (videoout driver); free camera / teleport / Create mouse (X1): their modules (M-R6);
+//     trophies (X2, the menu's switch since M-R6); the trophy notice picture and the save-list chooser: inert.
 
 #include <atomic>
 #include <cstdlib>
@@ -73,12 +73,9 @@ int lbp3gpu_discord_enabled(void) {
     return 1; // their menu's switch (on by default); src/runtime_discord.c is off unless LBPPC_DISCORD_IN_GAME=1 (X2)
 }
 int lbp3gpu_trophies_enabled(void) {
-    // merge X2: on (LBPPC recorded every unlock before the merge, with or without a trophy key); LBPPC_TROPHIES=0 off.
-    static const bool on = [] {
-        const char* env = std::getenv("LBPPC_TROPHIES");
-        return !(env && env[0] == '0');
-    }();
-    return on ? 1 : 0;
+    // merge X2: on (LBPPC recorded every unlock before the merge, with or without a trophy key); LBPPC_TROPHIES=0 off
+    // for a session; M-R6: the menu's Trophies switch (lbppc.ini trophies).
+    return BbSettings::TrophiesOn() ? 1 : 0;
 }
 int lbp3gpu_player_pad(int, char*, uint64_t) {
     return 0; // unset: "auto"
@@ -131,28 +128,7 @@ void lbp3gpu_rate_take(double* out) {
     Libraries::VideoOut::Lbp3RateTake(out);
 }
 
-int lbp3gpu_freecam_poll(Lbp3FreecamInput* out) {
-    if (out) {
-        std::memset(out, 0, sizeof(*out));
-    }
-    return 0;
-}
-void lbp3gpu_freecam_info(float, float, float, float) {}
-void lbp3gpu_freecam_set_active(int) {}
-
-void lbp3gpu_teleport_report(const Lbp3TeleportReport*) {}
-int lbp3gpu_teleport_take(Lbp3TeleportRequest*) {
-    return 0;
-}
-void lbp3gpu_teleport_result(const char*) {}
-
-int lbp3gpu_mouse_poll(Lbp3MouseInput* out) {
-    if (out) {
-        std::memset(out, 0, sizeof(*out));
-    }
-    return 0;
-}
-void lbp3gpu_mouse_want_relative(int) {}
+// Free camera, teleport and Create mouse (merge M-R6): their lbp3_freecam.cpp, lbp3_teleport.cpp, lbp3_mouse.cpp.
 
 // Their video recording and bug report input logs (src/record_pad.h; their lbp3_record*.cpp are not taken: E5,
 // recording after the merge release): off.

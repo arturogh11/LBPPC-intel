@@ -56,14 +56,37 @@ constexpr Readout Readouts[] = {
     {"counter_colors", &Values::counter_colors},
 };
 
-void Set(Values& v, const std::string& key, const std::string& value) {
+/// lbp3 (merge M-R6): their switches with a key=0|1 each (LittleBigPlanet 3 PC lbp3_settings.cpp names).
+constexpr Readout Switches[] = {
+    {"mouse_create", &Values::mouse_create},
+    {"mouse_create_buttons", &Values::mouse_create_buttons},
+    {"mouse_create_menus", &Values::mouse_create_menus},
+    {"trophies", &Values::trophies},
+};
+
+/// One key=value; false for a key this file does not know (Save keeps those lines as they are).
+bool Set(Values& v, const std::string& key, const std::string& value) {
     const float f = float(std::atof(value.c_str()));
     const int i = std::atoi(value.c_str());
     for (const Readout& readout : Readouts) {
         if (key == readout.key) {
             v.*readout.member = value != "0";
-            return;
+            return true;
         }
+    }
+    for (const Readout& readout : Switches) {
+        if (key == readout.key) {
+            v.*readout.member = value != "0";
+            return true;
+        }
+    }
+    if (key == "mouse_create_speed") {
+        v.mouse_create_speed = Clamp(f, 0.25f, 4.0f);
+        return true;
+    }
+    if (key == "menu_tab") {
+        v.menu_tab = std::clamp(i, 0, 15);
+        return true;
     }
     if (key == "upscaler") {
         for (int u = 0; u < UpscalerCount; ++u) {
@@ -135,8 +158,13 @@ void Set(Values& v, const std::string& key, const std::string& value) {
                 v.output_res = r;
             }
         }
+    } else {
+        return false;
     }
+    return true;
 }
+
+bool trophies_env_off = false;
 
 } // namespace
 
@@ -212,6 +240,9 @@ void Load() {
         v.frame_rate_limit = NormalizeFrameRateLimit(std::atoi(limit));
     }
     v.startup_frame_rate_limit = v.frame_rate_limit;
+    // lbp3 (merge X2/M-R6): LBPPC_TROPHIES=0 turns trophies off for a session (the file's choice is kept).
+    const char* trophies = std::getenv("LBPPC_TROPHIES");
+    trophies_env_off = trophies && trophies[0] == '0';
     v.startup_preset = v.preset;
     if (v.upscaler == UpscalerFsr411 || v.upscaler == UpscalerFsr412) v.fsr41_version = v.upscaler.load();
     v.startup_upscaler = v.upscaler;
@@ -232,6 +263,76 @@ int FrameRateLimit() {
 
 bool ExtraFramesWanted() {
     return FrameRateLimit() != FrameRateOriginal;
+}
+
+bool TrophiesOn() {
+    return Get().trophies.load() && !trophies_env_off;
+}
+
+void SetFrameRateLimit(int limit) {
+    auto& v = Get();
+    v.frame_rate_limit = NormalizeFrameRateLimit(limit);
+    if (v.frame_rate_limit != FrameRateOriginal && v.frame_gen != FrameGenOff) {
+        SelectFrameGen(FrameGenOff); // their rule: never both (the last choice wins)
+    }
+}
+
+bool FrameRateOnline() {
+    // As scripts/frame_rate_env.py and runtime_lbp3_60fps.c: any of these is an online session; 30 there until F2.
+    const char* online = std::getenv("BB_ONLINE");
+    const char* npid = std::getenv("BB_SHADNET_NPID");
+    const char* user = std::getenv("LBPPC_NP_USER");
+    const char* lift = std::getenv("LBPPC_60FPS_ONLINE");
+    const bool is_online = (online && online[0] == '1') || (npid && *npid) || (user && *user);
+    return is_online && !(lift && lift[0] == '1');
+}
+
+bool FrameRateNeedsRestart() {
+    const auto& v = Get();
+    // The extra-frame hooks go in at start only: 30 -> anything else needs a restart; the rest is live.
+    return v.startup_frame_rate_limit == FrameRateOriginal && v.frame_rate_limit != FrameRateOriginal;
+}
+
+bool Apply(const std::string& key, const std::string& value) {
+    auto& v = Get();
+    if (key == "frame_rate_limit") {
+        SetFrameRateLimit(std::atoi(value.c_str()));
+        return true;
+    }
+    if (key == "frame_gen") {
+        for (int g = 0; g < FrameGenCount; ++g) {
+            if (value == FrameGenName(g)) {
+                SelectFrameGen(g);
+                if (g != FrameGenOff && v.frame_rate_limit != FrameRateOriginal) {
+                    v.frame_rate_limit = FrameRateOriginal; // never both: frame generation chosen last
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+    if (key == "display_mode") { // live only (see Values::display_mode): windowed, borderless, fullscreen
+        static constexpr const char* modes[] = {"windowed", "borderless", "fullscreen"};
+        for (int m = 0; m < 3; ++m) {
+            if (value == modes[m]) {
+                v.display_mode = m;
+                ++v.display_request;
+                return true;
+            }
+        }
+        return false;
+    }
+    if (key == "window_size") {
+        int w = 0, h = 0;
+        if (std::sscanf(value.c_str(), "%dx%d", &w, &h) != 2 || w < 640 || h < 360) {
+            return false;
+        }
+        v.windowed_width = w;
+        v.windowed_height = h;
+        ++v.display_request;
+        return true;
+    }
+    return Set(v, key, value);
 }
 
 void ConfigureUpscalerSupport(bool fsr4, bool fsr411, const char* fsr411_problem) {
@@ -430,6 +531,10 @@ void SaveOwn() {
     std::fprintf(file, "mute_unfocused=%d\n", int(v.mute_unfocused.load()));
     std::fprintf(file, "sharp_ui=%d\n", int(v.sharp_ui.load()));
     std::fprintf(file, "dlss_model=%d\n", v.dlss_model.load());
+    for (const Readout& readout : Switches) { // lbp3 (merge M-R6)
+        std::fprintf(file, "%s=%d\n", readout.key, int((v.*readout.member).load()));
+    }
+    std::fprintf(file, "mouse_create_speed=%.2f\nmenu_tab=%d\n", v.mouse_create_speed.load(), v.menu_tab.load());
     std::fclose(file);
 }
 

@@ -515,6 +515,12 @@ add_executable(shared-graphics-test EXCLUDE_FROM_ALL ../tests/test_shared_graphi
 target_include_directories(shared-graphics-test PRIVATE shim)
 target_compile_options(shared-graphics-test PRIVATE -UNDEBUG)
 
+# lbppc (merge M-R6): lbppc.ini after the settings union with LittleBigPlanet 3 PC: ninja -C out/gpu settings-union-test.
+add_executable(settings-union-test EXCLUDE_FROM_ALL ../tests/test_settings_union.cpp
+    shim/bbport_settings.cpp shim/lbp3_menu_options.cpp)
+target_include_directories(settings-union-test PRIVATE shim)
+target_compile_options(settings-union-test PRIVATE -UNDEBUG)
+
 if (WIN32)
     add_library(fsr-driver-fixture SHARED EXCLUDE_FROM_ALL ../tests/test_fsr_driver_fixture.cpp)
     target_include_directories(fsr-driver-fixture PRIVATE fsr411_dx12 fsr411_dx12/sdk/api/include)

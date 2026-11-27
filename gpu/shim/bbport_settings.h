@@ -6,6 +6,7 @@
 #pragma once
 
 #include <atomic>
+#include <string>
 
 namespace BbSettings {
 
@@ -172,6 +173,28 @@ struct Values {
     /// Set by VideoOut: the guest's average flip interval in milliseconds.
     std::atomic<float> guest_flip_ms{33.3f};
 
+    /// lbp3 (merge M-R6; LittleBigPlanet 3 PC lbp3_settings.h): LBP3's own mouse in Create mode (src/runtime_lbp3_mouse.c,
+    /// gpu/shim/lbp3_mouse.cpp): the Popit cursor follows the pointer, mouse buttons / wheel act as pad buttons in Create,
+    /// the Popit menus can be pointed at. Their hooks run only with LBPPC_FREECAM=1 or the 60 fps hooks. lbppc.ini
+    /// mouse_create, mouse_create_buttons, mouse_create_menus, mouse_create_speed. LBPPC default off (theirs on; A8).
+    std::atomic<bool> mouse_create{false};
+    std::atomic<bool> mouse_create_buttons{true};
+    std::atomic<bool> mouse_create_menus{true};
+    std::atomic<float> mouse_create_speed{1.0f};
+    /// lbp3 (merge M-R6): trophies recorded (src/runtime_trophies.c; lbppc.ini trophies, LBPPC_TROPHIES=0 for a session).
+    std::atomic<bool> trophies{true};
+    /// lbp3 (merge M-R6): the in-game menu's last page (lbppc.ini menu_tab).
+    std::atomic<int> menu_tab{0};
+    /// lbp3 (merge M-R6; their Display tab): the window, changed live by the menu, applied by the window thread
+    /// (window.cpp). DisplayMode as their Lbp3Graphics: 0 windowed, 1 borderless, 2 exclusive fullscreen; windowed size
+    /// in pixels (0: as opened). Not written to lbppc.ini: the launcher's Display and Resolution choose the start.
+    /// display_request counts menu changes; the window thread applies the values when it moves.
+    std::atomic<int> display_mode{0};
+    std::atomic<int> windowed_width{0}, windowed_height{0};
+    std::atomic<unsigned> display_request{0};
+    /// Set by the window thread: what it applied last (the menu shows it).
+    std::atomic<int> display_applied{0};
+
     /// Startup settings for the explicit BB_RENDER_RES compatibility patch only.
     int startup_preset = NativeAA;
     int startup_upscaler = UpscalerFsr3;
@@ -195,6 +218,17 @@ Values& Get();
 int FrameRateLimit();
 /// The 60 fps hooks were installed at start (run.py: LBPPC_60FPS set, offline) and the limit is above 30.
 bool ExtraFramesWanted();
+/// lbp3 F119 (merge M-R6; their rule): what the menu and the menu file's frame_rate_limit= call: sets the limit and,
+/// for any value but 30, turns frame generation off (never both). The new value is saved (a session override is not).
+void SetFrameRateLimit(int limit);
+/// The limit cannot change in this session: online (30 there, S3) or the extra-frame hooks were not installed at start.
+bool FrameRateOnline();
+/// lbp3 (merge M-R6): lbppc.ini trophies, unless LBPPC_TROPHIES=0 turned them off for this session.
+bool TrophiesOn();
+bool FrameRateNeedsRestart();
+/// lbp3 (merge M-R6): one lbppc.ini line applied live, as the menu would (menu file LBPPC_MENU_FILE, tests). False:
+/// a key this file does not know. frame_gen / frame_rate_limit keep the never-both rule.
+bool Apply(const std::string& key, const std::string& value);
 
 /// Reads the file, then the environment overrides. Called once at start.
 void Load();

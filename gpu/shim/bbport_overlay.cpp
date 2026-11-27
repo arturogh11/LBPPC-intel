@@ -27,6 +27,10 @@
 #include "bbport_process_memory.h"
 #include "bbport_settings.h"
 #include "bbport_fsr41_ui.h"
+#include "lbp3_frame_rate.h"   // lbp3 (merge M-R6): LittleBigPlanet 3 PC's frame rate status and choices
+#include "lbp3_menu_options.h"
+#include "lbp3_freecam.h"
+#include "lbp3_teleport.h"
 #include <filesystem>
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
@@ -293,6 +297,8 @@ ImVec4 VramColor(u64 used, u64 pressure, u64 critical) {
     return ImVec4(0.55f, 0.95f, 0.55f, 1.0f);
 }
 float base_scale = 1.0f;
+// lbp3 (merge M-R6): the menu page selected on the next menu frame (opening the menu, the menu file's tab=), or -1.
+std::atomic<int> wanted_page{-1};
 
 // Present rate for the FPS counter.
 std::chrono::steady_clock::time_point last_present{};
@@ -303,6 +309,9 @@ void SetOpen(bool value) {
         return;
     }
     ImGui::GetIO().MouseDrawCursor = value;
+    if (value && wanted_page < 0) {
+        wanted_page = std::clamp(BbSettings::Get().menu_tab.load(), 0, 5); // lbp3 (merge M-R6): the last page
+    }
     if (!value && dirty) {
         dirty = false;
         BbSettings::Save();
@@ -501,6 +510,249 @@ void Fsr41Settings() {
     ImGui::EndPopup();
 }
 
+// lbp3 (merge M-R6): the menu's pages, in LittleBigPlanet 3 PC's order where both menus have them.
+enum Page : int { PagePicture, PageFrameRate, PageDisplay, PageCamera, PageControls, PageCounter, PageCount };
+constexpr const char* PageNames[PageCount] = {"Picture", "Frame rate", "Display", "Camera", "Controls", "Counter"};
+constexpr const char* PageKeys[PageCount] = {"picture", "frame_rate", "display", "camera", "controls", "counter"};
+
+bool BeginPage(int page) {
+    const int wanted = wanted_page.load();
+    if (!ImGui::BeginTabItem(PageNames[page], nullptr, wanted == page ? ImGuiTabItemFlags_SetSelected : 0)) {
+        return false;
+    }
+    auto& s = BbSettings::Get();
+    if (wanted < 0 && s.menu_tab != page) {
+        s.menu_tab = page;
+        dirty = true;
+    }
+    static int logged = -1; // which page is shown, once per change (R2: every page opened)
+    if (logged != page) {
+        logged = page;
+        std::printf("Menu: page %s\n", PageKeys[page]);
+        std::fflush(stdout);
+    }
+    return true;
+}
+void EndPage() {
+    ImGui::EndTabItem();
+}
+
+// lbp3 F119 (merge M-R6; their FrameRateRows): THE frame rate setting, with their choices and status line.
+void FrameRateRows() {
+    namespace O = Lbp3Options;
+    auto& s = BbSettings::Get();
+    const Lbp3FrameRate::Status st = Lbp3FrameRate::Get();
+    const double display_hz = std::max(st.display_hz, 1.0);
+    const int limit = s.frame_rate_limit;
+    ImGui::SeparatorText("Frame rate");
+    const bool online = BbSettings::FrameRateOnline();
+    static bool custom_open = false;
+    const std::vector<O::Option> options = O::FrameRateOptions(display_hz, st.vsync);
+    int current = O::FrameRateIndex(options, limit);
+    if (custom_open) {
+        current = int(options.size()) - 1;
+    }
+    ImGui::BeginDisabled(online);
+    const std::string preview = online ? std::string("30 (online)")
+                                       : options[current].value == O::FrameRateCustom
+                                             ? "Custom (" + std::to_string(limit) + ")"
+                                             : options[current].label;
+    if (ImGui::BeginCombo(O::FrameRateName, preview.c_str())) {
+        for (int i = 0; i < int(options.size()); ++i) {
+            if (ImGui::Selectable(options[i].label.c_str(), i == current) && i != current) {
+                custom_open = options[i].value == O::FrameRateCustom;
+                if (!custom_open) {
+                    BbSettings::SetFrameRateLimit(options[i].value);
+                } else if (limit <= 30) {
+                    BbSettings::SetFrameRateLimit(std::min(72, std::max(int(display_hz + 0.5), 31)));
+                }
+                dirty = true;
+            }
+            if (i == current) {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    Hint(O::FrameRateHelp);
+    if (!online && options[current].value == O::FrameRateCustom) {
+        int edit = limit > 30 ? limit : 72;
+        if (ImGui::InputInt(O::CustomLimitName, &edit, 1, 10, ImGuiInputTextFlags_EnterReturnsTrue)) {
+            BbSettings::SetFrameRateLimit(std::clamp(edit, 31, 1000));
+            dirty = true;
+        }
+    }
+    ImGui::EndDisabled();
+    if (online) {
+        ImGui::TextDisabled("Online the game runs at 30 (its original rate) until co-op at 60 has been checked.");
+    } else if (BbSettings::FrameRateNeedsRestart()) {
+        ImGui::TextDisabled("Above 30 the game draws its own extra frames: applies after a restart.");
+    } else if (limit != BbSettings::FrameRateOriginal) {
+        ImGui::TextDisabled("%s; %.0f fps now", st.state_text, st.measured_fps);
+    }
+    ImGui::TextDisabled("Frame generation and the game's extra frames: choosing one turns the other off.");
+}
+
+// lbp3 (merge M-R6; their Display tab, live part): the window mode and the windowed size, applied by the window thread.
+void DisplayRows() {
+    auto& s = BbSettings::Get();
+    ImGui::SeparatorText("Window");
+    static constexpr const char* modes[] = {"Windowed", "Borderless (fullscreen window)", "Exclusive fullscreen"};
+    int mode = std::clamp(s.display_mode.load(), 0, 2);
+    if (ImGui::Combo("Display mode", &mode, modes, 3) && mode != s.display_mode) {
+        s.display_mode = mode;
+        ++s.display_request;
+    }
+    static constexpr int sizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+    char preview[48];
+    std::snprintf(preview, sizeof(preview), "%d x %d", s.windowed_width.load(), s.windowed_height.load());
+    ImGui::BeginDisabled(mode != 0);
+    if (ImGui::BeginCombo("Window size", preview)) {
+        for (const auto& size : sizes) {
+            char label[48];
+            std::snprintf(label, sizeof(label), "%d x %d", size[0], size[1]);
+            if (ImGui::Selectable(label, size[0] == s.windowed_width && size[1] == s.windowed_height)) {
+                s.windowed_width = size[0];
+                s.windowed_height = size[1];
+                ++s.display_request;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("Now: %s, shown at %u x %u", modes[std::clamp(s.display_applied.load(), 0, 2)], output_width,
+                        output_height);
+    Hint("Changes the window at once, for this session. The launcher's Display and Resolution choose how the game "
+         "starts.");
+}
+
+// lbp3 (merge M-R6; their FreecamRows, lbp3_freecam.h): needs their runtime hooks (LBPPC_FREECAM=1 or 60 fps).
+void FreecamRows() {
+    auto& f = Lbp3Freecam::Get();
+    ImGui::SeparatorText("Free camera");
+    if (!f.supported) {
+        ImGui::TextDisabled("Not on in this session (experimental: LBPPC_FREECAM=1 turns it on).");
+        return;
+    }
+    {
+        bool v = f.hide_ui;
+        if (ImGui::Checkbox("Hide HUD (F6)", &v)) f.hide_ui = v;
+        Hint("Hides the HUD, menus and button prompts, for clean screenshots and videos.");
+        v = f.active;
+        if (ImGui::Checkbox("Free camera (F7)", &v)) f.active = v;
+        Hint("Fly the camera anywhere for screenshots. With the keyboard, WASD moves, Q and E go down and up, and holding "
+             "the right mouse button (or the arrow keys) looks around. Shift is fast, Ctrl is slow, the mouse wheel sets "
+             "the speed and R resets. With a controller, the sticks move and look, R2 and L2 go up and down, R1 is fast, "
+             "L1 is slow and Triangle resets.");
+        ImGui::BeginDisabled(!f.active);
+        v = f.lock;
+        if (ImGui::Checkbox("Lock camera and play", &v)) f.lock = v;
+        Hint("Keeps the camera where it is while you play.");
+        v = f.pause;
+        if (ImGui::Checkbox("Pause the game", &v)) f.pause = v;
+        ImGui::EndDisabled();
+        v = f.pad;
+        if (ImGui::Checkbox("Controller flies the camera", &v)) f.pad = v;
+        Hint("Off: the controller keeps playing as Sackboy, and the keyboard and mouse fly the camera.");
+    }
+    float fov = f.fov;
+    char fmt[64];
+    std::snprintf(fmt, sizeof(fmt), fov <= 0.0f ? "Game (%.0f deg)" : "%%.0f deg", f.game_fov.load());
+    if (ImGui::SliderFloat("Field of view", &fov, 0.0f, 120.0f, fmt, ImGuiSliderFlags_AlwaysClamp)) {
+        f.fov = fov < 10.0f ? 0.0f : fov;
+    }
+    float speed = f.speed;
+    if (ImGui::SliderFloat("Speed", &speed, 20.0f, 20000.0f, "%.0f",
+                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) {
+        f.speed = speed;
+    }
+    float look = f.look;
+    if (ImGui::SliderFloat("Look sensitivity", &look, 0.1f, 5.0f, "%.2fx",
+                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) {
+        f.look = look;
+    }
+    ImGui::BeginDisabled(!f.active);
+    if (ImGui::Button("Back to the game camera")) {
+        ++f.reset;
+    }
+    ImGui::EndDisabled();
+    if (f.active) {
+        ImGui::TextDisabled("Position %.0f, %.0f, %.0f", f.pos[0].load(), f.pos[1].load(), f.pos[2].load());
+    }
+}
+
+// lbp3 (merge M-R6; their TeleportRows, lbp3_teleport.h): slots per level in teleport.json.
+void TeleportRows() {
+    const Lbp3Teleport::Info info = Lbp3Teleport::GetInfo();
+    ImGui::SeparatorText("Teleport");
+    if (!info.supported) {
+        ImGui::TextDisabled("Not on in this session (experimental: LBPPC_FREECAM=1 turns it on).");
+        return;
+    }
+    ImGui::TextDisabled("F2 to F5 go to slots 1 to 4, Shift + F2 to F5 save them. T moves Sackboy to the free camera.");
+    ImGui::Text("Level: %s", info.level.empty() ? "-" : info.level.c_str());
+    if (info.valid) {
+        ImGui::Text("Sackboy (player 1): %.1f, %.1f, %.1f%s", info.x, info.y, info.z,
+                    info.controllable ? "" : " (paused / menu)");
+    } else {
+        ImGui::TextDisabled("No Sackboy in a level");
+    }
+    const auto slots = Lbp3Teleport::Slots();
+    for (int k = 1; k <= Lbp3Teleport::KeySlots; ++k) {
+        const std::string name = std::to_string(k);
+        ImGui::PushID(k);
+        ImGui::Text("Slot %d (F%d)", k, k + 1);
+        ImGui::SameLine();
+        const auto it = std::find_if(slots.begin(), slots.end(), [&](const auto& slot) { return slot.name == name; });
+        ImGui::BeginDisabled(!info.valid || it == slots.end());
+        if (ImGui::SmallButton("Go")) {
+            Lbp3Teleport::Load(name);
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!info.valid);
+        if (ImGui::SmallButton("Save here")) {
+            Lbp3Teleport::Save(name);
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (it != slots.end()) {
+            ImGui::TextDisabled("%.0f, %.0f, %.0f", it->x, it->y, it->z);
+        } else {
+            ImGui::TextDisabled("empty");
+        }
+        ImGui::PopID();
+    }
+    ImGui::BeginDisabled(!info.freecam || !info.valid);
+    if (ImGui::Button("Teleport to the camera (T)")) {
+        Lbp3Teleport::ToCamera();
+    }
+    ImGui::EndDisabled();
+    if (!info.status.empty()) {
+        ImGui::TextDisabled("Last teleport: %s", info.status.c_str());
+    }
+}
+
+// lbp3 (merge M-R6; their Controllers tab, Create mouse rows, A8): LBP3's own mouse in Create mode.
+void ControlsRows() {
+    auto& s = BbSettings::Get();
+    ImGui::SeparatorText("Mouse in Create mode");
+    if (!Lbp3Freecam::Get().supported) {
+        ImGui::TextDisabled("Needs the experimental Create hooks (LBPPC_FREECAM=1); saved for when they are on.");
+    }
+    Checkbox("Mouse in Create mode", s.mouse_create);
+    Hint("The Popit cursor follows the mouse pointer in Create mode.");
+    ImGui::BeginDisabled(!s.mouse_create);
+    Checkbox("Mouse buttons and wheel in Create", s.mouse_create_buttons);
+    Hint("Mouse buttons and the wheel act as controller buttons in Create.");
+    Checkbox("Point at the Popit menus", s.mouse_create_menus);
+    float speed = s.mouse_create_speed;
+    if (ImGui::SliderFloat("Cursor speed", &speed, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp)) {
+        Store(s.mouse_create_speed, speed, true);
+    }
+    ImGui::EndDisabled();
+}
+
 void Menu() {
     auto& s = BbSettings::Get();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -523,6 +775,16 @@ void Menu() {
 
     // lbppc: the temporal upscalers (FSR 3/4, DLSS, TAA) need a frame layout they know (Bloodborne's); none works
     // with LBP3's yet, so their section is left out. LBPPC_UPSCALER_MENU=1 (development) shows it.
+    static const bool upscaler_menu = [] {
+        const char* env = std::getenv("LBPPC_UPSCALER_MENU");
+        return env && env[0] == '1';
+    }();
+    // lbp3 (merge M-R6): pages as LittleBigPlanet 3 PC's menu has them (lbppc.ini menu_tab keeps the last one).
+    if (!ImGui::BeginTabBar("##pages")) {
+        ImGui::End();
+        return;
+    }
+    if (BeginPage(PagePicture)) {
     ImGui::SeparatorText("Picture");
     {
         u32 game_w, game_h;
@@ -536,10 +798,9 @@ void Menu() {
         Hint("Resolution, Upscaling (FSR 1) and Sharpening are in the launcher's Game page. Upscaling only does "
              "something when the resolution is below the window's.");
     }
-    static const bool upscaler_menu = [] {
-        const char* env = std::getenv("LBPPC_UPSCALER_MENU");
-        return env && env[0] == '1';
-    }();
+    Checkbox("Bloom", s.bloom);
+    Hint("The game's glow around bright parts of the picture. Off: no glow; the rest of the picture is unchanged. "
+         "Applies at once.");
     if (upscaler_menu) {
     ImGui::SeparatorText("Temporal upscaling");
     static const char* upscalers[] = {"Off", "FSR 3.1", "FSR 4 (INT8)", "FSR 4.1.1 (experimental)",
@@ -740,7 +1001,11 @@ void Menu() {
     ImGui::EndDisabled(); // upscaler off
 
     }
+    EndPage();
+    }
 
+    if (BeginPage(PageFrameRate)) {
+    FrameRateRows();
     ImGui::SeparatorText("Frame generation");
     static const char* frame_gens[] = {"Off", "FSR 3.1 (any GPU)", "DLSS (NVIDIA RTX 40/50)",
         "AMD ML-FG 4.0.1 (RX 9000, 2x SDR, experimental)",
@@ -757,6 +1022,10 @@ void Menu() {
             ImGui::BeginDisabled(!supported);
             if (ImGui::Selectable(frame_gens[i], i == frame_gen)) {
                 BbSettings::SelectFrameGen(i);
+                // lbp3 (merge M-R6; their rule): frame generation or the game's own extra frames, never both.
+                if (i != BbSettings::FrameGenOff && s.frame_rate_limit != BbSettings::FrameRateOriginal) {
+                    s.frame_rate_limit = BbSettings::FrameRateOriginal;
+                }
                 dirty = true;
             }
             ImGui::EndDisabled();
@@ -811,19 +1080,23 @@ void Menu() {
     if (const char* problem = s.frame_gen_problem.load(); problem && !s.frame_gen_hdr) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "%s", problem);
     }
-
-    const bool restart = BbSettings::FsrSettingsNeedRestart() ||
-                         s.object_motion != s.startup_object_motion || BbSettings::ResolutionNeedsRestart();
-    if (restart) {
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
-                           "Changes will apply after restarting the game");
-        if (ImGui::Button("Apply and restart")) {
-            BbSettings::Save();
-            runtime_restart();
-        }
+    EndPage();
     }
 
-    ImGui::SeparatorText("Other");
+    if (BeginPage(PageDisplay)) {
+        DisplayRows();
+        EndPage();
+    }
+    if (BeginPage(PageCamera)) {
+        FreecamRows();
+        TeleportRows();
+        EndPage();
+    }
+    if (BeginPage(PageControls)) {
+        ControlsRows();
+        EndPage();
+    }
+    if (BeginPage(PageCounter)) {
     ImGui::TextDisabled("Counter (top right), one switch per line it shows:");
     Checkbox("FPS", s.show_fps);
     ImGui::SameLine();
@@ -841,7 +1114,27 @@ void Menu() {
     ImGui::SameLine();
     Checkbox("Graph the game's own frames", s.graph_game_frames);
     Checkbox("Colour-coded values", s.counter_colors);
+    ImGui::SeparatorText("Other");
     Checkbox("Mute when the game is in the background", s.mute_unfocused);
+    Checkbox("Trophies", s.trophies);
+    Hint("Unlocks are recorded and shown in the launcher's Trophies page. Off: nothing is recorded from now on.");
+    EndPage();
+    }
+    ImGui::EndTabBar();
+    wanted_page = -1;
+
+    const bool restart = BbSettings::FsrSettingsNeedRestart() ||
+                         s.object_motion != s.startup_object_motion || BbSettings::ResolutionNeedsRestart() ||
+                         BbSettings::FrameRateNeedsRestart();
+    if (restart) {
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
+                           "Changes will apply after restarting the game");
+        if (ImGui::Button("Apply and restart")) {
+            BbSettings::Save();
+            runtime_restart();
+        }
+    }
 
     ImGui::Spacing();
     if (ImGui::Button("Close")) {
@@ -1491,6 +1784,23 @@ bool Visible() {
 
 bool CapturesInput() {
     return menu_open || text_entry_active || BbInvite::BoxShown();
+}
+
+void SetMenuOpen(int open) {
+    if (!initialized) {
+        return;
+    }
+    SetOpen(open < 0 ? !menu_open.load() : open != 0);
+}
+
+bool ShowTab(const std::string& name) {
+    for (int page = 0; page < PageCount; ++page) {
+        if (name == PageKeys[page] || name == PageNames[page] || name == std::to_string(page)) {
+            wanted_page = page;
+            return true;
+        }
+    }
+    return false;
 }
 
 void SetTextEntry(bool active, const std::string& prompt, const std::string& text) {

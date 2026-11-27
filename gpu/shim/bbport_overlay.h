@@ -40,6 +40,12 @@ void NoteGameFrame();
 /// The menu is open or a text entry is shown: the game's input is held neutral.
 bool CapturesInput();
 
+/// lbp3 (merge M-R6; the menu file, window.cpp): 1 opens the menu, 0 closes it, -1 toggles.
+void SetMenuOpen(int open);
+/// lbp3 (merge M-R6): selects a page on the next menu frame ("picture", "frame_rate", "display", "camera", "controls",
+/// "counter", its title or its number). False: no such page.
+bool ShowTab(const std::string& name);
+
 /// Window thread: the game's text dialog (sceImeDialog). Shown as a box on screen until
 /// `active` is false; typing goes to the window (sdl_window), the box only displays it.
 void SetTextEntry(bool active, const std::string& prompt, const std::string& text);

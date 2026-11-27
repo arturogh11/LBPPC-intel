@@ -1,0 +1,179 @@
+// lbppc (merge M-R6): lbppc.ini after the settings union with LittleBigPlanet 3 PC (bbport_settings.cpp): every key
+// written back, their keys kept, the frame-rate / frame-generation rule (never both), the menu file's live keys, the
+// session overrides that are never saved. The Lbp3Options part is from their tests/test_graphics_settings.cpp
+// (sethlikepie, Emre_exe), unchanged; their keys LBPPC has no feature for (render_scale, readbacks, ...) are only
+// kept (the unknown-key rule), so their parsing asserts are not repeated here. Synthetic data only.
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include "bbport_settings.h"
+#include "lbp3_menu_options.h"
+
+static void SetEnv(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    if (*value) setenv(name, value, 1); else unsetenv(name);
+#endif
+}
+
+static std::string Read(const char* path) {
+    std::ifstream in(path);
+    std::stringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+static bool Has(const std::string& text, const std::string& line) {
+    return text.find(line + "\n") != std::string::npos;
+}
+
+int main() {
+    namespace S = BbSettings;
+    const char* path = "settings-union-test.ini";
+    SetEnv("BB_CONFIG", path);
+    for (const char* name : {"LBPPC_FRAME_RATE_LIMIT", "LBPPC_TROPHIES", "BB_ONLINE", "BB_SHADNET_NPID",
+                             "LBPPC_NP_USER", "LBPPC_60FPS_ONLINE", "BB_FRAME_GEN", "BB_UPSCALER"}) {
+        SetEnv(name, "");
+    }
+    auto& v = S::Get();
+
+    // Defaults: LBPPC behaviour (30 fps, no Create mouse, trophies on).
+    std::ofstream(path) << "# empty\n";
+    S::Load();
+    assert(v.frame_rate_limit == 30 && S::FrameRateLimit() == 30 && !S::ExtraFramesWanted());
+    assert(!v.mouse_create && v.mouse_create_buttons && v.mouse_create_menus && v.mouse_create_speed == 1.0f);
+    assert(v.trophies && S::TrophiesOn() && v.menu_tab == 0 && v.bloom && v.async_shaders);
+
+    // Every key survives a restart (Load, Save, Load, Save), ours and theirs; their keys without an LBPPC feature
+    // (lbp3.ini import) are kept as they are.
+    const char* const round_trip[] = {
+        "upscaler=fsr412", "preset=2", "sharpen=0", "sharpness=0.55", "jitter=0", "reactive=1", "object_motion=0",
+        "reactive_scale=0.50", "reactive_threshold=0.40", "reactive_max=0.60", "fsr4_auto_exposure=0",
+        "fsr4_invert_jitter=1", "show_fps=1", "show_frame_times=1", "show_latency=1", "show_vram=1", "show_gpu=1",
+        "show_cpu=1", "show_ram=1", "show_fps_graph=1", "graph_game_frames=0", "counter_colors=0",
+        "fsr411_backend=dx12", "object_motion_cache=1", "fsr_compatibility_options=1", "fsr41_version=fsr412",
+        "frame_gen=fsr402", "frame_gen_multiplier=3", "frame_gen_fit_display=1", "output_res=2560x1440", "bloom=0",
+        "async_shaders=0", "mute_unfocused=1", "sharp_ui=1", "dlss_model=12", "frame_rate_limit=144",
+        "mouse_create=1", "mouse_create_buttons=0", "mouse_create_menus=0", "mouse_create_speed=2.50", "trophies=0",
+        "menu_tab=4",
+        // theirs, kept unchanged:
+        "render_scale=1.5", "display_mode=borderless", "deferred_readback=0", "overlay_corner=3", "gyro=0"};
+    {
+        std::ofstream out(path);
+        for (const char* line : round_trip) {
+            out << line << '\n';
+        }
+    }
+    S::Load();
+    assert(v.mouse_create && !v.mouse_create_buttons && v.mouse_create_speed == 2.5f && !v.trophies);
+    assert(v.menu_tab == 4 && v.frame_rate_limit == 144 && v.frame_gen == S::FrameGenFsr402);
+    v.frame_rate_limit = 30; // the menu changes it and back: the file's own line is what the player chose
+    v.frame_rate_limit = 144;
+    S::Save();
+    S::Load();
+    S::Save();
+    const std::string all = Read(path);
+    int lost = 0;
+    for (const char* line : round_trip) {
+        if (!Has(all, line)) {
+            std::printf("not kept: %s\n", line);
+            ++lost;
+        }
+    }
+    std::fflush(stdout);
+    assert(lost == 0);
+
+    // Never both: the frame rate limit turns frame generation off, frame generation turns the limit back to 30.
+    std::ofstream(path) << "frame_gen=fsr3\nframe_rate_limit=60\n";
+    S::Load();
+    assert(S::FrameRateLimit() == 30); // frame generation on: 30 + generated frames (run.py does the same)
+    S::SetFrameRateLimit(60);
+    assert(v.frame_gen == S::FrameGenOff && v.frame_rate_limit == 60 && S::FrameRateLimit() == 60);
+    assert(S::Apply("frame_gen", "dlss") && v.frame_gen == S::FrameGenDlss && v.frame_rate_limit == 30);
+    assert(S::Apply("frame_rate_limit", "120") && v.frame_gen == S::FrameGenOff && v.frame_rate_limit == 120);
+    assert(S::Apply("frame_rate_limit", "5000") && v.frame_rate_limit == 1000);
+    assert(S::Apply("frame_rate_limit", "12") && v.frame_rate_limit == 30);
+    assert(S::Apply("frame_gen", "fsr401") && v.frame_gen == S::FrameGenFsr401);
+    assert(!S::Apply("frame_gen", "bogus") && !S::Apply("no_such_key", "1"));
+
+    // Leaving 30 needs a restart (the hooks go in at start); a session started above 30 changes live.
+    std::ofstream(path) << "frame_rate_limit=30\n";
+    S::Load();
+    S::SetFrameRateLimit(60);
+    assert(S::FrameRateNeedsRestart() && S::FrameRateLimit() == 30);
+    std::ofstream(path) << "frame_rate_limit=60\n";
+    S::Load();
+    S::SetFrameRateLimit(144);
+    assert(!S::FrameRateNeedsRestart() && S::FrameRateLimit() == 144);
+
+    // A session override (run.py's LBPPC_FRAME_RATE_LIMIT) is never saved; the menu's later choice is.
+    std::ofstream(path) << "frame_rate_limit=30\n";
+    SetEnv("LBPPC_FRAME_RATE_LIMIT", "60");
+    S::Load();
+    assert(v.frame_rate_limit == 60);
+    S::Save();
+    assert(Has(Read(path), "frame_rate_limit=30") && !Has(Read(path), "frame_rate_limit=60"));
+    S::SetFrameRateLimit(120);
+    S::Save();
+    assert(Has(Read(path), "frame_rate_limit=120"));
+    SetEnv("LBPPC_FRAME_RATE_LIMIT", "");
+
+    // Online: 30 (S3) unless the co-op test lifts it.
+    assert(!S::FrameRateOnline());
+    SetEnv("BB_SHADNET_NPID", "test");
+    assert(S::FrameRateOnline());
+    SetEnv("LBPPC_60FPS_ONLINE", "1");
+    assert(!S::FrameRateOnline());
+    SetEnv("LBPPC_60FPS_ONLINE", "");
+    SetEnv("BB_SHADNET_NPID", "");
+    SetEnv("BB_ONLINE", "1");
+    assert(S::FrameRateOnline());
+    SetEnv("BB_ONLINE", "");
+
+    // Trophies: LBPPC_TROPHIES=0 is a session value, the file's choice stays.
+    std::ofstream(path) << "trophies=1\n";
+    SetEnv("LBPPC_TROPHIES", "0");
+    S::Load();
+    assert(v.trophies && !S::TrophiesOn());
+    S::Save();
+    assert(Has(Read(path), "trophies=1"));
+    SetEnv("LBPPC_TROPHIES", "");
+
+    // The menu file's live window keys: counted requests, never saved.
+    const unsigned before = v.display_request;
+    assert(S::Apply("display_mode", "fullscreen") && v.display_mode == 2);
+    assert(S::Apply("display_mode", "windowed") && v.display_mode == 0);
+    assert(!S::Apply("display_mode", "huge"));
+    assert(S::Apply("window_size", "1600x900") && v.windowed_width == 1600 && v.windowed_height == 900);
+    assert(!S::Apply("window_size", "10x10") && !S::Apply("window_size", "big"));
+    assert(v.display_request == before + 3);
+    S::Save();
+    assert(Read(path).find("window_size=") == std::string::npos);
+    assert(S::Apply("mouse_create", "1") && v.mouse_create && S::Apply("mouse_create_speed", "9") &&
+           v.mouse_create_speed == 4.0f);
+
+    { // From LittleBigPlanet 3 PC's test_graphics_settings.cpp (PT3-GFX), unchanged: the choices both menus share.
+        namespace O = Lbp3Options;
+        const O::Size q1440{2560, 1440};
+        auto plan = O::MakePlan(O::Dlss, O::Quality, 0, {}, false, q1440);
+        assert(plan.render == (O::Size{1704, 960}) && plan.display == q1440 && plan.super_resolution);
+        plan = O::MakePlan(O::Fsr3, O::Native, 0, {}, false, {1920, 1080});
+        assert(plan.render == O::GameSize && plan.display == O::GameSize && !plan.output_at_render);
+        const O::Size fit = O::WindowFit({2560, 1368}, {22, 56});
+        assert(fit == (O::Size{2536, 1312}));
+        auto wl = O::WindowSizeOptions(fit, {1920, 1080});
+        assert(wl.labels[wl.current] == "1920 x 1080" && wl.sizes.size() == 4);
+        const auto fr = O::FrameRateOptions(239.76, true);
+        assert(fr.front().label == "30 (original)" && fr.back().value == O::FrameRateCustom);
+        assert(fr[fr.size() - 4].label == "239 (your display)" && fr[fr.size() - 3].label == "Match display (239.76 Hz)");
+        assert(fr[fr.size() - 2].label == "Unlimited (VSync caps it at 240)");
+        assert(O::FrameRatePreview(fr, 77) == "Custom (77)");
+        assert(O::FrameRateIndex(fr, 30) == 0);
+    }
+    std::remove(path);
+    std::puts("PASS: settings union");
+}
