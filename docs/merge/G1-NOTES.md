@@ -767,3 +767,20 @@ Progress log (newest last):
   touched files; build.sh --test: all pass except runtime-test posix_mutexes (known); pad-test passes there (incl.
   local player 2). AppImage dist/LBPPC-0.1.6-beta4-linux-x86_64.AppImage built, "Local paths: 0 found" (4 and 35
   binaries). The save list with pictures: the game opened no SaveDataDialog on any route, so not launch-tested.
+
+### M-R8 status at the end (2026-11-27)
+
+| Item | State |
+|---|---|
+| 1 look | in: menu_style 0 LBPPC (default) / 1 their dark / 2 craft colours, live; their fonts + icons. Their page layout (sidebar, stickers, craft widgets) is not: our pages in their look. Eyes: Ethan |
+| 2 counter options | in (their keys, our defaults) |
+| 3 F12 report | in, ours after theirs (local zip, secrets out, picture opt-in, F12 off by default). Not taken: their screenshot by default, note box, last_context.json every 10 s, teleport.json, scripts/bug_report.py |
+| 4 save list | in, off by default; not launch-tested (no SaveDataDialog on the routes) |
+| 5 F10 capture | in, off by default; measured once (16 presents) |
+| 6 Players settings | in; defaults = LBPPC; controller choice not tested with real controllers (none connected) |
+| 7 Discord row | in, off; not switched on in a run (no Discord activity from tests) |
+| 8 monitor / exclusive list | in, live only; monitor=0 applied in m8-r2; exclusive mode list not switched in a run |
+| 9 FG frames in recordings | in, off; m8-rec2: 60 conversions/s, 0 dropped, no new validation messages |
+| 10 their two tests | adapted (perf-overlay-test, graphics-settings-test) + bug-report-test; pass |
+| 11 60 fps cost | found and fixed: per-draw getenv in their F98 block (12.8 % of the GPU thread); 30: 3.3-3.5 us/draw, latency 8.4-9.2; 60: movie level holds 60 (1-3 single passes per window) |
+| Still not theirs | their overlay layout itself; their perf_stats module and overlay_fps..overlay_vram item keys (lbp3_ini_import does not translate them to show_*); lbp3_window_fit work-area clamp; their deferred readback (off; ProcessDownloadImages Finish is 10.8 % of the GPU thread at 30, as beta 4's sync downloads) |
