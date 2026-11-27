@@ -123,6 +123,12 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.fsr4_invert_jitter = i != 0;
     } else if (key == "sharp_ui") {
         v.sharp_ui = i != 0;
+    } else if (key == "frame_rate_limit") { // lbp3 F119 (merge S2)
+        v.frame_rate_limit = NormalizeFrameRateLimit(i);
+    } else if (key == "bloom") { // lbp3 F105 (merge G2)
+        v.bloom = i != 0;
+    } else if (key == "async_shaders") {
+        v.async_shaders = i != 0;
     } else if (key == "output_res") {
         for (int r = 0; r < OutputCount; ++r) {
             if (value == std::to_string(OutputWidths[r]) + "x" + std::to_string(OutputHeights[r])) {
@@ -200,6 +206,12 @@ void Load() {
             Set(v, "object_motion_cache", cache);
         }
     }
+    // lbp3 F119 (merge S2): run.py's session limit (an env set by a tester, or 30 forced online). Not saved unless the
+    // menu changes it (the file's value is kept by Save's unknown-key rule only when the menu never set it: see Save).
+    if (const char* limit = std::getenv("LBPPC_FRAME_RATE_LIMIT"); limit && *limit) {
+        v.frame_rate_limit = NormalizeFrameRateLimit(std::atoi(limit));
+    }
+    v.startup_frame_rate_limit = v.frame_rate_limit;
     v.startup_preset = v.preset;
     if (v.upscaler == UpscalerFsr411 || v.upscaler == UpscalerFsr412) v.fsr41_version = v.upscaler.load();
     v.startup_upscaler = v.upscaler;
@@ -208,6 +220,18 @@ void Load() {
     v.active_fsr411_backend = v.fsr411_backend.load();
     v.startup_object_motion_cache = v.object_motion_cache;
     v.startup_output_res = v.output_res;
+}
+
+int FrameRateLimit() {
+    const auto& v = Get();
+    if (v.startup_frame_rate_limit == FrameRateOriginal || v.ActiveFrameGen() != FrameGenOff) {
+        return FrameRateOriginal;
+    }
+    return v.frame_rate_limit.load();
+}
+
+bool ExtraFramesWanted() {
+    return FrameRateLimit() != FrameRateOriginal;
 }
 
 void ConfigureUpscalerSupport(bool fsr4, bool fsr411, const char* fsr411_problem) {
@@ -397,6 +421,12 @@ void SaveOwn() {
                  FrameGenName(v.frame_gen), v.frame_gen_multiplier.load(),
                  int(v.frame_gen_fit_display.load()));
     std::fprintf(file, "output_res=%dx%d\n", OutputWidths[v.output_res], OutputHeights[v.output_res]);
+    std::fprintf(file, "bloom=%d\nasync_shaders=%d\n", int(v.bloom.load()), int(v.async_shaders.load()));
+    // lbp3 F119: only a limit the menu changed is written here; otherwise the file's own line is kept by Save (a
+    // session override, LBPPC_FRAME_RATE_LIMIT or 30 online, never replaces the player's choice).
+    if (v.frame_rate_limit != v.startup_frame_rate_limit) {
+        std::fprintf(file, "frame_rate_limit=%d\n", v.frame_rate_limit.load());
+    }
     std::fprintf(file, "mute_unfocused=%d\n", int(v.mute_unfocused.load()));
     std::fprintf(file, "sharp_ui=%d\n", int(v.sharp_ui.load()));
     std::fprintf(file, "dlss_model=%d\n", v.dlss_model.load());

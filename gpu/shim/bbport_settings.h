@@ -156,8 +156,21 @@ struct Values {
     /// lbp3 (merge step G1; LittleBigPlanet 3 PC lbp3_settings.h): F105 the game's bloom (default on). Off: the
     /// final composite reads a zeroed bloom image. Not in lbppc.ini yet (step G2).
     std::atomic<bool> bloom{true};
-    /// lbp3: pipelines compiled on their async compiler (vk_async_compiler.h). Not in lbppc.ini yet (step G2).
+    /// lbp3: pipelines compiled on their async compiler (vk_async_compiler.h). lbppc.ini async_shaders.
     std::atomic<bool> async_shaders{true};
+
+    /// lbp3 F119 (merge S2; LittleBigPlanet 3 PC lbp3_settings.h): THE frame rate setting, lbppc.ini frame_rate_limit:
+    /// 30 = the original game (no extra frames, LBPPC's default), 31..1000 a cap in presents per second,
+    /// FrameRateMatchDisplay (0) the monitor's refresh rate, FrameRateUnlimited (-1) no cap (VSync on: the refresh rate).
+    /// Anything but 30 at start makes run.py install their 60 fps hooks (LBPPC_60FPS); then the limit changes live.
+    /// LBPPC_FRAME_RATE_LIMIT overrides it for a session (run.py sets it, offline only).
+    std::atomic<int> frame_rate_limit{30};
+    int startup_frame_rate_limit = 30;
+    /// Set by the runtime (src/runtime_lbp3_60fps.c): Lbp3FpsStatus, and whether a rate change applies at once.
+    std::atomic<int> lbp3_60fps_status{0};
+    std::atomic<bool> frame_rate_live{false};
+    /// Set by VideoOut: the guest's average flip interval in milliseconds.
+    std::atomic<float> guest_flip_ms{33.3f};
 
     /// Startup settings for the explicit BB_RENDER_RES compatibility patch only.
     int startup_preset = NativeAA;
@@ -168,7 +181,20 @@ struct Values {
     int startup_output_res = OutputDefault;
 };
 
+/// lbp3 F119: frame_rate_limit values and their status (LittleBigPlanet 3 PC lbp3_settings.h).
+enum Lbp3FpsStatus { Lbp3FpsNotInstalled, Lbp3FpsActive, Lbp3FpsFallback, Lbp3FpsWaiting, Lbp3FpsOff };
+inline constexpr int FrameRateOriginal = 30, FrameRateMatchDisplay = 0, FrameRateUnlimited = -1, FrameRateMax = 1000;
+/// A frame_rate_limit value as stored: 30, 31..1000, 0 or -1 (below 30 -> 30, above 1000 -> 1000, other negatives -> -1).
+inline int NormalizeFrameRateLimit(int limit) {
+    return limit == 0 ? 0 : limit < 0 ? -1 : limit < 30 ? 30 : limit > FrameRateMax ? FrameRateMax : limit;
+}
+
 Values& Get();
+
+/// lbp3 F119: the limit in effect: 30 when the session started at 30 (no hooks) or while frame generation is on.
+int FrameRateLimit();
+/// The 60 fps hooks were installed at start (run.py: LBPPC_60FPS set, offline) and the limit is above 30.
+bool ExtraFramesWanted();
 
 /// Reads the file, then the environment overrides. Called once at start.
 void Load();

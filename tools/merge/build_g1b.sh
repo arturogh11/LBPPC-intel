@@ -2,7 +2,7 @@
 # Merge step G1b: incremental Windows build of the game (ninja -j4, -k 0 to collect all errors), then, when it
 # links, the C++ test targets. Prints error lines, warnings in files changed against HEAD, and one line per test.
 # Usage: tools/merge/build_g1b.sh [game|tests|all]   (default all)
-cd /c/Users/ethan/IdeaProjects/LBPPC-merge || exit 1
+cd "$(dirname "$0")/../.." || exit 1
 source ./msys2-env.sh
 what=${1:-all}
 free_mb=$(powershell -NoProfile -Command "[math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1KB)" | tr -d '\r')
