@@ -112,7 +112,7 @@ int main() {
     for (const char* line : {"show_fps=1", "show_ram=0", "overlay_scale=150", "overlay_corner=2", "overlay_opacity=70",
                              "overlay_layout=0", "menu_tab=1", "menu_style=2", "discord_in_game=1",
                              "keyboard_player=4", "gyro_sensitivity=4.00", "player3_pad=auto", "save_chooser=1",
-                             "lbp3_only_key=kept"}) {
+                             "lbp3_only_key=kept", "show_vram_driver=1", "show_gpu_3d=0"}) {
         assert(Has(saved, line));
     }
     assert(Has(saved, "player2_pad=030000004c050000e60c000000016800|DualSense Wireless Controller|0"));
@@ -124,6 +124,35 @@ int main() {
     S::Load();
     assert(v.overlay_corner == 3 && v.menu_tab == 0 && v.overlay_scale == 50); // LBPPC clamps the corner too
     assert(v.menu_style == S::MenuStyleLbppc && v.player_pad[0] == "auto");
+
+    // merge M-R9: their lbp3.ini read as lbppc.ini (synthetic): show_fps = the overlay on, overlay_* its items.
+    {
+        std::ofstream out(path);
+        out << "show_fps=1\noverlay_fps=0\noverlay_frametime=1\noverlay_upscaler=0\noverlay_gpu=1\n"
+               "overlay_cpu=1\noverlay_ram=1\noverlay_vram=1\noverlay_layout=1\n";
+    }
+    S::Load();
+    assert(!v.show_fps && v.show_frame_times && !v.show_upscaler && v.show_gpu && v.show_cpu && v.show_ram &&
+           v.show_ram_total && v.show_vram && v.overlay_layout == 1);
+    { // overlay off: every item off, whatever the items say
+        std::ofstream out(path);
+        out << "show_fps=0\noverlay_fps=1\noverlay_gpu=1\n";
+    }
+    S::Load();
+    assert(!v.show_fps && !v.show_frame_times && !v.show_gpu && !v.show_ram && !v.show_vram);
+    { // on without item keys but one: their defaults (fps, frame time, upscaler), their one-line layout
+        std::ofstream out(path);
+        out << "show_fps=1\noverlay_vram=1\n";
+    }
+    S::Load();
+    assert(v.show_fps && v.show_frame_times && v.show_upscaler && !v.show_gpu && v.show_vram &&
+           v.overlay_layout == 0);
+    { // a file LBPPC wrote (show_frame_times present): never translated, even with an old overlay_fps line
+        std::ofstream out(path);
+        out << "show_fps=1\nshow_frame_times=0\noverlay_fps=0\noverlay_gpu=1\nshow_gpu=0\n";
+    }
+    S::Load();
+    assert(v.show_fps && !v.show_frame_times && !v.show_gpu);
     std::remove(path);
     std::printf("perf-overlay-test: pass\n");
     return 0;

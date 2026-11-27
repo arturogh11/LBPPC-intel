@@ -226,6 +226,61 @@ bool Set(Values& v, const std::string& key, const std::string& value) {
 
 bool trophies_env_off = false;
 
+/// merge M-R9: LittleBigPlanet 3 PC's performance overlay keys (their lbp3_settings.cpp): show_fps turns the overlay
+/// on, overlay_fps .. overlay_vram choose its items (fps, frame time, upscaler without any). As LBPPC's show_* rows:
+/// their RAM item ("used / total") is our RAM and PC RAM rows, their VRAM item our VRAM row (the driver's own figures
+/// are show_vram_driver, a separate choice). scripts/lbp3_ini_import.py OVERLAY_ITEMS does the same: keep them equal.
+struct TheirOverlayItem {
+    const char* key;
+    bool on_by_default;
+    std::atomic<bool> Values::*ours;
+    std::atomic<bool> Values::*also;
+};
+constexpr TheirOverlayItem TheirOverlayItems[] = {
+    {"overlay_fps", true, &Values::show_fps, nullptr},
+    {"overlay_frametime", true, &Values::show_frame_times, nullptr},
+    {"overlay_upscaler", true, &Values::show_upscaler, nullptr},
+    {"overlay_gpu", false, &Values::show_gpu, nullptr},
+    {"overlay_cpu", false, &Values::show_cpu, nullptr},
+    {"overlay_ram", false, &Values::show_ram, &Values::show_ram_total},
+    {"overlay_vram", false, &Values::show_vram, nullptr},
+};
+
+/// Their lbp3.ini read as lbppc.ini (BB_CONFIG naming it, or the file copied over): known by their item keys and no
+/// show_frame_times line (LBPPC's Save always writes one, and lbp3_ini_import.py adds ours instead of theirs), so a
+/// file LBPPC wrote is never touched. True when it translated.
+bool TranslateTheirOverlay(Values& v, const std::vector<std::pair<std::string, std::string>>& lines) {
+    const auto find = [&](const char* key) -> const std::string* {
+        for (const auto& [k, value] : lines) {
+            if (k == key) {
+                return &value;
+            }
+        }
+        return nullptr;
+    };
+    bool theirs = false;
+    for (const TheirOverlayItem& item : TheirOverlayItems) {
+        theirs = theirs || find(item.key);
+    }
+    if (!theirs || find("show_frame_times")) {
+        return false;
+    }
+    const std::string* master = find("show_fps");
+    const bool on = master && !master->empty() && *master != "0";
+    for (const TheirOverlayItem& item : TheirOverlayItems) {
+        const std::string* value = find(item.key);
+        const bool shown = on && (value ? !value->empty() && *value != "0" : item.on_by_default);
+        v.*item.ours = shown;
+        if (item.also) {
+            v.*item.also = shown;
+        }
+    }
+    if (on && !find("overlay_layout")) {
+        v.overlay_layout = 0; // their default: one line
+    }
+    return true;
+}
+
 } // namespace
 
 Values& Get() {
@@ -248,6 +303,7 @@ void Load() {
     v.fsr_compatibility_options = false;
     if (FILE* file = std::fopen(Path(), "r")) {
         char line[256];
+        std::vector<std::pair<std::string, std::string>> lines; // merge M-R9: for TranslateTheirOverlay
         while (std::fgets(line, sizeof(line), file)) {
             std::string text{line};
             text.erase(text.find_last_not_of(" \t\r\n") + 1);
@@ -256,9 +312,13 @@ void Load() {
                 continue;
             }
             Set(v, text.substr(0, eq), text.substr(eq + 1));
+            lines.emplace_back(text.substr(0, eq), text.substr(eq + 1));
         }
         std::fclose(file);
         std::printf("Settings: %s\n", Path());
+        if (TranslateTheirOverlay(v, lines)) {
+            std::printf("Settings: LittleBigPlanet 3 PC's overlay keys (show_fps, overlay_*) read as LBPPC's counter\n");
+        }
     }
     // Environment overrides (scripts, A/B tests).
     if (const char* env = std::getenv("BB_UPSCALER")) {
