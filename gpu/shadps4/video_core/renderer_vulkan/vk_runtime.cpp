@@ -540,7 +540,9 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
     auto upload_check = buffer_copy;
     upload_check.imageSubresource.aspectMask =
         dst->aspect_mask & ~vk::ImageAspectFlagBits::eStencil;
-    upload_check.imageExtent = {dst->info.size.width, dst->info.size.height, dst->info.size.depth};
+    // lbppc (merge M-R7): spelled out for gcc-14, where the braced list was ambiguous (Linux build).
+    upload_check.imageExtent = vk::Extent3D{u32(dst->info.size.width), u32(dst->info.size.height),
+                                            u32(dst->info.size.depth)};
     const u64 needed = std::max<u64>(copy_size, BufferImageCopySize(upload_check, HostFormat(*dst)));
     if (offset + needed > buffer->SizeBytes()) {
         // lbp3 (cf. shadPS4 #4816): a copy past the buffer's end loses the device.

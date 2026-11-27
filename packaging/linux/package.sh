@@ -38,6 +38,10 @@ cp -r out/pyi-dist-linux/LBPPC/. "$dest/"
 strip --strip-debug -o "$dest/bin/LBPPC-Game" out/LBPPC-Game
 strip --strip-debug -o "$dest/bin/gpu/libbbgpu.so" out/gpu/libbbgpu.so
 cp out/bb-gpu-capabilities "$dest/bin/"
+# The shipped copies look only inside the package (merge M-R7: build.sh links them with the build PC's out/gpu and
+# /opt/deps/lib as run paths, which the local-path scan below rightly refused).
+patchelf --set-rpath '$ORIGIN/gpu:$ORIGIN/../lib' "$dest/bin/LBPPC-Game"
+patchelf --set-rpath '$ORIGIN/../../lib' "$dest/bin/gpu/libbbgpu.so"
 chmod 755 "$dest/bin/LBPPC-Game" "$dest/bin/gpu/libbbgpu.so" "$dest/bin/bb-gpu-capabilities"
 
 # Libraries: everything the game loads except what every Linux desktop has and must come from the system (the C
