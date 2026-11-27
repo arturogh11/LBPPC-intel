@@ -544,3 +544,28 @@ Order that builds at each step:
   the 60 fps install lines are the same 60 (numbers aside) as the offline run, none "unavailable", "differ" or
   "failed": their byte checks pass on the exact-math image. EU copy not on this PC: not run.
 - **S3 online guard:** limit 60 + shadNet sign-in -> "Frame rate: limit 60 kept at 30 online", nothing installed.
+
+### M-R5 status at the end (2026-11-27)
+
+| Step | State now |
+|---|---|
+| M0, M1, G0, G1, L2, L3, S1 | done (before M-R5) |
+| M2 | partly, as before (no NAMES.tsv / rename script: their names stay through gpu/lbp3gpu.h) |
+| L1 | done: scan in both package scripts, their hostprof.py / gen_import_names.py in |
+| G2 | partly: settings (frame_rate_limit, bloom, async_shaders), limiter (S2). Menu / perf stats / display: NOT done (plan above) |
+| G3 | partly: XeSS bridge source in, not built (no MSVC / XeSS SDK; renderer side waits); DLSS model done; DLSS file chooser not taken (LBPPC ships the DLSS files: import_dlss.py); FSR / Reflex reviews done |
+| G4 | partly, as before (F108 output modes wait for A5's eyes) |
+| G5 | done for now: no default moved beyond M-R4's two (fill match on, deferred refresh off); every other A/B is open (RESULTS.md) |
+| I1 | done in code; L1p needs two controllers |
+| I2 | partly: import from their install, frame rate in the launcher's list, texts; launcher Debug-page keys for the menu's settings wait for the menu |
+| X1 | done in code; A8 needs the menu (switches) and co-op |
+| X2 | done: trophies (on, launcher log kept), Discord status in the game (off by default, checked by "Place:" lines only) |
+| P1 | done locally (workflow commands pass); never pushed |
+| S2 | done: F1 (60 / 120 / match / unlimited), F4 (start-up only), F5 (Radeon DXGI / GDI) pass; live FG switching needs the menu |
+| S3 | partly: launcher choice, online 30, F6 (US) pass; the menu's row waits for the menu; F2 (two PCs) and the default (E8) are Ethan's |
+| R3 | not run (after the menu: R2 is part of it) |
+
+Open findings: 60 fps latency (~60 ms vs 10.5 at 30, frames queue on 60 Hz vblanks; a low-latency limit at the target
+gives 48 ms at 60 but worse pacing: no default change); 60 fps slows the game on a PC that cannot hold 30 (iGPU 11.8 vs
+~14 steps/s; their fallback does not engage); the 30 fps latency gap is the GPU thread's per-draw cost (4.0 -> 7.3-7.7 us
+a draw, +2.4 ms a frame; needs their host profiler or another profile to name the part); 08743 x4 (shared with beta 4).
