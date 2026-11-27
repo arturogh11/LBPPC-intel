@@ -434,9 +434,76 @@ void Store(std::atomic<T>& target, T value, bool changed) {
     }
 }
 
+// lbp3 (merge M-R9): LittleBigPlanet 3 PC's page layout (look "craft, sidebar", menu_style 3): Menu() sets this while
+// it draws the pages in their sheet, and the helpers below then draw their widgets (switches, paper section labels).
+bool sheet_active = false;
+int sheet_page = 0; // the page the sidebar shows
+
+// Their on/off switch (lbp3_overlay.cpp Toggle), keyboard / gamepad navigable like a button.
+bool Toggle(const char* id, bool* value) {
+    const float height = ImGui::GetFrameHeight() * 0.82f, width = height * 1.8f;
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const float lift = (ImGui::GetFrameHeight() - height) * 0.5f;
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(width, ImGui::GetFrameHeight()));
+    if (pressed) {
+        *value = !*value;
+    }
+    const bool hovered = ImGui::IsItemHovered();
+    const bool disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 a(pos.x, pos.y + lift), b(pos.x + width, pos.y + lift + height);
+    // Orange when on, a dark blueprint groove when off; a white knob with a little shadow.
+    ImVec4 track = *value ? Lbp3Ui::ColorAccent : Lbp3Ui::Rgb(12, 40, 104);
+    if (hovered) {
+        track = ImVec4(std::min(track.x * 1.1f + 0.03f, 1.0f), std::min(track.y * 1.1f + 0.03f, 1.0f),
+                       std::min(track.z * 1.1f + 0.03f, 1.0f), 1.0f);
+    }
+    const float alpha = disabled ? 0.45f : 1.0f;
+    track.w *= alpha;
+    draw->AddRectFilled(a, b, ImGui::GetColorU32(track), height * 0.5f);
+    draw->AddRect(a, b, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.35f * alpha)), height * 0.5f, 0, 1.5f * base_scale);
+    const float knob = height * 0.5f - 3.0f * base_scale;
+    const float knob_x = *value ? b.x - height * 0.5f : a.x + height * 0.5f;
+    draw->AddCircleFilled(ImVec2(knob_x, a.y + height * 0.5f + 2.0f * base_scale), knob,
+                          ImGui::GetColorU32(ImVec4(0, 0, 0, 0.3f * alpha)));
+    draw->AddCircleFilled(ImVec2(knob_x, a.y + height * 0.5f), knob, ImGui::GetColorU32(ImVec4(1, 1, 1, alpha)));
+    return pressed;
+}
+
+// A section heading: their small paper label stuck on the blueprint in the sheet layout, LBPPC's separator otherwise.
+void PageSection(const char* title) {
+    if (!sheet_active) {
+        ImGui::SeparatorText(title);
+        return;
+    }
+    const float k = base_scale;
+    ImGui::Dummy(ImVec2(0.0f, 12.0f * k));
+    const float font_size = (Lbp3Ui::SmallSize + 2.0f) * k;
+    const ImVec2 text = Lbp3Ui::Craft::TextSize(Lbp3Ui::Display(), font_size, title);
+    const ImVec2 size(text.x + 26.0f * k, text.y + 10.0f * k);
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    const ImVec2 center(pos.x + size.x * 0.5f + 4.0f * k, pos.y + size.y * 0.5f);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    constexpr float tilt = -1.5f * 3.14159265f / 180.0f;
+    Lbp3Ui::Craft::Sticker(draw, center, size, tilt, 8.0f * k, Lbp3Ui::Craft::Paper, Lbp3Ui::Craft::White, 2.5f * k,
+                           ImVec2(3.0f * k, 4.0f * k), IM_COL32(0, 0, 0, 70));
+    Lbp3Ui::Craft::TextTurned(draw, Lbp3Ui::Display(), font_size, center, Lbp3Ui::Craft::DenimDark, title, tilt);
+    ImGui::Dummy(ImVec2(size.x + 8.0f * k, size.y + 6.0f * k));
+}
+
 void Checkbox(const char* label, std::atomic<bool>& value) {
     bool v = value;
-    const bool changed = ImGui::Checkbox(label, &v);
+    bool changed = false;
+    if (sheet_active) { // merge M-R9: their switch, the label after it
+        ImGui::PushID(label);
+        changed = Toggle("##switch", &v);
+        ImGui::PopID();
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label, std::strstr(label, "##"));
+    } else {
+        changed = ImGui::Checkbox(label, &v);
+    }
     Store(value, v, changed);
 }
 
@@ -589,13 +656,19 @@ int applied_style_for_tabs(); // below (UpdateStyle's choice)
 
 bool BeginPage(int page) {
     const int wanted = wanted_page.load();
-    // "###key": the same tab whichever look labels it.
-    const std::string label = (applied_style_for_tabs() > BbSettings::MenuStyleLbppc
-                                   ? std::string(PageIcon(page)) + "  " + PageNames[page]
-                                   : std::string(PageNames[page])) +
-                              "###" + PageKeys[page];
-    if (!ImGui::BeginTabItem(label.c_str(), nullptr, wanted == page ? ImGuiTabItemFlags_SetSelected : 0)) {
-        return false;
+    if (sheet_active) { // merge M-R9: their sidebar chose the page (Menu)
+        if (page != sheet_page) {
+            return false;
+        }
+    } else {
+        // "###key": the same tab whichever look labels it.
+        const std::string label = (applied_style_for_tabs() > BbSettings::MenuStyleLbppc
+                                       ? std::string(PageIcon(page)) + "  " + PageNames[page]
+                                       : std::string(PageNames[page])) +
+                                  "###" + PageKeys[page];
+        if (!ImGui::BeginTabItem(label.c_str(), nullptr, wanted == page ? ImGuiTabItemFlags_SetSelected : 0)) {
+            return false;
+        }
     }
     auto& s = BbSettings::Get();
     if (wanted < 0 && s.menu_tab != page) {
@@ -611,7 +684,9 @@ bool BeginPage(int page) {
     return true;
 }
 void EndPage() {
-    ImGui::EndTabItem();
+    if (!sheet_active) {
+        ImGui::EndTabItem();
+    }
 }
 
 // lbp3 F119 (merge M-R6; their FrameRateRows): THE frame rate setting, with their choices and status line.
@@ -621,7 +696,7 @@ void FrameRateRows() {
     const Lbp3FrameRate::Status st = Lbp3FrameRate::Get();
     const double display_hz = std::max(st.display_hz, 1.0);
     const int limit = s.frame_rate_limit;
-    ImGui::SeparatorText("Frame rate");
+    PageSection("Frame rate");
     const bool online = BbSettings::FrameRateOnline();
     static bool custom_open = false;
     const std::vector<O::Option> options = O::FrameRateOptions(display_hz, st.vsync);
@@ -680,7 +755,7 @@ void FrameRateRows() {
 // lbp3 (merge M-R6; their Display tab, live part): the window mode and the windowed size, applied by the window thread.
 void DisplayRows() {
     auto& s = BbSettings::Get();
-    ImGui::SeparatorText("Window");
+    PageSection("Window");
     static constexpr const char* modes[] = {"Windowed", "Borderless (fullscreen window)", "Exclusive fullscreen"};
     int mode = std::clamp(s.display_mode.load(), 0, 2);
     if (ImGui::Combo("Display mode", &mode, modes, 3) && mode != s.display_mode) {
@@ -769,7 +844,7 @@ void DisplayRows() {
 // lbp3 (merge M-R6; their FreecamRows, lbp3_freecam.h): needs their runtime hooks (LBPPC_FREECAM=1 or 60 fps).
 void FreecamRows() {
     auto& f = Lbp3Freecam::Get();
-    ImGui::SeparatorText("Free camera");
+    PageSection("Free camera");
     if (!f.supported) {
         ImGui::TextDisabled("Not on in this session (experimental: LBPPC_FREECAM=1 turns it on).");
         return;
@@ -824,7 +899,7 @@ void FreecamRows() {
 // lbp3 (merge M-R6; their TeleportRows, lbp3_teleport.h): slots per level in teleport.json.
 void TeleportRows() {
     const Lbp3Teleport::Info info = Lbp3Teleport::GetInfo();
-    ImGui::SeparatorText("Teleport");
+    PageSection("Teleport");
     if (!info.supported) {
         ImGui::TextDisabled("Not on in this session (experimental: LBPPC_FREECAM=1 turns it on).");
         return;
@@ -876,7 +951,7 @@ void TeleportRows() {
 // lbp3 (merge M-R6; their Controllers tab, Create mouse rows, A8): LBP3's own mouse in Create mode.
 void ControlsRows() {
     auto& s = BbSettings::Get();
-    ImGui::SeparatorText("Mouse in Create mode");
+    PageSection("Mouse in Create mode");
     if (!Lbp3Freecam::Get().supported) {
         ImGui::TextDisabled("Needs the experimental Create hooks (LBPPC_FREECAM=1); saved for when they are on.");
     }
@@ -934,7 +1009,7 @@ void ApplyMapping(const std::string& text, const char* what) {
 
 void ButtonMappingRows() {
     namespace M = BbInputMap;
-    ImGui::SeparatorText("Button mapping");
+    PageSection("Button mapping");
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("Pick a button, then press the new key or controller button (Esc cancels). If another button "
                         "already had it, the two swap. Sticks and the controller's triggers can't be changed here; the "
@@ -1059,7 +1134,7 @@ std::string PadChoiceLabel(const std::string& value) {
 
 void PlayerChoiceRows(int players) {
     auto& s = BbSettings::Get();
-    ImGui::SeparatorText("Controller choice");
+    PageSection("Controller choice");
     // The connected controllers as choices: "GUID|name|k" (k counts controllers with the same GUID).
     std::vector<std::pair<std::string, std::string>> pads; // value, label
     int count = 0;
@@ -1128,7 +1203,7 @@ void PlayerChoiceRows(int players) {
 
 // Players (their F1 > Controllers): connected controllers, each local player's controller and light bar, motion.
 void PlayersRows() {
-    ImGui::SeparatorText("Connected controllers");
+    PageSection("Connected controllers");
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
     if (!ids || count == 0) {
@@ -1141,7 +1216,7 @@ void PlayersRows() {
         ImGui::BulletText("%s%s", name ? name : "Controller", gyro ? "  (motion sensors)" : "");
     }
     SDL_free(ids);
-    ImGui::SeparatorText("Players");
+    PageSection("Players");
     Lbp3PadPlayer player{};
     const int players = Lbp3Runtime::PadPlayer(0, &player);
     if (players == 0) {
@@ -1183,7 +1258,7 @@ void PlayersRows() {
     }
     ImGui::PopTextWrapPos();
     PlayerChoiceRows(players); // lbp3 (merge M-R8)
-    ImGui::SeparatorText("Motion");
+    PageSection("Motion");
     const char* sensors = std::getenv("LBPPC_MOTION_SENSORS");
     ImGui::TextDisabled("Motion controls: %s", sensors && sensors[0] == '0' ? "off (LBPPC_MOTION_SENSORS=0)"
                                                                             : "on for controllers that have them");
@@ -1473,7 +1548,9 @@ int applied_style = -1; // imgui_mutex
 // The style at 1080p (unscaled) for a menu_style.
 ImGuiStyle StyleFor(int style) {
     ImGuiStyle out;
-    if (style == BbSettings::MenuStyleLbp3 || style == BbSettings::MenuStyleCraft) {
+    // merge M-R9: the sheet layout is their dark theme (their in-game menu's) under the blueprint colours Menu() pushes.
+    if (style == BbSettings::MenuStyleLbp3 || style == BbSettings::MenuStyleCraft ||
+        style == BbSettings::MenuStyleSheet) {
         if (style == BbSettings::MenuStyleCraft) {
             Lbp3Ui::ApplyCraftTheme(out);
             // Their craft pages draw their own paper under transparent windows; LBPPC's pages are plain windows.
@@ -1707,7 +1784,7 @@ void RecordingRows() {
     Hint("Records the game's picture and sound to a video file, with your PC's video encoder (NVENC, AMF, Quick Sync) "
          "or the CPU. Off: F9 stays the game's. This menu, the counter and notices are not recorded.");
     // lbp3 (merge M-R8; their "Capture effect diagnostics", lbp3_drawdiff.h): off by default.
-    ImGui::SeparatorText("Effect capture (F10)");
+    PageSection("Effect capture (F10)");
     Checkbox("Effect capture (F10)", s.effect_capture);
     Hint("For finding drawing bugs: F10 saves the next presents' draw lists, timings and small pictures of them in the "
          "captures folder in LBPPC's user folder. Nothing is sent anywhere. Off: F10 stays the game's.");
@@ -1726,7 +1803,7 @@ void RecordingRows() {
         return;
     }
     char text[512];
-    ImGui::SeparatorText("Record video");
+    PageSection("Record video");
     if (ImGui::Button(st.stopping ? "Saving..." : st.active ? "Stop  (F9)" : "Start  (F9)")) {
         R::Toggle();
     }
@@ -1743,7 +1820,7 @@ void RecordingRows() {
     if (!st.error.empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "%s", st.error.c_str());
     }
-    ImGui::SeparatorText("Video settings");
+    PageSection("Video settings");
     ImGui::BeginDisabled(st.active);
     u32 game_w, game_h;
     GameSize(game_w, game_h);
@@ -1811,7 +1888,7 @@ void RecordingRows() {
         dirty = true;
     }
     Hint("Where videos are saved. Empty: the videos folder in LBPPC's user folder.");
-    ImGui::SeparatorText("Controller inputs");
+    PageSection("Controller inputs");
     bool inputs = r.inputs;
     if (ImGui::Checkbox("Save controller inputs next to the video", &inputs)) {
         r.inputs = inputs;
@@ -1864,7 +1941,7 @@ void RecordingBadge() {
 // lbp3 (merge M-R8): their About tab's bug report and their switches without a page here (Discord, the save list).
 void GameRows() {
     auto& s = BbSettings::Get();
-    ImGui::SeparatorText("Bug report");
+    PageSection("Bug report");
     ImGui::BeginDisabled(BbBugReport::Busy());
     if (ImGui::Button(BbBugReport::Busy() ? "Making a bug report..." : "Save a bug report")) {
         BbBugReport::Request("menu");
@@ -1881,7 +1958,7 @@ void GameRows() {
          "with F12 on, the last 30 s of controller input. Nothing is sent: you choose whether to share the file. No "
          "password, sign-in or game files are in it; the picture only when chosen above. Add the logs with the "
          "launcher's Make a report.");
-    ImGui::SeparatorText("Game");
+    PageSection("Game");
     Checkbox("Discord status from the game", s.discord_in_game);
     Hint("Shows where you are in the game (pod, level, Create) on your Discord profile instead of the launcher's short "
          "status. Needs the Discord app running. Applies at once; the launcher's own status is left off next start.");
@@ -1892,24 +1969,24 @@ void GameRows() {
 
 void AboutRows() {
     GameRows(); // lbp3 (merge M-R8)
-    ImGui::SeparatorText("LBPPC");
+    PageSection("LBPPC");
     ImGui::PushTextWrapPos(0.0f);
     const char* version = std::getenv("LBPPC_VERSION");
     ImGui::Text("Version %s", version && *version ? version : "(development build)");
     ImGui::TextUnformatted("An unofficial PC port of LittleBigPlanet 3 (PS4), running natively.");
-    ImGui::SeparatorText("Co-owners");
+    PageSection("Co-owners");
     ImGui::TextUnformatted("sethlikepie and Emre_exe are co-owners of LBPPC.");
     ImGui::TextDisabled("They made LittleBigPlanet 3 PC, the other PC port of the game, which is "
                         "merged into LBPPC: its 60 FPS work, menu pages, local multiplayer, free camera, teleport, "
                         "Create mouse, trophies and video recording come from it.");
-    ImGui::SeparatorText("Built with");
+    PageSection("Built with");
     ImGui::TextDisabled("The Bloodborne PC port (bbport) and its contributors; shadPS4 (GPL 2.0 or later) and its "
                         "LittleBigPlanet 3 work by sgdc3; gow3_pc by FelipePrado0; Dear ImGui (MIT); SDL 3 (zlib); "
                         "FFmpeg (GPL); AMD FidelityFX FSR (MIT); NVIDIA DLSS SDK; DejaVu Sans (Bitstream Vera "
                         "license); Inter, Fredoka and Patrick Hand (SIL Open Font License 1.1) and Tabler Icons (MIT) "
                         "for LittleBigPlanet 3 PC's menu look. The full list is in the README and the launcher's "
                         "About page.");
-    ImGui::SeparatorText("Licence");
+    PageSection("Licence");
     ImGui::TextDisabled("Free software under the GNU GPL 2.0 or later (LICENSE).");
     ImGui::Spacing();
     ImGui::TextDisabled("Not affiliated with Sony Interactive Entertainment, Media Molecule or Sumo Digital. You need "
@@ -1917,8 +1994,323 @@ void AboutRows() {
     ImGui::PopTextWrapPos();
 }
 
+// ---- lbp3 (merge M-R9): LittleBigPlanet 3 PC's page layout (their lbp3_overlay.cpp Menu), menu_style 3 ----
+// A sheet of blueprint paper with a white edge and a stitched border; a sidebar with the pages as tags (the open one
+// a turned cardboard sticker) and Quit at the bottom; the page's name as a heading, its rows scrolling, a footer with
+// the button prompts and the restart button. LBPPC's pages are drawn in it unchanged (sheet_active: their switches
+// and section labels). Their two-column rows are not used: our pages lay out their own rows.
+constexpr std::pair<ImGuiCol, ImVec4> SheetColors[] = {
+    {ImGuiCol_WindowBg, {22 / 255.0f, 70 / 255.0f, 170 / 255.0f, 0.97f}},
+    {ImGuiCol_PopupBg, {18 / 255.0f, 58 / 255.0f, 146 / 255.0f, 0.99f}},
+    {ImGuiCol_Border, {1.0f, 1.0f, 1.0f, 0.55f}},
+    {ImGuiCol_FrameBg, {12 / 255.0f, 44 / 255.0f, 112 / 255.0f, 1.0f}},
+    {ImGuiCol_FrameBgHovered, {18 / 255.0f, 56 / 255.0f, 136 / 255.0f, 1.0f}},
+    {ImGuiCol_FrameBgActive, {24 / 255.0f, 66 / 255.0f, 152 / 255.0f, 1.0f}},
+    {ImGuiCol_Button, {14 / 255.0f, 50 / 255.0f, 124 / 255.0f, 1.0f}},
+    {ImGuiCol_ButtonHovered, {30 / 255.0f, 80 / 255.0f, 176 / 255.0f, 1.0f}},
+    {ImGuiCol_ButtonActive, {40 / 255.0f, 94 / 255.0f, 196 / 255.0f, 1.0f}},
+    {ImGuiCol_Header, {30 / 255.0f, 80 / 255.0f, 176 / 255.0f, 1.0f}},
+    {ImGuiCol_HeaderHovered, {36 / 255.0f, 90 / 255.0f, 190 / 255.0f, 1.0f}},
+    {ImGuiCol_HeaderActive, {243 / 255.0f, 154 / 255.0f, 43 / 255.0f, 0.35f}},
+    {ImGuiCol_Separator, {1.0f, 1.0f, 1.0f, 0.18f}},
+    {ImGuiCol_ScrollbarGrab, {1.0f, 1.0f, 1.0f, 0.22f}},
+    {ImGuiCol_ScrollbarGrabHovered, {1.0f, 1.0f, 1.0f, 0.32f}},
+    {ImGuiCol_TableBorderLight, {1.0f, 1.0f, 1.0f, 0.1f}},
+    {ImGuiCol_TableBorderStrong, {1.0f, 1.0f, 1.0f, 0.1f}},
+};
+constexpr int SheetColorCount = int(sizeof(SheetColors) / sizeof(*SheetColors));
+
+// The sheet window, its sidebar and the page's heading; false (all popped) when the window is collapsed away.
+bool BeginSheet(bool& keep_open) {
+    auto& s = BbSettings::Get();
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float k = base_scale;
+    static ImVec2 last_size{};
+    const bool resized = last_size.x != viewport->WorkSize.x || last_size.y != viewport->WorkSize.y;
+    last_size = viewport->WorkSize;
+    const ImGuiCond cond = resized ? ImGuiCond_Always : ImGuiCond_Appearing;
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            cond, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(1240.0f * k, viewport->WorkSize.x * 0.95f),
+                                    std::min(840.0f * k, viewport->WorkSize.y * 0.92f)),
+                             cond);
+    for (const auto& [col, value] : SheetColors) {
+        ImGui::PushStyleColor(col, value);
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 22.0f * k);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * k, 16.0f * k));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f * k);
+    const bool shown = ImGui::Begin("###settings", nullptr,
+                                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                                        ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleVar(3); // the rounding stays for the children
+    if (!shown) {
+        ImGui::End();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(SheetColorCount);
+        return false;
+    }
+    namespace C = Lbp3Ui::Craft;
+    {
+        ImDrawList* sheet = ImGui::GetWindowDrawList();
+        const ImVec2 p0 = ImGui::GetWindowPos(), sz = ImGui::GetWindowSize();
+        const ImVec2 p1(p0.x + sz.x, p0.y + sz.y), mid(p0.x + sz.x * 0.5f, p0.y + sz.y * 0.5f);
+        sheet->PushClipRect(p0, p1, false);
+        C::BlueprintGrid(sheet, p0, p1, 24.0f * k, 0, 22.0f * k);
+        sheet->AddRect(ImVec2(p0.x + 3.0f * k, p0.y + 3.0f * k), ImVec2(p1.x - 3.0f * k, p1.y - 3.0f * k), C::White,
+                       20.0f * k, 0, 6.0f * k);
+        C::Stitch(sheet, mid, sz, 0.0f, 22.0f * k, 11.0f * k, IM_COL32(255, 255, 255, 120), 2.0f * k, 8.0f * k,
+                  6.0f * k);
+        sheet->PopClipRect();
+    }
+    // The page: the menu file's tab= (wanted_page), L1 / R1 or Q / E, else the last one (menu_tab).
+    const ImGuiIO& io = ImGui::GetIO();
+    int requested = wanted_page.load();
+    if (requested < 0 && !io.WantTextInput) {
+        const int step = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
+                         : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false)
+                             ? -1
+                             : 0;
+        if (step) {
+            requested = (std::clamp(s.menu_tab.load(), 0, PageCount - 1) + step + PageCount) % PageCount;
+        }
+        // Circle closes the menu, as on a console; with a dropdown open it closes the dropdown.
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) &&
+            !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && !ImGui::IsAnyItemActive()) {
+            keep_open = false;
+        }
+    }
+    static int clicked = -1; // a sidebar tag clicked last frame
+    if (clicked >= 0) {
+        requested = clicked;
+        clicked = -1;
+    }
+    if (requested >= 0 && requested < PageCount && requested != s.menu_tab) {
+        s.menu_tab = requested;
+        dirty = true;
+    }
+    sheet_page = std::clamp(s.menu_tab.load(), 0, PageCount - 1);
+
+    // Sidebar: the game, then the pages (the open one a cardboard tag), Quit at the bottom.
+    constexpr float tilt = -2.0f * 3.14159265f / 180.0f;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, Lbp3Ui::Rgb(8, 34, 96, 0.55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * k, 22.0f * k));
+    if (ImGui::BeginChild("##sidebar", ImVec2(280.0f * k, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding)) {
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const char* title = "LittleBigPlanet 3";
+        const ImVec2 title_pos(ImGui::GetCursorScreenPos().x + 8.0f * k, ImGui::GetCursorScreenPos().y);
+        const float title_size = (Lbp3Ui::TitleSize + 3.0f) * k;
+        draw->AddText(Lbp3Ui::DisplayBold(), title_size, ImVec2(title_pos.x, title_pos.y + 3.0f * k), C::DenimDark,
+                      title);
+        draw->AddText(Lbp3Ui::DisplayBold(), title_size, title_pos, C::White, title);
+        ImGui::Dummy(ImVec2(0.0f, title_size * 1.05f));
+        ImGui::PushFont(Lbp3Ui::Hand(), Lbp3Ui::SmallSize + 4.0f);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 9.0f * k);
+        ImGui::TextColored(Lbp3Ui::Rgb(207, 224, 255), "LBPPC settings");
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0.0f, 14.0f * k));
+        const float item_h = 40.0f * k, item_font = (Lbp3Ui::BodySize + 1.0f) * k;
+        for (int i = 0; i < PageCount; ++i) {
+            const bool selected = i == sheet_page;
+            const std::string label = std::string(PageIcon(i)) + "   " + PageNames[i];
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##page", ImVec2(w, item_h)) && !selected) {
+                clicked = i;
+            }
+            const bool hot = ImGui::IsItemHovered() || (ImGui::IsItemFocused() && GImGui->NavCursorVisible);
+            ImGui::PopID();
+            const ImVec2 center(at.x + w * 0.5f, at.y + item_h * 0.5f);
+            const ImVec2 text = C::TextSize(Lbp3Ui::Display(), item_font, label.c_str());
+            if (selected) {
+                C::Sticker(draw, center, ImVec2(w - 6.0f * k, item_h - 4.0f * k), tilt, 11.0f * k, C::Card, C::White,
+                           3.0f * k, ImVec2(3.0f * k, 4.0f * k), IM_COL32(0, 0, 0, 80));
+                // The label sits where it would on the tag before the tag was turned.
+                const float local_x = 16.0f * k + text.x * 0.5f - w * 0.5f;
+                C::TextTurned(draw, Lbp3Ui::Display(), item_font,
+                              ImVec2(center.x + local_x * std::cos(tilt), center.y + local_x * std::sin(tilt)), C::Ink,
+                              label.c_str(), tilt);
+            } else {
+                if (hot) {
+                    C::Sticker(draw, center, ImVec2(w - 6.0f * k, item_h - 4.0f * k), 0.0f, 11.0f * k,
+                               IM_COL32(255, 255, 255, 30));
+                }
+                draw->AddText(Lbp3Ui::Display(), item_font, ImVec2(at.x + 16.0f * k, center.y - text.y * 0.5f),
+                              hot ? C::White : IM_COL32(219, 231, 255, 255), label.c_str());
+            }
+            ImGui::Dummy(ImVec2(0.0f, 2.0f * k));
+        }
+        // Quit game, at the bottom of the sidebar: the same exit as the window's close button, after one confirmation.
+        const float quit_h = 46.0f * k;
+        ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(),
+                                      ImGui::GetWindowHeight() - quit_h - ImGui::GetStyle().WindowPadding.y));
+        {
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            if (ImGui::InvisibleButton("##quit", ImVec2(w, quit_h))) {
+                ImGui::OpenPopup("Quit game?");
+            }
+            const bool hot = ImGui::IsItemHovered() || (ImGui::IsItemFocused() && GImGui->NavCursorVisible);
+            const bool held = ImGui::IsItemActive();
+            const ImVec2 center(at.x + w * 0.5f, at.y + quit_h * 0.5f + (held ? 3.0f * k : 0.0f));
+            const ImVec2 size(w - 10.0f * k, quit_h - 10.0f * k);
+            C::Sticker(draw, ImVec2(center.x, center.y + (held ? 1.0f : 4.0f) * k), size, 0.0f, 12.0f * k, C::RedDeep,
+                       C::RedDeep, 3.0f * k);
+            C::Sticker(draw, center, size, 0.0f, 12.0f * k, hot ? IM_COL32(232, 88, 64, 255) : C::Red, C::White,
+                       3.0f * k);
+            C::TextTurned(draw, Lbp3Ui::Display(), item_font, center, C::White, ICON_POWER "   Quit game", 0.0f);
+        }
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f * k, 20.0f * k));
+        if (ImGui::BeginPopupModal("Quit game?", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+                                       ImGuiWindowFlags_NoMove)) {
+            ImGui::PushFont(Lbp3Ui::Semibold(), Lbp3Ui::TitleSize);
+            ImGui::TextUnformatted("Quit the game?");
+            ImGui::PopFont();
+            ImGui::TextColored(Lbp3Ui::ColorTextDim, "Anything the game hasn't saved yet will be lost.");
+            ImGui::Dummy(ImVec2(0.0f, 8.0f * k));
+            const float button_w = 150.0f * k;
+            ImGui::PushStyleColor(ImGuiCol_Button, Lbp3Ui::Rgb(200, 70, 60));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Lbp3Ui::Rgb(220, 85, 75));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Lbp3Ui::Rgb(180, 60, 50));
+            if (ImGui::Button("Quit", ImVec2(button_w, 0.0f))) {
+                if (dirty) {
+                    dirty = false;
+                    BbSettings::Save();
+                }
+                SDL_Event quit{};
+                quit.type = SDL_EVENT_QUIT;
+                SDL_PushEvent(&quit);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::PopStyleColor(3);
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(button_w, 0.0f)) ||
+                ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SetItemDefaultFocus();
+            ImGui::EndPopup();
+        }
+        ImGui::PopStyleVar();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0.0f, 0.0f);
+
+    // The page: heading and close button, then the rows (scrolling; one body per page, so each opens at its top).
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(26.0f * k, 18.0f * k));
+    ImGui::BeginChild("##page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    {
+        const char* name = PageNames[sheet_page];
+        const float heading = (Lbp3Ui::HeadingSize + 4.0f) * k;
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddText(Lbp3Ui::DisplayBold(), heading, ImVec2(at.x, at.y + 3.0f * k), C::DenimDark, name);
+        draw->AddText(Lbp3Ui::DisplayBold(), heading, at, C::White, name);
+        ImGui::Dummy(ImVec2(C::TextSize(Lbp3Ui::DisplayBold(), heading, name).x, heading));
+    }
+    const float close = ImGui::GetFrameHeight();
+    ImGui::SameLine(ImGui::GetContentRegionMax().x - close);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    if (ImGui::Button(ICON_CLOSE "##close", ImVec2(close, close))) {
+        keep_open = false;
+    }
+    ImGui::PopStyleColor();
+    ImGui::TextColored(Lbp3Ui::ColorTextDim, "%s", FpsText().c_str());
+    const float footer = ImGui::GetFrameHeight() + 34.0f * k;
+    char body_id[24];
+    std::snprintf(body_id, sizeof(body_id), "##body%d", sheet_page);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::BeginChild(body_id, ImVec2(0.0f, -footer));
+    sheet_active = true;
+    return true;
+}
+
+// The rows are drawn: the footer (button prompts, the restart button) and the window's end.
+void EndSheet(bool restart) {
+    sheet_active = false;
+    const float k = base_scale;
+    ImGui::Dummy(ImVec2(0.0f, 8.0f * k));
+    ImGui::EndChild(); // body
+    ImGui::PopStyleVar();
+    ImGui::Dummy(ImVec2(0.0f, 4.0f * k));
+    ImGui::Separator();
+    ImGui::Dummy(ImVec2(0.0f, 4.0f * k));
+    // Button prompts like a console menu: each button a little paper sticker, what it does beside it. A connected
+    // controller shows its buttons, otherwise the keyboard's.
+    namespace C = Lbp3Ui::Craft;
+    const float line_y = ImGui::GetCursorPosY();
+    const ImVec2 line = ImGui::GetCursorScreenPos();
+    const float pill_h = ImGui::GetFrameHeight() * 0.86f;
+    const float pill_y = line.y + (ImGui::GetFrameHeight() - pill_h) * 0.5f;
+    float x = line.x;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const auto prompt = [&](std::initializer_list<const char*> buttons, const char* action) {
+        const float font_size = Lbp3Ui::SmallSize * k;
+        for (const char* button : buttons) {
+            const ImVec2 size = C::TextSize(Lbp3Ui::Display(), font_size, button);
+            const float w = std::max(size.x + 18.0f * k, pill_h);
+            const ImVec2 center(x + w * 0.5f, pill_y + pill_h * 0.5f);
+            C::Sticker(draw, center, ImVec2(w, pill_h), 0.0f, pill_h * 0.5f, C::Paper, C::White, 2.0f * k,
+                       ImVec2(2.0f * k, 3.0f * k), IM_COL32(0, 0, 0, 70));
+            C::TextTurned(draw, Lbp3Ui::Display(), font_size, center, C::DenimDark, button, 0.0f);
+            x += w + 7.0f * k;
+        }
+        const ImVec2 size = C::TextSize(Lbp3Ui::Display(), font_size, action);
+        draw->AddText(Lbp3Ui::Display(), font_size, ImVec2(x + 4.0f * k, pill_y + (pill_h - size.y) * 0.5f),
+                      IM_COL32(219, 231, 255, 255), action);
+        x += size.x + 30.0f * k;
+    };
+    if (SDL_HasGamepad()) {
+        prompt({"L1", "R1"}, "Page");
+        prompt({ICON_CIRCLE}, "Close");
+    } else {
+        prompt({"Q", "E"}, "Page");
+        prompt({"Esc"}, "Close");
+    }
+    ImGui::Dummy(ImVec2(x - line.x, ImGui::GetFrameHeight()));
+    if (restart) {
+        const char* button = ICON_RESTART "  Apply and restart";
+        const float button_w = ImGui::CalcTextSize(button).x + ImGui::GetStyle().FramePadding.x * 2;
+        ImGui::SameLine(ImGui::GetContentRegionMax().x - button_w);
+        ImGui::SetCursorPosY(line_y);
+        ImGui::PushStyleColor(ImGuiCol_Button, Lbp3Ui::ColorAccent);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Lbp3Ui::Rgb(255, 178, 100));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Lbp3Ui::Rgb(225, 140, 60));
+        ImGui::PushStyleColor(ImGuiCol_Text, Lbp3Ui::Rgb(30, 22, 12));
+        if (ImGui::Button(button)) {
+            BbSettings::Save();
+            runtime_restart();
+        }
+        ImGui::PopStyleColor(4);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Changes will apply after restarting the game. Unsaved progress is lost.");
+        }
+    }
+    ImGui::EndChild(); // page
+    ImGui::PopStyleVar();
+    ImGui::End();
+    ImGui::PopStyleVar(); // ChildRounding
+    ImGui::PopStyleColor(SheetColorCount);
+}
+
 void Menu() {
     auto& s = BbSettings::Get();
+    bool keep_open = true;
+    const bool sheet = applied_style == BbSettings::MenuStyleSheet; // merge M-R9: their page layout
+    if (sheet) {
+        if (!BeginSheet(keep_open)) {
+            return;
+        }
+    } else {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + 40.0f * base_scale,
                                    viewport->WorkPos.y + 40.0f * base_scale),
@@ -1929,13 +2321,13 @@ void Menu() {
     ImGui::SetNextWindowSizeConstraints(
         ImVec2(0.0f, 0.0f),
         ImVec2(FLT_MAX, std::max(viewport->WorkSize.y - 60.0f * base_scale, 200.0f * base_scale)));
-    bool keep_open = true;
     static const std::string title = "LBPPC - Settings (" + MenuOpeners() + ")###settings";
     if (!ImGui::Begin(title.c_str(), &keep_open, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         return;
     }
     ImGui::Text("%s", FpsText().c_str());
+    }
 
     // lbppc: the temporal upscalers (FSR 3/4, DLSS, TAA) need a frame layout they know (Bloodborne's); none works
     // with LBP3's yet, so their section is left out. LBPPC_UPSCALER_MENU=1 (development) shows it.
@@ -1944,12 +2336,12 @@ void Menu() {
         return env && env[0] == '1';
     }();
     // lbp3 (merge M-R6): pages as LittleBigPlanet 3 PC's menu has them (lbppc.ini menu_tab keeps the last one).
-    if (!ImGui::BeginTabBar("##pages")) {
+    if (!sheet && !ImGui::BeginTabBar("##pages")) {
         ImGui::End();
         return;
     }
     if (BeginPage(PagePicture)) {
-    ImGui::SeparatorText("Picture");
+    PageSection("Picture");
     {
         u32 game_w, game_h;
         GameSize(game_w, game_h);
@@ -1966,7 +2358,7 @@ void Menu() {
     Hint("The game's glow around bright parts of the picture. Off: no glow; the rest of the picture is unchanged. "
          "Applies at once.");
     if (upscaler_menu) {
-    ImGui::SeparatorText("Temporal upscaling");
+    PageSection("Temporal upscaling");
     static const char* upscalers[] = {"Off", "FSR 3.1", "FSR 4 (INT8)", "FSR 4.1.1 (experimental)",
                                      "TAA (native anti-aliasing)", "DLSS (NVIDIA RTX)", "FSR 4.1.2 (experimental)"};
     static const char* later[] = {"XeSS"};
@@ -2121,7 +2513,7 @@ void Menu() {
     Checkbox("Subpixel jitter", s.jitter);
     Hint("The camera shifts by a fraction of a pixel each frame so the upscaler can recover detail across multiple frames. Without jitter, it only smooths using frame history.");
 
-    ImGui::SeparatorText("Reactive mask");
+    PageSection("Reactive mask");
     ImGui::BeginDisabled(taa);
     Checkbox("Enable mask", s.reactive);
     Hint("Marks transparent effects such as particles and fog so the upscaler relies less on history. Reduces trails, but can increase shimmer behind those effects.");
@@ -2170,7 +2562,7 @@ void Menu() {
 
     if (BeginPage(PageFrameRate)) {
     FrameRateRows();
-    ImGui::SeparatorText("Frame generation");
+    PageSection("Frame generation");
     static const char* frame_gens[] = {"Off", "FSR 3.1 (any GPU)", "DLSS (NVIDIA RTX 40/50)",
         "AMD ML-FG 4.0.1 (RX 9000, 2x SDR, experimental)",
         "AMD ML-FG 4.0.2 (RX 9000, 2x SDR, experimental)"};
@@ -2290,7 +2682,7 @@ void Menu() {
          "GPU's 3D engines (the GPU usage line shows the busiest engine). Sampled twice a second.");
     Checkbox("Colour-coded values", s.counter_colors);
     // lbp3 (merge M-R8; their overlay Appearance): the counter's place, size, background and layout.
-    ImGui::SeparatorText("Appearance");
+    PageSection("Appearance");
     static const char* const corners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
     ChoiceCombo("Corner", s.overlay_corner, corners);
     {
@@ -2306,11 +2698,13 @@ void Menu() {
     static const char* const layouts[] = {"One line", "One item per line"};
     ChoiceCombo("Layout", s.overlay_layout, layouts);
     Hint("One line: the values side by side, short; the graph is left out. 0% opacity is no background.");
-    ImGui::SeparatorText("Menu look");
-    static const char* const looks[] = {"LBPPC", "LittleBigPlanet 3 PC (dark)", "LittleBigPlanet 3 PC (craft)"};
+    PageSection("Menu look");
+    static const char* const looks[] = {"LBPPC", "LittleBigPlanet 3 PC (dark)", "LittleBigPlanet 3 PC (craft)",
+                                        "LittleBigPlanet 3 PC (their menu: sidebar)"};
     ChoiceCombo("Look", s.menu_style, looks);
-    Hint("The look of this menu and the counter, from LittleBigPlanet 3 PC (Inter, icons). Applies at once.");
-    ImGui::SeparatorText("Other");
+    Hint("The look of this menu and the counter, from LittleBigPlanet 3 PC (Inter, icons). Their menu: their page "
+         "layout too (a sidebar of pages, switches; L1 / R1 or Q / E change page). Applies at once.");
+    PageSection("Other");
     Checkbox("Mute when the game is in the background", s.mute_unfocused);
     EndPage();
     }
@@ -2330,12 +2724,21 @@ void Menu() {
         AboutRows();
         EndPage();
     }
-    ImGui::EndTabBar();
+    if (!sheet) {
+        ImGui::EndTabBar();
+    }
     wanted_page = -1;
 
     const bool restart = BbSettings::FsrSettingsNeedRestart() ||
                          s.object_motion != s.startup_object_motion || BbSettings::ResolutionNeedsRestart() ||
                          BbSettings::FrameRateNeedsRestart();
+    if (sheet) { // merge M-R9: their footer (prompts, restart button) and Quit in the sidebar
+        EndSheet(restart);
+        if (!keep_open) {
+            SetOpen(false);
+        }
+        return;
+    }
     if (restart) {
         ImGui::Separator();
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),

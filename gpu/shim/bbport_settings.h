@@ -34,7 +34,8 @@ inline bool IsMlFrameGen(int provider) {
 }
 enum Fsr411Backend : int { Fsr411Vulkan = 0, Fsr411Dx12 = 1 };
 /// lbp3 (merge M-R8): Values::menu_style.
-enum MenuStyle : int { MenuStyleLbppc = 0, MenuStyleLbp3 = 1, MenuStyleCraft = 2, MenuStyleCount };
+/// merge M-R9: MenuStyleSheet = their page layout too (blueprint sheet, sidebar with sticker tags, switches).
+enum MenuStyle : int { MenuStyleLbppc = 0, MenuStyleLbp3 = 1, MenuStyleCraft = 2, MenuStyleSheet = 3, MenuStyleCount };
 
 /// Output resolutions: the upscaler's output and the UI host targets. The 16:9 ones change
 /// live; the ultrawide ones need the startup patch (patches.py ultrawide_writes, run.py).

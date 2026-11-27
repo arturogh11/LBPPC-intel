@@ -124,6 +124,18 @@ int main() {
     S::Load();
     assert(v.overlay_corner == 3 && v.menu_tab == 0 && v.overlay_scale == 50); // LBPPC clamps the corner too
     assert(v.menu_style == S::MenuStyleLbppc && v.player_pad[0] == "auto");
+    { // merge M-R9: their page layout is look 3; above it clamps to it
+        std::ofstream out(path);
+        out << "menu_style=3\n";
+    }
+    S::Load();
+    assert(v.menu_style == S::MenuStyleSheet && S::MenuStyleCount == 4);
+    {
+        std::ofstream out(path);
+        out << "menu_style=9\n";
+    }
+    S::Load();
+    assert(v.menu_style == S::MenuStyleSheet);
 
     // merge M-R9: their lbp3.ini read as lbppc.ini (synthetic): show_fps = the overlay on, overlay_* its items.
     {
