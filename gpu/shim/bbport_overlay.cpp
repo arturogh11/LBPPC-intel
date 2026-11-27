@@ -285,10 +285,17 @@ const Lbp3PerfStats::Sample& PerfNow() { // present thread
     return sample;
 }
 // The bug report's line (BbBugReport::SetPerfLine): their GPU / CPU / RAM / VRAM items on one line.
+// Called on the report's own thread: when bug_report was only just turned on, it waits (at most 1.5 s) for the
+// sampler's second sample (the CPU figure needs two).
 std::string PerfLine() {
     StartPerfStats();
     namespace P = Lbp3PerfStats;
-    return P::Format(P::Latest(), P::Gpu | P::Cpu | P::Ram | P::Vram, true);
+    P::Sample sample = P::Latest();
+    for (int i = 0; i < 30 && sample.cpu_percent < 0.0f; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        sample = P::Latest();
+    }
+    return P::Format(sample, P::Gpu | P::Cpu | P::Ram | P::Vram, true);
 }
 
 // The frame-time graph (NotePresent writes, FpsCounter reads, both on the present thread).
@@ -397,6 +404,8 @@ ImGuiKey KeyFromSdl(SDL_Keycode key) {
     case SDLK_RSHIFT: return ImGuiKey_RightShift;
     case SDLK_LALT: return ImGuiKey_LeftAlt;
     case SDLK_RALT: return ImGuiKey_RightAlt;
+    case SDLK_Q: return ImGuiKey_Q; // merge M-R9: their sheet layout's page keys (Q / E)
+    case SDLK_E: return ImGuiKey_E;
     default: return ImGuiKey_None;
     }
 }
