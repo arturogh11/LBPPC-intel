@@ -62,6 +62,8 @@ struct Frame {
     /// F94 timed-flip times (QPC ms: target, queued, the flip before it done, flipped, GPU finished).
     u8 lbp3_kind{};
     double lbp3_target_ms{0.0}, lbp3_queued_ms{0.0}, lbp3_start_ms{0.0}, lbp3_flip_ms{0.0}, lbp3_ready_ms{0.0};
+    /// lbp3 F75 (merge M-R8): this present's index in their effect capture (lbp3_drawdiff.h), -1 when not capturing.
+    int drawdiff_index{-1};
 };
 
 enum SchedulerType {

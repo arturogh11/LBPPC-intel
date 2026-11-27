@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 #include "runtime.h"
 #include "gpu/bbgpu.h"
+#include "gpu/lbp3gpu.h" /* merge M-R8: the save list (lbp3gpu_choice_*, lbp3gpu_save_chooser) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -308,7 +309,116 @@ static int32_t dialog_term(int i) {
     static ABI int32_t tag##_open(const void *p) { (void)p; return dialog_open(i); } \
     static ABI int32_t tag##_status(void) { return dialog_status(i); } \
     static ABI int32_t tag##_term(void) { return dialog_term(i); }
-DIALOG(save,2) DIALOG(profile,3) DIALOG(commerce,4)
+DIALOG(profile,3) DIALOG(commerce,4)
+
+/* ---- SaveDataDialog (merge M-R8; LittleBigPlanet 3 PC runtime_services.c): the save list with pictures ----
+ * Off by default (lbppc.ini save_chooser via the menu, LBPPC_SAVE_CHOOSER=1 for a session): the dialog finishes at
+ * once, as before. On: a list (mode 1) is shown in the overlay with each save's title, subtitle, date and icon0.png;
+ * the player's choice names the save in sceSaveDataDialogGetResult (runtime_extra.c asks runtime_save_dialog_result).
+ * OrbisSaveDataDialogParam: BaseParam (48), size, mode @52, dispType @56, items @72, userData @112. SaveDialogItems:
+ * userId @0, titleId @8, dirName @16 (32-byte names), dirNameNum @24, newItem @32. */
+#define SAVE_MODE_LIST 1
+#define SAVE_RESULT_CANCELED 1
+static struct {
+    uint32_t mode, result;
+    void *user_data;
+    char dirs[32][32];
+    int dir_count, has_new, choosing, chooser;
+} save_dialog;
+static char save_labels[33][200], save_icons[33][720];
+static int save_chooser_on(void) {
+    const char *env=getenv("LBPPC_SAVE_CHOOSER");
+    if (env && *env) return env[0]=='1';
+    return lbp3gpu_save_chooser();
+}
+static void save_label(char *out, size_t size, const char *dir) {
+    unsigned char param[RUNTIME_SAVE_PARAM_SIZE];
+    if (runtime_savedata_param(USER_ID,dir,param)) { snprintf(out,size,"%s",dir); return; }
+    int64_t mtime; memcpy(&mtime,param+1288,8);
+    time_t t=(time_t)mtime; struct tm tm;
+#ifdef _WIN32
+    localtime_s(&tm,&t);
+#else
+    localtime_r(&t,&tm);
+#endif
+    char when[32]; strftime(when,sizeof(when),"%Y-%m-%d %H:%M",&tm);
+    const char *title=(const char *)param, *subtitle=(const char *)param+128;
+    /* Title, subtitle and date on their own lines, beside the save's picture. */
+    snprintf(out,size,"%.60s\n%.60s%s%s",title[0] ? title : dir,subtitle,subtitle[0] ? "\n" : "",when);
+}
+static ABI int32_t save_init(void) { return dialog_init(2); }
+static ABI int32_t save_term(void) { save_dialog.choosing=0; return dialog_term(2); }
+static ABI int32_t save_open(const unsigned char *p) {
+    memset(&save_dialog,0,sizeof(save_dialog));
+    if (!p || !dialogs[2].initialized || !save_chooser_on()) return dialog_open(2);
+    memcpy(&save_dialog.mode,p+52,4);
+    memcpy(&save_dialog.user_data,p+112,8);
+    if (save_dialog.mode!=SAVE_MODE_LIST) return dialog_open(2);
+    const unsigned char *items; memcpy(&items,p+72,8);
+    if (items) {
+        const char *dirs; uint32_t count; const void *new_item;
+        memcpy(&dirs,items+16,8); memcpy(&count,items+24,4); memcpy(&new_item,items+32,8);
+        for (uint32_t i=0;dirs && i<count && save_dialog.dir_count<32;++i)
+            if (dirs[i*32]) memcpy(save_dialog.dirs[save_dialog.dir_count++],dirs+i*32,31);
+        save_dialog.has_new=new_item!=NULL;
+    }
+    const char *labels[33], *icons[33]; int n=0;
+    if (save_dialog.has_new) { snprintf(save_labels[n],sizeof(save_labels[n]),"New save"); labels[n]=save_labels[n]; icons[n]=NULL; ++n; }
+    for (int i=0;i<save_dialog.dir_count;++i) {
+        save_label(save_labels[n],sizeof(save_labels[n]),save_dialog.dirs[i]); labels[n]=save_labels[n];
+        icons[n]=runtime_savedata_icon(USER_ID,save_dialog.dirs[i],save_icons[n],sizeof(save_icons[n])) ? NULL : save_icons[n];
+        ++n;
+    }
+    uint32_t type; memcpy(&type,p+56,4);
+    const char *title=type==1 ? "Save game" : type==2 ? "Load game" : "Delete save";
+    if (!n || !lbp3gpu_choice_begin(title,labels,icons,n,0)) {
+        printf("Runtime: SaveDataDialog list (%s): %s; the dialog finishes as without the list\n",title,
+               n ? "no overlay" : "no saves");
+        memset(&save_dialog,0,sizeof(save_dialog));
+        return dialog_open(2);
+    }
+    printf("Runtime: SaveDataDialog list (%s): %d entries shown\n",title,n);
+    save_dialog.choosing=1;
+    save_dialog.chooser=1;
+    dialogs[2].status=2; /* running until the player chooses */
+    return 0;
+}
+static ABI int32_t save_status(void) {
+    if (save_dialog.choosing) {
+        const int choice=lbp3gpu_choice_poll();
+        if (choice!=-1) {
+            save_dialog.choosing=0;
+            dialogs[2].status=3;
+            if (choice<0) save_dialog.result=SAVE_RESULT_CANCELED;
+            else {
+                const int dir=choice-save_dialog.has_new;
+                /* The chosen save goes first; the new item has no name. */
+                if (dir>=0 && dir<save_dialog.dir_count) memcpy(save_dialog.dirs[0],save_dialog.dirs[dir],32);
+                else save_dialog.dirs[0][0]=0;
+                save_dialog.dir_count=dir>=0 || save_dialog.dir_count ? 1 : 0;
+            }
+            printf("Runtime: SaveDataDialog list: %s%s\n",choice<0 ? "cancelled" : "chose ",
+                   choice<0 ? "" : save_dialog.dirs[0][0] ? save_dialog.dirs[0] : "new save");
+        }
+    }
+    return dialog_status(2);
+}
+/* sceSaveDataDialogGetResult (runtime_extra.c): 1 when the list answered (OrbisSaveDataDialogResult: mode, result,
+ * buttonId, dirName* @16, param* @24, userData @32), 0 when the dialog finished without it (LBPPC's answer). */
+int runtime_save_dialog_result(unsigned char *out) {
+    if (!out || !save_dialog.chooser || save_dialog.choosing) return 0;
+    const uint32_t button=save_dialog.result ? 0 : 1;
+    memcpy(out,&save_dialog.mode,4);
+    memcpy(out+4,&save_dialog.result,4);
+    memcpy(out+8,&button,4);
+    char *dir; unsigned char *param;
+    memcpy(&dir,out+16,8); memcpy(&param,out+24,8);
+    const char *name=save_dialog.dir_count && !save_dialog.result ? save_dialog.dirs[0] : "";
+    if (dir) { memset(dir,0,32); memcpy(dir,name,strnlen(name,31)); }
+    if (param && name[0]) runtime_savedata_param(USER_ID,name,param);
+    memcpy(out+32,&save_dialog.user_data,8);
+    return 1;
+}
 /* MsgDialog: what the game wanted to tell the player, in the log (no dialog is drawn yet). OrbisMsgDialogParam:
  * a 48-byte base, size, mode (1 a message, 2 a progress bar, 3 a system message), and pointers to the
  * message's, the bar's and the system message's parameters (their text at +8; the system message's type at 0). */

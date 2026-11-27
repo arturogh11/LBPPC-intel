@@ -34,6 +34,7 @@
 #include "video_core/buffer_cache/lbppc_drawpos.h"
 #include "video_core/renderer_vulkan/vk_low_latency.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
+#include "lbp3_drawdiff.h" // lbp3 F75 (merge M-R8): their effect capture
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
 extern "C" void bbgpu_note_game_frame(void); // gpu/bbgpu.h
@@ -754,6 +755,9 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
     } else if (discard) {
         // lbp3 (their 60 fps file, lbp3gpu_discard_next_flip): the frame was rendered, the guest gets its flip at
         // once (status, event, labels), but nothing is presented and no vblank is used.
+        if (Lbp3DrawDiff::Enabled()) { // lbp3 F75 (merge M-R8): a discarded present still ends a frame's draws
+            Lbp3DrawDiff::NotePresent(t_lbp3_flip_kind & 0xff);
+        }
         t_lbp3_flip_kind = 0;
         t_lbp3_flip_target = 0.0;
         t_lbp3_flip_rate = -1;
@@ -789,6 +793,11 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
     t_lbp3_flip_target = 0.0;
     t_lbp3_flip_rate = -1;
     if (frame) {
+        frame->drawdiff_index = -1;
+        if (Lbp3DrawDiff::Enabled()) { // lbp3 F75 (merge M-R8): their effect capture, off by default
+            Lbp3DrawDiff::NotePresent(lbp3_kind & 0xff);
+            frame->drawdiff_index = Lbp3DrawDiff::LastPresentCaptureIndex();
+        }
         frame->lbp3_kind = u8(lbp3_kind);
         frame->lbp3_target_ms = lbp3_target;
         frame->lbp3_queued_ms = Lbp3QpcMs();

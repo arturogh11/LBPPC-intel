@@ -162,7 +162,9 @@ static ABI int32_t error_dialog_open(const int32_t *param) {
 }
 static ABI int32_t dialog_ready(void) { return 1; }
 typedef struct { int32_t mode, result, button; uint8_t rest[60]; } SaveDialogResult;
+int runtime_save_dialog_result(unsigned char *out); /* runtime_services.c (merge M-R8: the save list) */
 static ABI int32_t save_dialog_result(SaveDialogResult *result) {
+    if (result && runtime_save_dialog_result((unsigned char *)result)) return ORBIS_OK; /* the list's answer */
     if (result) { result->result=0; result->button=0; }
     return ORBIS_OK;
 }

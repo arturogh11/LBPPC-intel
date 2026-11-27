@@ -136,6 +136,11 @@ const char *runtime_file_user_dir(void);
 void runtime_savedata_configure(const char *title);
 uintptr_t runtime_savedata_resolve(const char *name);
 void runtime_savedata_report(void);
+/* lbp3 (merge M-R8; LittleBigPlanet 3 PC): OrbisSaveDataParam (1328 bytes) of a save directory of the current title,
+ * and the host path of its icon0.png, for the save list with pictures (runtime_services.c). 0 when it exists. */
+#define RUNTIME_SAVE_PARAM_SIZE 1328
+int runtime_savedata_param(int32_t user, const char *dir, void *param);
+int runtime_savedata_icon(int32_t user, const char *dir, char *out, size_t size);
 void runtime_thread_attach_host(const char *name);
 /* Functions Bloodborne never imported, for other games (runtime_extra.c). */
 uintptr_t runtime_extra_resolve(const char *name);

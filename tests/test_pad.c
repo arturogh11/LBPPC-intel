@@ -18,6 +18,12 @@ void lbp3_record_marker(int player) { (void)player; }
 void bbgpu_input_note_read(void) {}
 void bbgpu_mouse_frame(BbMouseFrame *out) { memset(out,0,sizeof(*out)); }
 int bbgpu_overlay_captures_input(void) { return capture; }
+/* The menu's Players page (merge M-R8): LBPPC's defaults (every player "auto", keyboard player 1, background on). */
+int lbp3gpu_pad_background(void) { return 1; }
+float lbp3gpu_gyro_sensitivity(void) { return 1.0f; }
+int lbp3gpu_keyboard_player(void) { return 1; }
+int lbp3gpu_player_pad(int player, char *out, uint64_t size) { (void)player; (void)out; (void)size; return 0; }
+unsigned lbp3gpu_player_pad_version(void) { return 0; }
 /* The text box (IME) dialog: never open in these tests (runtime_services.c, the game's window). */
 int runtime_ime_running(void) { return 0; }
 void bbgpu_text_input_finish(int accept) { (void)accept; }

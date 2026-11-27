@@ -10,10 +10,14 @@
 #include "common/logging/log.h"
 #include "sdl_window.h"
 #include <string>
+#include <vector>
 #include <sys/stat.h>
+#include "bbport_bug_report.h" // lbp3 (merge M-R8): F12 bug report
 #include "bbport_overlay.h"
 #include "bbport_invite.h"
 #include "bbport_settings.h"
+#include "lbp3_display.h"  // lbp3 (merge M-R8): the Display page's monitor list
+#include "lbp3_drawdiff.h" // lbp3 (merge M-R8): F10 effect capture
 #include "lbp3_freecam.h" // lbp3 (merge M-R6): LittleBigPlanet 3 PC's free camera, teleport and Create mouse
 #include "lbp3_mouse.h"
 #include "lbp3_record.h" // lbp3 (merge M-R7): F9 video recording
@@ -98,7 +102,89 @@ void PollMenuFile(SDL_Window* window) {
     std::fflush(stdout);
 }
 
+// lbp3 (merge M-R8; LittleBigPlanet 3 PC window.cpp): monitors in menu order, the primary first, then SDL's order.
+std::vector<SDL_DisplayID> MonitorIds() {
+    std::vector<SDL_DisplayID> ids;
+    int count = 0;
+    SDL_DisplayID* list = SDL_GetDisplays(&count);
+    const SDL_DisplayID primary = SDL_GetPrimaryDisplay();
+    if (primary) {
+        ids.push_back(primary);
+    }
+    for (int i = 0; list && i < count; ++i) {
+        if (list[i] != primary) {
+            ids.push_back(list[i]);
+        }
+    }
+    SDL_free(list);
+    return ids;
+}
+
+int MonitorIndex(SDL_DisplayID id) {
+    const auto ids = MonitorIds();
+    const auto it = std::find(ids.begin(), ids.end(), id);
+    return it == ids.end() ? 0 : int(it - ids.begin());
+}
+
+int Millihertz(float hz) {
+    return int(std::lround(double(hz) * 1000.0));
+}
+
+// lbp3 (merge M-R8; their PublishDisplays, without their window-fit sizes): the monitor list for the menu's Display
+// page (names, sizes, exclusive modes) and where the window is.
+void PublishDisplays(SDL_Window* window) {
+    Lbp3Display::State state;
+    const SDL_DisplayID primary = SDL_GetPrimaryDisplay();
+    for (const SDL_DisplayID id : MonitorIds()) {
+        Lbp3Display::Monitor m;
+        const char* name = SDL_GetDisplayName(id);
+        m.name = name ? name : "Display";
+        SDL_Rect bounds{}, usable{};
+        SDL_GetDisplayBounds(id, &bounds);
+        SDL_GetDisplayUsableBounds(id, &usable);
+        m.primary = id == primary;
+        const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(id);
+        m.x = bounds.x;
+        m.y = bounds.y;
+        m.width = desktop ? desktop->w : bounds.w;
+        m.height = desktop ? desktop->h : bounds.h;
+        const float density = desktop && bounds.w > 0 ? float(desktop->w) / float(bounds.w) : 1.0f;
+        m.usable_width = int(usable.w * density);
+        m.usable_height = int(usable.h * density);
+        m.refresh_mhz = desktop ? Millihertz(desktop->refresh_rate) : 0;
+        int count = 0;
+        SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(id, &count);
+        for (int i = 0; modes && i < count; ++i) {
+            const SDL_DisplayMode* mode = modes[i];
+            if (mode->pixel_density != 1.0f) {
+                continue;
+            }
+            const Lbp3Display::Mode entry{mode->w, mode->h, Millihertz(mode->refresh_rate)};
+            const bool dup = std::any_of(m.modes.begin(), m.modes.end(), [&](const Lbp3Display::Mode& e) {
+                return e.width == entry.width && e.height == entry.height &&
+                       std::abs(e.refresh_mhz - entry.refresh_mhz) < 500;
+            });
+            if (!dup) {
+                m.modes.push_back(entry);
+            }
+        }
+        SDL_free(modes);
+        state.monitors.push_back(std::move(m));
+    }
+    const SDL_DisplayID current = SDL_GetDisplayForWindow(window);
+    state.window_monitor = MonitorIndex(current);
+    SDL_GetWindowSizeInPixels(window, &state.window_width, &state.window_height);
+    if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(current)) {
+        state.mode_width = mode->w;
+        state.mode_height = mode->h;
+        state.mode_refresh_mhz = Millihertz(mode->refresh_rate);
+    }
+    Lbp3Display::Publish(std::move(state));
+}
+
 // lbp3 (merge M-R6; their Display tab, window.cpp ApplyDisplay): the menu's window mode and windowed size, live.
+// merge M-R8: and the monitor and exclusive fullscreen mode (their ApplyDisplay's rules: off fullscreen before a move,
+// centred on the chosen monitor; the closest exclusive mode SDL has, else the desktop's).
 void ApplyDisplay(SDL_Window* window) {
     static unsigned applied = 0;
     auto& s = BbSettings::Get();
@@ -108,28 +194,57 @@ void ApplyDisplay(SDL_Window* window) {
     }
     applied = request;
     const int mode = std::clamp(s.display_mode.load(), 0, 2);
+    const auto ids = MonitorIds();
+    const SDL_DisplayID display = s.monitor >= 0 && !ids.empty()
+                                      ? ids[std::clamp(s.monitor.load(), 0, int(ids.size()) - 1)]
+                                      : SDL_GetDisplayForWindow(window);
+    const bool display_changes = display && SDL_GetDisplayForWindow(window) != display;
+    if ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) && (mode == 0 || display_changes)) {
+        SDL_SetWindowFullscreen(window, false);
+        SDL_SyncWindow(window);
+    }
+    if (display_changes) {
+        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+        SDL_SyncWindow(window);
+    }
     bool ok = true;
     if (mode == 0) {
         ok = SDL_SetWindowFullscreen(window, false);
         const int w = s.windowed_width, h = s.windowed_height;
         if (ok && w > 0 && h > 0) {
             ok = SDL_SetWindowSize(window, w, h);
-            SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+            SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display),
+                                  SDL_WINDOWPOS_CENTERED_DISPLAY(display));
         }
     } else {
-        const SDL_DisplayMode* desktop =
-            mode == 2 ? SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window)) : nullptr;
-        ok = SDL_SetWindowFullscreenMode(window, desktop) && SDL_SetWindowFullscreen(window, true);
+        SDL_DisplayMode chosen{};
+        const SDL_DisplayMode* exclusive = nullptr;
+        if (mode == 2) {
+            if (s.fullscreen_width > 0 && s.fullscreen_height > 0 &&
+                SDL_GetClosestFullscreenDisplayMode(display, s.fullscreen_width, s.fullscreen_height,
+                                                    s.fullscreen_refresh_mhz / 1000.0f, false, &chosen)) {
+                exclusive = &chosen;
+            } else {
+                exclusive = SDL_GetDesktopDisplayMode(display);
+            }
+            if (exclusive) {
+                std::printf("Window: exclusive mode %dx%d@%.2f\n", exclusive->w, exclusive->h,
+                            double(exclusive->refresh_rate));
+            }
+        }
+        ok = SDL_SetWindowFullscreenMode(window, exclusive) && SDL_SetWindowFullscreen(window, true);
     }
     SDL_SyncWindow(window);
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(window, &w, &h);
     static constexpr const char* names[] = {"windowed", "borderless", "exclusive fullscreen"};
-    std::printf("Window: %s %dx%d (menu)%s%s\n", names[mode], w, h, ok ? "" : ": ", ok ? "" : SDL_GetError());
+    std::printf("Window: %s %dx%d, monitor %d (menu)%s%s\n", names[mode], w, h,
+                MonitorIndex(SDL_GetDisplayForWindow(window)) + 1, ok ? "" : ": ", ok ? "" : SDL_GetError());
     std::fflush(stdout);
     if (ok) {
         s.display_applied = mode;
     }
+    PublishDisplays(window);
 }
 
 // MOU-007: each wheel step keeps its direction's bit set for 33 ms (shadPS4's pulse length,
@@ -294,6 +409,14 @@ bool WindowSDL::PollEvents() {
     }
     PollMenuFile(window);   // lbp3 (merge M-R6)
     ApplyDisplay(window);
+    { // lbp3 (merge M-R8): the Display page's monitor list, at the start and every 2 s (monitors come and go)
+        static Uint64 published = 0;
+        const Uint64 now = SDL_GetTicks();
+        if (published == 0 || now - published >= 2000) {
+            published = now;
+            PublishDisplays(window);
+        }
+    }
     if (BbOverlay::TakeInputReload()) { // lbp3 (merge M-R7): the menu's button mapping wrote input.ini (as F8)
         reload_requested.store(true, std::memory_order_relaxed);
     }
@@ -460,6 +583,19 @@ bool WindowSDL::PollEvents() {
         if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key == SDLK_F9 &&
             (BbSettings::Get().recording || Lbp3Record::Active())) {
             Lbp3Record::Toggle();
+            continue;
+        }
+        // lbp3 (merge M-R8): their F10 effect capture (drawdiff), only with the Recording page's switch on (lbppc.ini
+        // effect_capture=1, off by default); their F12 bug report, only with the About page's switch on (bug_report=1,
+        // off by default: F12 is Steam's screenshot key). Otherwise both keys stay the game's.
+        if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key == SDLK_F10 &&
+            BbSettings::Get().effect_capture) {
+            Lbp3DrawDiff::RequestCapture();
+            continue;
+        }
+        if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key == SDLK_F12 &&
+            BbSettings::Get().bug_report) {
+            BbBugReport::Request("F12");
             continue;
         }
         switch (event.type) {

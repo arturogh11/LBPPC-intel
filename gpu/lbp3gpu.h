@@ -50,6 +50,10 @@ int lbp3gpu_discord_enabled(void);
  * a trophy key, off without one. */
 int lbp3gpu_trophies_enabled(void);
 int lbp3gpu_player_pad(int player, char *out, uint64_t size);
+/* lbppc (merge M-R8): counts changes of the controller choices (runtime_pad.c re-assigns when it moves); the menu's
+ * save chooser switch (runtime_services.c's SaveDataDialog list; off by default). */
+unsigned lbp3gpu_player_pad_version(void);
+int lbp3gpu_save_chooser(void);
 void lbp3gpu_player_status(int player, const char *text);
 /* Hang watchdog (src/runtime_sampler.c): VideoOut flips completed / submitted by the guest. */
 uint64_t lbp3gpu_flips_done(void);

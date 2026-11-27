@@ -202,8 +202,126 @@ static DWORD WINAPI hang_watchdog(void *arg) {
     }
     return 0;
 }
+/* lbp3 (merge M-R8, diagnostics; LittleBigPlanet 3 PC's LBP3_PROFILE_HOST part of their 1 ms profiler, for their
+ * tools/hostprof.py): LBPPC_PROFILE_HOST_FILE=<file> with LBPPC_PROFILE_THREADS=<word>[,<word>...]: every
+ * LBPPC_PROFILE_HOST_MS (1) ms each thread whose name contains a word is suspended, and when it is in host code its
+ * stack is unwound with the x64 unwind tables and appended to <file>, between LBPPC_PROFILE_HOST_FROM and
+ * LBPPC_PROFILE_HOST_TO seconds after start (default 0..1e9). Records (little endian, their format): u32 tag;
+ * 0xffff0000|slot: 64-byte thread name; 0xfffe0000: u64 exe base; 0xfffd0000: u64 base, u64 size, 64-byte module
+ * name; else tag = slot, u32 ms since start, u32 depth, depth x u64 frames (leaf first). A sample in game code is
+ * counted with depth 1 (its RIP). Off unless both are set. Their guest-stack report and timeline are not taken. */
+#define HOSTPROF_DEPTH 32
+#define HOSTPROF_THREADS 16
+static int unwind_host(const CONTEXT *start, uint64_t *out, int max) {
+    CONTEXT c=*start; int n=0;
+    while (n<max && c.Rip>0x10000) {
+        out[n++]=c.Rip;
+        if (c.Rip>=image_lo && c.Rip<image_hi) break; /* guest code: no unwind data */
+        DWORD64 base=0; PRUNTIME_FUNCTION f=RtlLookupFunctionEntry(c.Rip,&base,NULL);
+        if (!f) { uint64_t ra; if (!read_qword(c.Rsp,&ra)) break; c.Rip=ra; c.Rsp+=8; continue; }
+        void *handler_data=NULL; DWORD64 frame=0;
+        uint64_t rsp=c.Rsp;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER,base,c.Rip,f,&c,&handler_data,&frame,NULL);
+        if (c.Rsp<=rsp) break;
+    }
+    return n;
+}
+static DWORD WINAPI host_profiler(void *arg) {
+    const char *words=arg;
+    DWORD ids[HOSTPROF_THREADS]; HANDLE handles[HOSTPROF_THREADS]; char names[HOSTPROF_THREADS][64]; unsigned nthreads=0;
+    HANDLE timer=CreateWaitableTimerExW(NULL,NULL,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS);
+    const char *path=getenv("LBPPC_PROFILE_HOST_FILE"), *from=getenv("LBPPC_PROFILE_HOST_FROM"),
+               *to=getenv("LBPPC_PROFILE_HOST_TO"), *period=getenv("LBPPC_PROFILE_HOST_MS");
+    FILE *hostf=fopen(path,"wb");
+    if (!hostf) { printf("Runtime: host profile: cannot write %s\n",path); fflush(stdout); return 0; }
+    const double host_from=from ? atof(from) : 0, host_to=to ? atof(to) : 1e9;
+    const long long period_ms=period && atoi(period)>0 ? atoi(period) : 1;
+    { uint32_t tag=0xfffe0000u; uint64_t b=(uint64_t)(uintptr_t)GetModuleHandleA(NULL); fwrite(&tag,4,1,hostf); fwrite(&b,8,1,hostf); }
+    static unsigned char hostbuf[1<<16]; size_t hostn=0; uint32_t named=0; int modules_written=0;
+    const ULONGLONG t0=GetTickCount64(); ULONGLONG last_scan=0, last_write=t0; uint64_t recorded=0;
+    for (;;) {
+        LARGE_INTEGER due={.QuadPart=-10000LL*period_ms};
+        if (timer && SetWaitableTimer(timer,&due,0,NULL,NULL,FALSE)) WaitForSingleObject(timer,INFINITE); else Sleep(1);
+        const ULONGLONG now=GetTickCount64();
+        const double secs=(double)(now-t0)/1000.0;
+        if (secs>=host_to) break;
+        if (now-last_scan>=1000) { /* pick up new threads */
+            last_scan=now;
+            HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
+            THREADENTRY32 te={.dwSize=sizeof(te)};
+            for (BOOL ok=snap!=INVALID_HANDLE_VALUE && Thread32First(snap,&te);ok && nthreads<HOSTPROF_THREADS;ok=Thread32Next(snap,&te)) {
+                if (te.th32OwnerProcessID!=GetCurrentProcessId() || te.th32ThreadID==GetCurrentThreadId()) continue;
+                int known=0;
+                for (unsigned i=0;i<nthreads;++i) known|=ids[i]==te.th32ThreadID;
+                if (known) continue;
+                HANDLE t=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT|THREAD_QUERY_INFORMATION,FALSE,te.th32ThreadID);
+                if (!t) continue;
+                char name[64]="";
+                wchar_t *wname=NULL;
+                if (SUCCEEDED(GetThreadDescription(t,&wname)) && wname) { WideCharToMultiByte(CP_UTF8,0,wname,-1,name,sizeof(name),NULL,NULL); LocalFree(wname); }
+                int match=0;
+                char list[256]; snprintf(list,sizeof(list),"%s",words);
+                for (char *w=strtok(list,",");w && name[0];w=strtok(NULL,",")) match|=strstr(name,w)!=NULL;
+                if (!match) { CloseHandle(t); continue; }
+                ids[nthreads]=te.th32ThreadID; handles[nthreads]=t; snprintf(names[nthreads],64,"%s",name); ++nthreads;
+                printf("Runtime: host profile: thread '%s'\n",name); fflush(stdout);
+            }
+            if (snap!=INVALID_HANDLE_VALUE) CloseHandle(snap);
+        }
+        if (secs<host_from) continue;
+        for (unsigned i=0;i<nthreads;++i) {
+            if (hostn+16+8*HOSTPROF_DEPTH>sizeof(hostbuf)) break;
+            if (SuspendThread(handles[i])==(DWORD)-1) continue;
+            CONTEXT c={.ContextFlags=CONTEXT_FULL};
+            uint64_t st[HOSTPROF_DEPTH]; int d=0;
+            if (GetThreadContext(handles[i],&c)) d=unwind_host(&c,st,HOSTPROF_DEPTH);
+            ResumeThread(handles[i]);
+            if (d>0) {
+                uint32_t hdr[3]={i,(uint32_t)(now-t0),(uint32_t)d};
+                memcpy(hostbuf+hostn,hdr,12); hostn+=12; memcpy(hostbuf+hostn,st,8*(size_t)d); hostn+=8*(size_t)d;
+                ++recorded;
+            }
+        }
+        if (hostn>sizeof(hostbuf)/2 || now-last_write>=5000) { /* every thread resumed: safe to write */
+            last_write=now;
+            for (unsigned i=0;i<nthreads && i<32;++i) if (!(named&(1u<<i))) {
+                uint32_t tag=0xffff0000u|i; fwrite(&tag,4,1,hostf); fwrite(names[i],64,1,hostf); named|=1u<<i;
+            }
+            if (hostn && !modules_written) {
+                modules_written=1;
+                HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,GetCurrentProcessId());
+                MODULEENTRY32W me={.dwSize=sizeof(me)};
+                for (BOOL ok=snap!=INVALID_HANDLE_VALUE && Module32FirstW(snap,&me);ok;ok=Module32NextW(snap,&me)) {
+                    uint32_t tag=0xfffd0000u; uint64_t mb=(uint64_t)(uintptr_t)me.modBaseAddr, ms=me.modBaseSize; char mn[64]={0};
+                    WideCharToMultiByte(CP_UTF8,0,me.szModule,-1,mn,sizeof(mn)-1,NULL,NULL);
+                    fwrite(&tag,4,1,hostf); fwrite(&mb,8,1,hostf); fwrite(&ms,8,1,hostf); fwrite(mn,64,1,hostf);
+                }
+                if (snap!=INVALID_HANDLE_VALUE) CloseHandle(snap);
+            }
+            fwrite(hostbuf,1,hostn,hostf); hostn=0; fflush(hostf);
+        }
+    }
+    for (unsigned i=0;i<nthreads && i<32;++i) if (!(named&(1u<<i))) {
+        uint32_t tag=0xffff0000u|i; fwrite(&tag,4,1,hostf); fwrite(names[i],64,1,hostf);
+    }
+    fwrite(hostbuf,1,hostn,hostf); fclose(hostf);
+    printf("Runtime: host profile done: %llu samples in %s\n",(unsigned long long)recorded,path); fflush(stdout);
+    for (unsigned i=0;i<nthreads;++i) CloseHandle(handles[i]);
+    return 0;
+}
+static void host_profiler_start(void) {
+    const char *path=getenv("LBPPC_PROFILE_HOST_FILE"), *words=getenv("LBPPC_PROFILE_THREADS");
+    if (!path || !*path || !words || !*words) return;
+    static char copy[256];
+    snprintf(copy,sizeof(copy),"%s",words);
+    HANDLE h=CreateThread(NULL,0,host_profiler,copy,0,NULL);
+    if (h) { SetThreadDescription(h,L"lbppc-host-profiler"); SetThreadPriority(h,THREAD_PRIORITY_TIME_CRITICAL); CloseHandle(h); }
+    printf("Runtime: host profile of threads matching '%s' into %s\n",copy,path);
+    fflush(stdout);
+}
 void runtime_sampler_start(const void *image, uint64_t size) {
     image_lo=(uintptr_t)image; image_hi=image_lo+size;
+    host_profiler_start(); /* merge M-R8: off unless LBPPC_PROFILE_HOST_FILE and LBPPC_PROFILE_THREADS */
     const char *env=getenv("LBPPC_SAMPLE");
     const int seconds=env ? atoi(env) : 0;
     if (seconds<=0) return;

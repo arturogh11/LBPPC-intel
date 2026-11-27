@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <mutex>
 #include <string>
 
 namespace BbSettings {
@@ -32,6 +33,8 @@ inline bool IsMlFrameGen(int provider) {
     return provider == FrameGenFsr401 || provider == FrameGenFsr402;
 }
 enum Fsr411Backend : int { Fsr411Vulkan = 0, Fsr411Dx12 = 1 };
+/// lbp3 (merge M-R8): Values::menu_style.
+enum MenuStyle : int { MenuStyleLbppc = 0, MenuStyleLbp3 = 1, MenuStyleCraft = 2, MenuStyleCount };
 
 /// Output resolutions: the upscaler's output and the UI host targets. The 16:9 ones change
 /// live; the ultrawide ones need the startup patch (patches.py ultrawide_writes, run.py).
@@ -200,6 +203,48 @@ struct Values {
     std::atomic<bool> slow_start_30{false};
     /// lbp3 (merge M-R6): the in-game menu's last page (lbppc.ini menu_tab).
     std::atomic<int> menu_tab{0};
+    /// lbp3 (merge M-R8): the menu's look (lbppc.ini menu_style): MenuStyleLbppc (LBPPC's, the default),
+    /// MenuStyleLbp3 (LittleBigPlanet 3 PC's: Inter, Tabler icons, dark with orange, lbp3_ui_style.h),
+    /// MenuStyleCraft (their craft colours on the same fonts). Live.
+    std::atomic<int> menu_style{0};
+    /// lbp3 (merge M-R8; their overlay_*): the counter's corner (0 top left, 1 top right, 2 bottom left, 3 bottom
+    /// right), text size and background opacity in percent, layout (0 one line, 1 one item per line). The defaults are
+    /// LBPPC's counter as it was: top right, 100 %, 50 %, one item per line. lbppc.ini overlay_corner, overlay_scale,
+    /// overlay_opacity, overlay_layout (their names and meanings, so an imported lbp3.ini line means the same).
+    std::atomic<int> overlay_corner{1}, overlay_scale{100}, overlay_opacity{50}, overlay_layout{1};
+    /// lbp3 (merge M-R8): Discord status from the game (src/runtime_discord.c; their "discord" switch). LBPPC default
+    /// off, as LBPPC_DISCORD_IN_GAME (which turns it on for a session too). lbppc.ini discord_in_game; live.
+    std::atomic<bool> discord_in_game{false};
+    /// lbp3 (merge M-R8; their Controllers tab, src/runtime_pad.c): controllers keep working while the window is in
+    /// the background (LBPPC's behaviour: on), the motion sensors' sensitivity (1 = as read), the player the keyboard
+    /// and mouse drive (1 = player 1, LBPPC's; 0 none; 2-4 a local player of LBPPC_LOCAL_PLAYERS), and each player's
+    /// controller ("auto" = LBPPC's assignment, "none", or "GUID|name|k": the k-th connected pad with that GUID).
+    /// lbppc.ini pad_background, gyro_sensitivity, keyboard_player, player1_pad .. player4_pad.
+    std::atomic<bool> pad_background{true};
+    std::atomic<float> gyro_sensitivity{1.0f};
+    std::atomic<int> keyboard_player{1};
+    mutable std::mutex players_mutex;
+    std::string player_pad[4]{"auto", "auto", "auto", "auto"};
+    std::atomic<unsigned> player_pad_version{0}; ///< counts player_pad changes
+    /// lbp3 (merge M-R8; their recording of frame generation): generated frames go into a video recording too
+    /// (lbp3_record.h; the window-size picture then). lbppc.ini record_generated, off by default.
+    std::atomic<bool> record_generated{false};
+    /// lbp3 (merge M-R8): F10 effect capture (their drawdiff tool, lbp3_drawdiff.h): off by default; on, F10 writes
+    /// the next presents' draw lists, timings and small pictures under <user>/captures. lbppc.ini effect_capture.
+    std::atomic<bool> effect_capture{false};
+    /// lbp3 (merge M-R8): F12 bug report (bbport_bug_report.h; the About page's button works either way): off by
+    /// default (F12 is Steam's screenshot key); it only writes a local file the player chooses to send; report_picture: the report has a picture of the game only when this is on (off by
+    /// default). lbppc.ini bug_report, report_picture.
+    std::atomic<bool> bug_report{false};
+    std::atomic<bool> report_picture{false};
+    /// lbp3 (merge M-R8; their Display tab): the monitor (index in the list lbp3_display.h publishes, primary first)
+    /// and exclusive fullscreen mode (0 x 0 = the desktop mode; refresh in millihertz) the menu chose, applied with
+    /// display_request by the window thread. Not written to lbppc.ini, as display_mode.
+    std::atomic<int> monitor{-1}; ///< -1: where the window is
+    std::atomic<int> fullscreen_width{0}, fullscreen_height{0}, fullscreen_refresh_mhz{0};
+    /// lbp3 (merge M-R8): the save-list chooser with pictures (their SaveDataDialog list): off by default (LBPPC's
+    /// save dialog answers at once, as before). lbppc.ini save_chooser; LBPPC_SAVE_CHOOSER=1 for a session.
+    std::atomic<bool> save_chooser{false};
     /// lbp3 (merge M-R6; their Display tab): the window, changed live by the menu, applied by the window thread
     /// (window.cpp). DisplayMode as their Lbp3Graphics: 0 windowed, 1 borderless, 2 exclusive fullscreen; windowed size
     /// in pixels (0: as opened). Not written to lbppc.ini: the launcher's Display and Resolution choose the start.

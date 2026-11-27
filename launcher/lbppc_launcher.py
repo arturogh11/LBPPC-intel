@@ -2249,7 +2249,8 @@ class Launcher(tk.Tk):
             return
         # The game's own status (src/runtime_discord.c, from LittleBigPlanet 3 PC: where the player is) replaces this
         # one when it is switched on for a test; two would fight over the profile.
-        if os.environ.get('LBPPC_DISCORD_IN_GAME') == '1':
+        # The in-game menu's Discord row (lbppc.ini discord_in_game, merge M-R8) does the same.
+        if os.environ.get('LBPPC_DISCORD_IN_GAME') == '1' or ini_values().get('discord_in_game') == '1':
             return
         presence = discord_presence.Presence(app_id)
 

@@ -123,7 +123,7 @@ bool RecordPass::Allocate(u32 w, u32 h) {
 }
 
 void RecordPass::Capture(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D size, bool srgb_view,
-                         double seconds) {
+                         double seconds, vk::ImageLayout layout) {
     if (!Lbp3Record::Active()) {
         if (width && Lbp3Record::Idle()) {
             Release(); // 8 x 12 MB at 4K: only while recording
@@ -183,7 +183,7 @@ void RecordPass::Capture(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Exten
                                     .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
                                     .dstAccessMask = vk::AccessFlagBits2::eShaderRead};
     cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &before});
-    const vk::DescriptorImageInfo image{.imageView = view, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal};
+    const vk::DescriptorImageInfo image{.imageView = view, .imageLayout = layout};
     const vk::DescriptorBufferInfo buffer{.buffer = buffers[slot].buffer, .offset = 0, .range = VK_WHOLE_SIZE};
     const std::array writes{
         vk::WriteDescriptorSet{.dstBinding = 0,

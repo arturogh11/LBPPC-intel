@@ -133,6 +133,59 @@ static void use_gamepad(SDL_Gamepad *g) {
 static int local_player_owns(SDL_Gamepad *g);
 static void local_player_forget(SDL_Gamepad *g);
 static void local_players_update(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1);
+
+/* ---- The in-game menu's Players page (merge M-R8; LittleBigPlanet 3 PC's F66 settings, gpu/lbp3gpu.h) ----
+ * Each player's controller: "auto" (LBPPC's assignment above and below, the default), "none", or "GUID|name|k": the
+ * k-th connected controller with that GUID (identical pads share one). A chosen controller is that player's only:
+ * nobody else follows or takes it. The keyboard and mouse belong to one player (keyboard_player, 1 by default; 0
+ * nobody). Background input off: controllers give neutral input while the game's window is not focused. Called
+ * under `lock`. */
+static char pad_choice[4][96];
+static void pad_choices_update(void) {
+    static unsigned seen=~0u;
+    const unsigned version=lbp3gpu_player_pad_version();
+    if (version==seen) return;
+    seen=version;
+    for (int p=0;p<4;++p) if (!lbp3gpu_player_pad(p,pad_choice[p],sizeof(pad_choice[p]))) strcpy(pad_choice[p],"auto");
+}
+static int pad_choice_fixed(int player) { return strcmp(pad_choice[player],"auto")!=0; }
+/* The opened controller player `player` chose (NULL: "none", or the chosen one is not connected). */
+static SDL_Gamepad *pad_chosen(int player) {
+    const char *choice=pad_choice[player], *bar=strchr(choice,'|');
+    if (!bar) return NULL; /* "none" */
+    const char *bar2=strchr(bar+1,'|');
+    const int nth=bar2 ? atoi(bar2+1) : 0;
+    char guid[64];
+    const size_t len=(size_t)(bar-choice)<sizeof(guid)-1 ? (size_t)(bar-choice) : sizeof(guid)-1;
+    memcpy(guid,choice,len); guid[len]=0;
+    int seen_same=0;
+    int count=0;
+    SDL_JoystickID *ids=SDL_GetGamepads(&count); /* SDL's order, as the menu numbered them */
+    SDL_Gamepad *found=NULL;
+    for (int i=0;ids && i<count && !found;++i) {
+        char other[64];
+        SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]),other,sizeof(other));
+        if (strcmp(other,guid)) continue;
+        if (seen_same++!=nth) continue;
+        for (int j=0;j<pad_count;++j) if (SDL_GetGamepadID(pads[j])==ids[i]) found=pads[j];
+    }
+    SDL_free(ids);
+    return found;
+}
+/* `g` is chosen by a player other than `player`. */
+static int pad_reserved(SDL_Gamepad *g, int player) {
+    for (int p=0;p<4;++p) if (p!=player && pad_choice_fixed(p) && g && pad_chosen(p)==g) return 1;
+    return 0;
+}
+static int keyboard_player(void) { const int k=lbp3gpu_keyboard_player(); return k<0 || k>4 ? 1 : k; }
+static int background_blocked(void) {
+    return !lbp3gpu_pad_background() && SDL_WasInit(SDL_INIT_VIDEO) && SDL_GetKeyboardFocus()==NULL;
+}
+static void scale_gyro(float gyro[3]) {
+    const float sensitivity=lbp3gpu_gyro_sensitivity();
+    if (sensitivity!=1.0f) for (int i=0;i<3;++i) gyro[i]*=sensitivity;
+}
+
 static SDL_Gamepad *current_gamepad(void) {
     if (!sdl_ready) sdl_ready = SDL_WasInit(SDL_INIT_GAMEPAD) ? 1 : SDL_InitSubSystem(SDL_INIT_GAMEPAD) ? 1 : -1;
     if (sdl_ready<0) return NULL;
@@ -159,10 +212,24 @@ static SDL_Gamepad *current_gamepad(void) {
     /* Follow the one in use, while the current one is idle (a pad mirrored onto a virtual one, as DS4Windows does,
      * presses both at once: switching then would flip between them every read). */
     /* Local players' controllers are theirs (LBPPC_LOCAL_PLAYERS): player 1 never follows or takes one. */
-    if (!gamepad || !pad_in_use(gamepad))
-        for (int i=0;i<pad_count;++i)
-            if (pads[i]!=gamepad && !local_player_owns(pads[i]) && pad_in_use(pads[i])) { use_gamepad(pads[i]); break; }
-    for (int i=0;!gamepad && i<pad_count;++i) if (!local_player_owns(pads[i])) use_gamepad(pads[i]);
+    pad_choices_update(); /* merge M-R8: the Players page's controller choice */
+    if (pad_choice_fixed(0)) {
+        SDL_Gamepad *chosen=pad_chosen(0);
+        if (chosen!=gamepad) {
+            if (chosen) use_gamepad(chosen);
+            else gamepad=NULL;
+        }
+    } else {
+        if (gamepad && pad_reserved(gamepad,0)) gamepad=NULL; /* another player chose it */
+        if (!gamepad || !pad_in_use(gamepad))
+            for (int i=0;i<pad_count;++i)
+                if (pads[i]!=gamepad && !local_player_owns(pads[i]) && !pad_reserved(pads[i],0) && pad_in_use(pads[i])) {
+                    use_gamepad(pads[i]);
+                    break;
+                }
+        for (int i=0;!gamepad && i<pad_count;++i)
+            if (!local_player_owns(pads[i]) && !pad_reserved(pads[i],0)) use_gamepad(pads[i]);
+    }
     local_players_update(pads,pad_count,gamepad);
     return gamepad;
 }
@@ -471,24 +538,39 @@ static void local_player_forget(SDL_Gamepad *g) {
     for (int p=1;p<MAX_PLAYERS;++p) if (local[p].pad==g) local[p].pad=NULL;
 }
 /* Gives each local player without a controller the next one player 1 does not have; logs them in and out. */
+static void local_player_take(LocalPlayer *lp, int p, SDL_Gamepad *g) {
+    lp->pad=g;
+    ++lp->connected_count;
+    lp->motion_sensors=sensors_wanted(lp->pad);
+    motion_reset(&lp->motion);
+    if (lp->light_set) SDL_SetGamepadLED(lp->pad,lp->light[0],lp->light[1],lp->light[2]);
+    printf("Runtime: player %d controller: %s\n",p+1,SDL_GetGamepadName(lp->pad));
+    fflush(stdout);
+}
 static void local_players_update(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1) {
     const int players=local_players();
     for (int p=1;p<players;++p) {
         LocalPlayer *lp=&local[p];
-        for (int i=0;!lp->pad && i<count;++i) {
-            if (all[i]==p1 || local_player_owns(all[i])) continue;
-            lp->pad=all[i];
-            ++lp->connected_count;
-            lp->motion_sensors=sensors_wanted(lp->pad);
-            motion_reset(&lp->motion);
-            if (lp->light_set) SDL_SetGamepadLED(lp->pad,lp->light[0],lp->light[1],lp->light[2]);
-            printf("Runtime: player %d controller: %s\n",p+1,SDL_GetGamepadName(lp->pad));
-            fflush(stdout);
+        if (pad_choice_fixed(p)) { /* merge M-R8: the Players page chose this player's controller (or none) */
+            SDL_Gamepad *chosen=pad_chosen(p);
+            if (chosen==p1) chosen=NULL;
+            if (chosen!=lp->pad) {
+                lp->pad=NULL;
+                if (chosen) local_player_take(lp,p,chosen);
+            }
+        } else {
+            if (lp->pad && pad_reserved(lp->pad,p)) lp->pad=NULL;
+            for (int i=0;!lp->pad && i<count;++i) {
+                if (all[i]==p1 || local_player_owns(all[i]) || pad_reserved(all[i],p)) continue;
+                local_player_take(lp,p,all[i]);
+            }
         }
-        if (!!lp->pad!=lp->logged_in) {
-            lp->logged_in=!!lp->pad;
+        /* merge M-R8: a player with the keyboard (keyboard_player) is logged in without a controller too. */
+        const int present=lp->pad!=NULL || keyboard_player()==p+1;
+        if (present!=lp->logged_in) {
+            lp->logged_in=present;
             runtime_user_login(p+1,lp->logged_in);
-            if (!lp->pad) { printf("Runtime: player %d controller gone\n",p+1); fflush(stdout); }
+            if (!present) { printf("Runtime: player %d controller gone\n",p+1); fflush(stdout); }
         }
     }
 }
@@ -759,13 +841,17 @@ static void sample_host(PadData *d) {
      * millisecond or two before): SDL locks its joysticks for this itself. */
     if (g) SDL_UpdateGamepads();
     if (!sampling_for_dialog && bbgpu_overlay_captures_input()) return; /* settings menu open: neutral input */
+    if (!sampling_for_dialog && background_blocked()) return; /* merge M-R8: background input off, not focused */
     const InputConfig *cfg=active_config();
     BbMouseInput mouse; bbgpu_mouse_take(&mouse); /* MOU-008: drains dx/dy; buttons/wheel persist */
+    /* merge M-R8: the keyboard and mouse are another player's (or nobody's): player 1 reads its controller only. */
+    const int p1_keyboard=keyboard_player()==1;
+    if (!p1_keyboard) { mouse.captured=0; mouse.buttons=0; mouse.wheel=0; }
     static HostState host; /* ~1 KB with the held-combo list: kept off the game thread's stack */
     /* Mouse as the touchpad: its left and middle buttons and wheel are the touchpad's, not their bindings'. */
     const int touch_mouse=mouse.captured && cfg->mouse.stick==3;
     /* For the text dialog only controllers count: the keyboard is typing (Space is often Cross), Enter/Esc end it. */
-    host=(HostState){SDL_WasInit(SDL_INIT_VIDEO) && !sampling_for_dialog ? SDL_GetKeyboardState(NULL) : NULL, g,
+    host=(HostState){SDL_WasInit(SDL_INIT_VIDEO) && !sampling_for_dialog && p1_keyboard ? SDL_GetKeyboardState(NULL) : NULL, g,
         mouse.captured && !sampling_for_dialog ? mouse.buttons & (touch_mouse ? ~(SDL_BUTTON_LMASK|SDL_BUTTON_MMASK) : ~0u) : 0,
         mouse.captured && !touch_mouse && !sampling_for_dialog ? mouse.wheel : 0, 0, 0, {0}, 0};
     /* The free camera (runtime_lbp3_60fps.c, LBP3_FREECAM) holds the keyboard (bit 1) and the controller (bit 2): the
@@ -841,8 +927,10 @@ static void sample_host(PadData *d) {
     motion_last_us=d->timestamp;
     if (g && motion_sensors) {
         float accel[3], gyro[3];
-        if (SDL_GetGamepadSensorData(g,SDL_SENSOR_ACCEL,accel,3) && SDL_GetGamepadSensorData(g,SDL_SENSOR_GYRO,gyro,3))
+        if (SDL_GetGamepadSensorData(g,SDL_SENSOR_ACCEL,accel,3) && SDL_GetGamepadSensorData(g,SDL_SENSOR_GYRO,gyro,3)) {
+            scale_gyro(gyro); /* merge M-R8: the Players page's motion sensitivity (1 = as read) */
             motion_sensor_sample(&motion,accel,gyro,dt);
+        }
     }
     const float roll=(axis_output_value(&host,cfg,OUT_TILT_RIGHT,1)-axis_output_value(&host,cfg,OUT_TILT_LEFT,1))/127.0f
                      +injected_tilt[0];
@@ -1060,14 +1148,17 @@ static void sample_local(PadData *d, LocalPlayer *lp) {
     d->acceleration[1]=1.0f;
     d->timestamp=now_us();
     current_gamepad(); /* controllers that came or went */
-    d->connected=lp->pad!=NULL;
-    d->connected_count=lp->connected_count;
-    if (!lp->pad) return;
-    SDL_UpdateGamepads();
+    /* merge M-R8: the player the Players page gave the keyboard reads it (with or without a controller). */
+    const int keyboard=keyboard_player()==(int)(lp-local)+1;
+    d->connected=lp->pad!=NULL || keyboard;
+    d->connected_count=lp->connected_count ? lp->connected_count : keyboard ? 1 : 0;
+    if (!lp->pad && !keyboard) return;
+    if (lp->pad) SDL_UpdateGamepads();
     if (bbgpu_overlay_captures_input()) { lp->hold_after_capture=1; return; }
+    if (background_blocked()) return; /* merge M-R8: background input off, not focused */
     const InputConfig *cfg=active_config();
     static HostState host; /* under `lock`, as sample_host's */
-    host=(HostState){NULL,lp->pad,0,0,0,0,{0},0};
+    host=(HostState){keyboard && SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetKeyboardState(NULL) : NULL,lp->pad,0,0,0,0,{0},0};
     host.back_combo=back_combo_wanted(lp->pad,cfg);
     host.back_down=host.back_combo && SDL_GetGamepadButton(lp->pad,SDL_GAMEPAD_BUTTON_BACK);
     find_held_combos(&host,cfg);
@@ -1076,10 +1167,12 @@ static void sample_local(PadData *d, LocalPlayer *lp) {
     finish_controls(d,&host,cfg,lp->pad,&lp->sticks,lx,ly,rx,ry);
     const float dt=lp->motion_last_us ? (float)(d->timestamp-lp->motion_last_us)*1e-6f : 0.0f;
     lp->motion_last_us=d->timestamp;
-    if (lp->motion_sensors) {
+    if (lp->pad && lp->motion_sensors) {
         float accel[3], gyro[3];
-        if (SDL_GetGamepadSensorData(lp->pad,SDL_SENSOR_ACCEL,accel,3) && SDL_GetGamepadSensorData(lp->pad,SDL_SENSOR_GYRO,gyro,3))
+        if (SDL_GetGamepadSensorData(lp->pad,SDL_SENSOR_ACCEL,accel,3) && SDL_GetGamepadSensorData(lp->pad,SDL_SENSOR_GYRO,gyro,3)) {
+            scale_gyro(gyro); /* merge M-R8 */
             motion_sensor_sample(&lp->motion,accel,gyro,dt);
+        }
     }
     const float roll=(axis_output_value(&host,cfg,OUT_TILT_RIGHT,1)-axis_output_value(&host,cfg,OUT_TILT_LEFT,1))/127.0f;
     const float pitch=(axis_output_value(&host,cfg,OUT_TILT_BACK,1)-axis_output_value(&host,cfg,OUT_TILT_FORWARD,1))/127.0f;
@@ -1190,7 +1283,7 @@ static void record_pad_read(const PadData *d, int p, SDL_Gamepad *g, int logged_
     for (int i=0;i<r.touch_count;++i) { r.touch_x[i]=d->touches[i].x; r.touch_y[i]=d->touches[i].y; r.touch_id[i]=d->touches[i].id; }
     for (int i=0;i<3;++i) { r.accel[i]=d->acceleration[i]; r.gyro[i]=d->angular_velocity[i]; }
     for (int i=0;i<4;++i) r.orientation[i]=d->orientation[i];
-    r.keyboard=p==0;
+    r.keyboard=keyboard_player()==p+1; /* merge M-R8: the Players page's keyboard player (1 by default) */
     r.freecam=runtime_freecam_capture;
     r.menu=bbgpu_overlay_captures_input();
     if (g) {

@@ -295,6 +295,11 @@ target_compile_definitions(bbgpu PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES
     BB_FONT_PATH="${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf")
 set_source_files_properties(shim/bbport_overlay.cpp PROPERTIES
     OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf)
+# lbp3 (merge M-R8): LittleBigPlanet 3 PC's menu look (lbp3_ui_style.cpp: Inter, Tabler Icons, Fredoka, Patrick Hand,
+# SIL OFL 1.1 / MIT, third_party/fonts), the menu's "Look" choice; LBPPC's look stays the default.
+target_compile_definitions(bbgpu PRIVATE LBP3_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts")
+set_source_files_properties(shim/lbp3_ui_style.cpp PROPERTIES OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/Inter-Regular.ttf;${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/tabler-icons.ttf")
 target_include_directories(bbgpu PRIVATE shim shadps4 ${SHADER_INCLUDE} third_party/gcn/include third_party/half/include)
 target_compile_definitions(bbgpu PRIVATE BOOST_ASIO_STANDALONE NDEBUG)
 target_compile_options(bbgpu PRIVATE -Wno-deprecated-declarations -Wno-missing-field-initializers)
@@ -521,6 +526,22 @@ add_executable(settings-union-test EXCLUDE_FROM_ALL ../tests/test_settings_union
     shim/bbport_settings.cpp shim/lbp3_menu_options.cpp)
 target_include_directories(settings-union-test PRIVATE shim)
 target_compile_options(settings-union-test PRIVATE -UNDEBUG)
+
+# lbp3 (merge M-R8): their tests/test_perf_overlay.cpp and test_graphics_settings.cpp adapted to the merged settings,
+# and the in-game bug report's zip: ninja perf-overlay-test graphics-settings-test bug-report-test.
+add_executable(perf-overlay-test EXCLUDE_FROM_ALL ../tests/test_perf_overlay.cpp
+    shim/bbport_settings.cpp shim/lbp3_menu_options.cpp)
+target_include_directories(perf-overlay-test PRIVATE shim)
+target_compile_options(perf-overlay-test PRIVATE -UNDEBUG)
+add_executable(graphics-settings-test EXCLUDE_FROM_ALL ../tests/test_graphics_settings.cpp
+    shim/bbport_settings.cpp shim/lbp3_menu_options.cpp shim/lbp3_display.cpp)
+target_include_directories(graphics-settings-test PRIVATE shim)
+target_compile_options(graphics-settings-test PRIVATE -UNDEBUG)
+add_executable(bug-report-test EXCLUDE_FROM_ALL ../tests/test_bug_report.cpp shim/bbport_bug_report.cpp
+    shim/bbport_settings.cpp shim/lbp3_menu_options.cpp)
+target_include_directories(bug-report-test PRIVATE shim ..)
+target_compile_options(bug-report-test PRIVATE -UNDEBUG)
+target_link_libraries(bug-report-test PRIVATE miniz::miniz PkgConfig::SDL3)
 
 # lbp3 (merge M-R7): the menu's Button mapping on input.ini, checked with the runtime's parser: ninja input-map-test.
 add_executable(input-map-test EXCLUDE_FROM_ALL ../tests/test_input_map.cpp shim/bbport_input_map.cpp

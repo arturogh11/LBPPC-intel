@@ -15,6 +15,9 @@
 #include "bbport_overlay.h"
 #include "bbport_settings.h"
 #include "lbp3_record.h" // lbp3 (merge M-R7): video recording
+#include "bbport_bug_report.h" // lbp3 (merge M-R8): the bug report's picture (opt-in)
+#include "lbp3_drawdiff.h"     // lbp3 (merge M-R8): F10 effect capture pictures
+#include "miniz.h"
 #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
 #include "common/thread.h"
 #include "video_core/renderer_vulkan/vk_low_latency.h"
@@ -37,6 +40,7 @@
 #include <string_view>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -485,6 +489,72 @@ static void DumpRaw(const Instance& instance, Scheduler& scheduler, vk::CommandB
     });
 }
 
+// lbp3 (merge M-R8; their DumpCapturePng, F75 / PT4-REPORT): the presented image as a PNG, scaled down to at most
+// `max_width` pixels wide (by at least `min_factor`), encoded on a worker thread; `done` is called with whether the
+// file was written. Their effect capture (present_NN_<kind>.png in the capture folder) and the bug report's picture
+// (only when the player turned report_picture on) use it.
+static void DumpCapturePng(const Instance& instance, Scheduler& scheduler, vk::CommandBuffer cmdbuf,
+                           vk::Image image, vk::ImageLayout layout, u32 w, u32 h, bool bgr, std::string path,
+                           u32 max_width = 960, u32 min_factor = 2, std::function<void(bool)> done = {}) {
+    const VkBufferCreateInfo buffer_ci{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                       .size = VkDeviceSize(w) * h * 4,
+                                       .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+    const VmaAllocationCreateInfo alloc_ci{
+        .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST};
+    VkBuffer buffer{};
+    VmaAllocation allocation{};
+    VmaAllocationInfo info{};
+    if (vmaCreateBuffer(instance.GetAllocator(), &buffer_ci, &alloc_ci, &buffer, &allocation, &info) != VK_SUCCESS) {
+        if (done) {
+            done(false);
+        }
+        return;
+    }
+    cmdbuf.copyImageToBuffer(image, layout, buffer,
+                             vk::BufferImageCopy{.imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                                                 .imageExtent = {w, h, 1}});
+    scheduler.DeferPriorityOperation([allocator = instance.GetAllocator(), buffer, allocation, info, w, h, bgr,
+                                      path = std::move(path), max_width, min_factor, done = std::move(done)] {
+        vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
+        const u32 k = std::max(min_factor, (w + max_width - 1) / max_width);
+        const u32 ow = w / k, oh = h / k;
+        std::vector<u8> rgb(size_t(ow) * oh * 3);
+        const u8* src = static_cast<const u8*>(info.pMappedData);
+        for (u32 y = 0; y < oh; ++y) {
+            for (u32 x = 0; x < ow; ++x) {
+                u8* d = &rgb[(size_t(y) * ow + x) * 3];
+                for (int c = 0; c < 3; ++c) {
+                    const int sc = bgr ? 2 - c : c;
+                    u32 sum = 0;
+                    for (u32 yy = 0; yy < k; ++yy) {
+                        const u8* row = src + (size_t(k * y + yy) * w + size_t(k) * x) * 4;
+                        for (u32 xx = 0; xx < k; ++xx) {
+                            sum += row[xx * 4 + sc];
+                        }
+                    }
+                    d[c] = u8((sum + k * k / 2) / (k * k));
+                }
+            }
+        }
+        vmaDestroyBuffer(allocator, buffer, allocation);
+        std::thread([rgb = std::move(rgb), ow, oh, path, done] {
+            size_t len = 0;
+            void* png = tdefl_write_image_to_png_file_in_memory_ex(rgb.data(), int(ow), int(oh), 3, &len,
+                                                                   done ? 6 : 9, MZ_FALSE);
+            bool written = false;
+            if (png) {
+                std::ofstream f(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary);
+                written = bool(f.write(static_cast<const char*>(png), std::streamsize(len)));
+                mz_free(png);
+            }
+            if (done) {
+                done(written);
+            }
+        }).detach();
+    });
+}
+
 Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& attribute,
                                VAddr cpu_address) {
     // bbport: BB_FRAME_DUMP_TRIGGER=<file>: when the file exists it is removed and this frame's
@@ -595,9 +665,16 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // lbp3 (merge M-R7): video recording (lbp3_record.h; off unless lbppc.ini recording=1 and F9): the game image at
     // the recording size, independent of the window. LBPPC's generated frames (frame generation) are not recorded:
     // a video of a frame-generation session has the game's own frames.
-    {
-        const double record_now = Lbp3Record::Now();
-        record_last_prepare = record_now;
+    // merge M-R8: lbppc.ini record_generated=1 (off by default; their recording has frame generation's frames): with
+    // frame generation on, the presented pictures (window size) are recorded instead, generated ones first, after
+    // generation below.
+    const double record_now = Lbp3Record::Now();
+    const double record_interval =
+        record_last_prepare > 0.0 ? std::min(record_now - record_last_prepare, 0.1) : 0.0;
+    record_last_prepare = record_now;
+    const bool record_after_generation = Lbp3Record::Active() && BbSettings::Get().record_generated &&
+                                         frame_generator->Wanted() && !frame->is_hdr;
+    if (!record_after_generation) {
         const bool record_srgb =
             view_info.format == vk::Format::eR8G8B8A8Srgb || view_info.format == vk::Format::eB8G8R8A8Srgb;
         record_pass.Capture(cmdbuf, image_view, image_size, record_srgb, record_now);
@@ -702,6 +779,18 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // Flush frame creation commands.
     const u64 draw_ready_tick = draw_scheduler.CurrentTick();
     const auto detached = frame_generator->CompletionTicket();
+    if (record_after_generation) { // merge M-R8 (see above): in the order they are shown
+        constexpr bool srgb = FrameGenerator::ColorFormat == vk::Format::eR8G8B8A8Srgb ||
+                              FrameGenerator::ColorFormat == vk::Format::eB8G8R8A8Srgb;
+        const vk::Extent2D size{frame->width, frame->height};
+        // Generated frames finished on another queue (a detached ticket) are not in this command buffer's order.
+        const u32 generated = detached.semaphore ? 0 : frame->generated_count;
+        for (u32 i = 0; i < generated; ++i) {
+            const double at = record_now - record_interval * double(generated - i) / double(generated + 1);
+            record_pass.Capture(cmdbuf, frame->generated[i].view, size, srgb, at, vk::ImageLayout::eGeneral);
+        }
+        record_pass.Capture(cmdbuf, frame->image_view, size, srgb, record_now, vk::ImageLayout::eGeneral);
+    }
     frame->detached_output = bool(detached.semaphore);
     frame->ready_semaphore = detached.semaphore ? detached.semaphore : draw_scheduler.GetWorkSemaphore()->Handle();
     frame->ready_tick = detached.semaphore ? detached.tick : draw_ready_tick;
@@ -1244,6 +1333,29 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last) {
                                                       extent.height)
                              : MakeImageBlitFit(frame->width, frame->height, extent.width, extent.height),
                          vk::Filter::eLinear);
+        // lbp3 (merge M-R8): their effect capture's pictures (F10, off by default) and the bug report's picture (only
+        // with report_picture on): the game frame as shown, without the menu, before the overlay draws.
+        if (last && image == frame->image && !frame->is_hdr) {
+            constexpr vk::Format format = FrameGenerator::ColorFormat;
+            const bool bgr = format == vk::Format::eB8G8R8A8Srgb || format == vk::Format::eB8G8R8A8Unorm;
+            const bool rgba = format == vk::Format::eR8G8B8A8Srgb || format == vk::Format::eR8G8B8A8Unorm;
+            if (frame->drawdiff_index >= 0 && (bgr || rgba)) {
+                char name[64];
+                std::snprintf(name, sizeof(name), "/present_%02d_%c.png", frame->drawdiff_index,
+                              frame->lbp3_kind ? char(frame->lbp3_kind) : '-');
+                DumpCapturePng(instance, scheduler, cmdbuf, image, vk::ImageLayout::eTransferSrcOptimal,
+                               frame->width, frame->height, bgr, Lbp3DrawDiff::CaptureDir() + name);
+            }
+            if (std::string shot = BbBugReport::TakePictureRequest(); !shot.empty()) {
+                if (bgr || rgba) {
+                    DumpCapturePng(instance, scheduler, cmdbuf, image, vk::ImageLayout::eTransferSrcOptimal,
+                                   frame->width, frame->height, bgr, std::move(shot), 1920, 1,
+                                   [](bool ok) { BbBugReport::PictureWritten(ok); });
+                } else {
+                    BbBugReport::PictureWritten(false);
+                }
+            }
+        }
         // bbport: the settings menu / FPS counter over the frame, at display resolution.
         BbOverlay::NotePresent();
         Lbp3FrameRate::NotePresent(); // lbp3 F119 (merge S2): presents per second for the frame rate status

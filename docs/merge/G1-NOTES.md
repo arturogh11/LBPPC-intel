@@ -696,3 +696,41 @@ Progress log (newest last):
 | WSL / AppImage | done (runtime-test posix_mutexes open, older than the merge) |
 | R1 | holds on 2 of 3 runs (36.3 / 11.3 and 35.7 / 10.7); the first 37.2 / 14.6 |
 | Not brought over (theirs) | their overlay look (ui_style, fonts, icons), overlay corner / size / opacity / one-line layout options, their bug report (F12, zip) and its input log, the save-list chooser with pictures (lbp3gpu_choice_begin stays inert), drawdiff capture (F10), their per-player controller choice (player_pad "GUID|name", keyboard player choice) and pad_background / gyro sensitivity settings (our runtime_pad.c has its own assignment), their Discord on/off menu row (Discord in-game stays env-only), display monitor / exclusive-mode list, generated (FG) frames in recordings, their test_graphics_settings / test_perf_overlay as such |
+
+## M-R8 (2026-11-27): the rest of theirs, the 60 fps cost
+
+Worker M-R8, branch `merge-lbp3pc-b4` from `0f630f8`. Local commits only. Our menu stays the base.
+
+Progress log (newest last):
+- `5760ee5` (theirs, verbatim): lbp3_ui_style.*, lbp3_display.*, lbp3_drawdiff.cpp, fonts (Inter, Fredoka, Patrick Hand
+  OFL; Tabler Icons MIT) with licences.
+- Step 1 (ours, code; build 0 errors, no new warnings): items 1-10 of the M-R8 list.
+  1 Look: Counter page "Menu look" = lbppc.ini `menu_style` 0 LBPPC (default) / 1 their dark / 2 their craft colours;
+    live (UpdateStyle re-applies the style at the current scale; their Inter + Tabler font pushed for the frame; tab
+    icons with `###key` ids). Their own page layout (sidebar, stickers) is not taken: our pages in their look.
+  2 Counter: `overlay_corner` (1), `overlay_scale` (100), `overlay_opacity` (50), `overlay_layout` (their meaning:
+    0 one line, 1 per item; default 1 = ours). One line leaves the graph out.
+  3 F12 report: `gpu/shim/bbport_bug_report.*` (ours, after theirs): F12 only with `bug_report=1` (off: Steam's key),
+    About page button always; ONE zip `<data>/out/reports/LBPPC-ingame-*.zip` (report.txt: version, place, frame
+    stats, controllers; lbppc.ini with secret-looking keys "(left out)"; inputs.csv last 30 s); picture.png only with
+    `report_picture=1` (off); launcher.json never read; no logs (launcher's Make a report adds them scrubbed); no
+    upload. Input log fed by `lbp3_record_pad` when bug_report is on.
+  4 Save list: runtime_services.c SaveDataDialog list (their code) when `save_chooser=1` / `LBPPC_SAVE_CHOOSER=1`
+    (off: as before); overlay ChoiceBox (their look, keys: arrows / D-pad, Enter / Cross, Esc / Circle);
+    runtime_extra.c GetResult asks `runtime_save_dialog_result` first. NOT launched yet (needs a save dialog in a run).
+  5 F10: their drawdiff, only with `effect_capture=1` (Recording page; off); output `<user>/captures/drawdiff_*`;
+    driver.cpp NotePresent, presenter DumpCapturePng (their code). Picture data: never opened.
+  6 Players: per-player controller ("auto" = ours, "none", "GUID|name|k"), keyboard player (1), background input (on =
+    ours: off gives neutral input while unfocused), motion sensitivity (1.00): runtime_pad.c via lbp3gpu_*.
+  7 Discord row (About page, `discord_in_game`, off): runtime_discord.c on with it or LBPPC_DISCORD_IN_GAME=1; the
+    launcher skips its own status when the ini line is 1.
+  8 Display page: Monitor + Exclusive mode lists (window.cpp PublishDisplays every 2 s, their ApplyDisplay rules);
+    live only, not saved (as display_mode).
+  9 `record_generated` (off): with FG on, presented + generated frames recorded (window size), in show order; skipped
+    when the FG output is detached (other queue).
+  10 tests/test_perf_overlay.cpp, test_graphics_settings.cpp (adapted: their Lbp3Settings/Lbp3Graphics/PerfStats
+    parts have no counterpart; overlay keys, display list, unknown-key rule instead), test_bug_report.cpp (zip
+    content, secrets absent, no picture by default). C++ tests: 37 of 39 targets pass (fsr-driver-test harness needs
+    fixture args, shared-graphics-overlay-test known). pad-test hangs on Windows at HEAD too (WSL is its platform).
+  Profiler (for item 11): runtime_sampler.c `LBPPC_PROFILE_HOST_FILE=<f>` + `LBPPC_PROFILE_THREADS=<words>` (their
+  LBP3_PROFILE_HOST record format for tools/hostprof.py; off unless both set).

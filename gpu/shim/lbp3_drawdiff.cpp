@@ -2,6 +2,7 @@
 // lbp3 (lbp3 F75 DRAWDIFF): see lbp3_drawdiff.h.
 
 #include "lbp3_drawdiff.h"
+#include "lbp3_runtime.h" // lbppc (merge M-R8): the capture folder
 
 #include "miniz.h"
 
@@ -357,8 +358,13 @@ std::string CaptureStatus() {
 namespace {
 
 std::string NewCaptureDir() {
+    // lbppc (merge M-R8): <user>/captures, the runtime's user folder (as lbp3_record.cpp's videos); theirs was
+    // <LBP3_DATA_DIR>/user/captures.
+    const char* user = Lbp3Runtime::UserDir();
     const char* data = std::getenv("LBP3_DATA_DIR");
-    std::filesystem::path base = data && *data ? std::filesystem::path(data) : std::filesystem::current_path();
+    const std::filesystem::path user_dir = user && *user   ? std::filesystem::path(user)
+                                           : data && *data ? std::filesystem::path(data) / "user"
+                                                           : std::filesystem::current_path() / "user";
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
 #ifdef _WIN32
@@ -368,7 +374,7 @@ std::string NewCaptureDir() {
 #endif
     char name[64];
     std::strftime(name, sizeof(name), "drawdiff_%Y%m%d-%H%M%S", &tm);
-    const auto dir = base / "user" / "captures" / name;
+    const auto dir = user_dir / "captures" / name;
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return std::filesystem::absolute(dir, ec).string();

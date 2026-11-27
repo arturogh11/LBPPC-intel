@@ -5,13 +5,17 @@
 //     input read with the window in the background (as LBPPC's runtime_pad.c), button maps from input.ini (none here);
 //   hang watchdog: flip counters of videoout/driver.cpp, the GPU state report of vk_semaphore.cpp (GpuFault::HangState);
 //   60 fps flips (S2): real (videoout driver); free camera / teleport / Create mouse (X1): their modules (M-R6);
-//     trophies (X2, the menu's switch since M-R6); the trophy notice picture and the save-list chooser: inert.
+//     trophies (X2, the menu's switch since M-R6); the trophy notice picture (M-R7).
+//   merge M-R8: the Players page's controller choice, keyboard player, background input and gyro sensitivity, the
+//     Discord row and the save-list chooser read the menu's settings (defaults = the behaviour above).
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "../lbp3gpu.h"
 #include "../../src/record_pad.h"
@@ -39,18 +43,30 @@ std::string player_status[4]; // what each player has now (their F1 Controllers 
 
 extern "C" {
 
-int lbp3gpu_choice_begin(const char*, const char* const*, const char* const*, int, int) {
-    return 0;
+// merge M-R8: their save-list chooser (a list with pictures in the overlay); src/runtime_services.c opens it only with
+// the menu's save chooser on (lbppc.ini save_chooser or LBPPC_SAVE_CHOOSER=1; off by default).
+int lbp3gpu_choice_begin(const char* title, const char* const* items, const char* const* images, int count,
+                         int initial) {
+    if (!items || count <= 0) {
+        return 0;
+    }
+    std::vector<std::string> labels, pictures;
+    for (int i = 0; i < count; ++i) {
+        labels.emplace_back(items[i] ? items[i] : "");
+        pictures.emplace_back(images && images[i] ? images[i] : "");
+    }
+    return BbOverlay::BeginChoice(title ? title : "", std::move(labels), std::move(pictures), initial) ? 1 : 0;
 }
 int lbp3gpu_choice_poll(void) {
-    return -2;
+    return BbOverlay::PollChoice();
 }
 void lbp3gpu_trophy_notice(const char* icon, const char* name, int grade) {
     BbOverlay::ShowTrophy(icon ? icon : "", name ? name : "", grade); // merge M-R7: their corner notice
 }
 
+// merge M-R8: the Players page's settings (bbport_settings.h; defaults = LBPPC's behaviour before the merge).
 int lbp3gpu_pad_background(void) {
-    return 1;
+    return BbSettings::Get().pad_background ? 1 : 0;
 }
 int lbp3gpu_gyro_enabled(void) {
     static const bool on = [] {
@@ -60,10 +76,10 @@ int lbp3gpu_gyro_enabled(void) {
     return on ? 1 : 0;
 }
 float lbp3gpu_gyro_sensitivity(void) {
-    return 1.0f;
+    return BbSettings::Get().gyro_sensitivity.load(std::memory_order_relaxed);
 }
 int lbp3gpu_keyboard_player(void) {
-    return 1;
+    return BbSettings::Get().keyboard_player.load(std::memory_order_relaxed);
 }
 int lbp3gpu_button_maps(char* pad, uint64_t pad_size, char* keys, uint64_t keys_size) {
     if (pad && pad_size) {
@@ -75,15 +91,34 @@ int lbp3gpu_button_maps(char* pad, uint64_t pad_size, char* keys, uint64_t keys_
     return 0;
 }
 int lbp3gpu_discord_enabled(void) {
-    return 1; // their menu's switch (on by default); src/runtime_discord.c is off unless LBPPC_DISCORD_IN_GAME=1 (X2)
+    // merge M-R8: the menu's Discord row (lbppc.ini discord_in_game, off by default; LBPPC_DISCORD_IN_GAME=1 is checked
+    // by src/runtime_discord.c itself).
+    return BbSettings::Get().discord_in_game ? 1 : 0;
 }
 int lbp3gpu_trophies_enabled(void) {
     // merge X2: on (LBPPC recorded every unlock before the merge, with or without a trophy key); LBPPC_TROPHIES=0 off
     // for a session; M-R6: the menu's Trophies switch (lbppc.ini trophies).
     return BbSettings::TrophiesOn() ? 1 : 0;
 }
-int lbp3gpu_player_pad(int, char*, uint64_t) {
-    return 0; // unset: "auto"
+int lbp3gpu_player_pad(int player, char* out, uint64_t size) {
+    // merge M-R8: the Players page's controller choice; 0 = "auto" (LBPPC's assignment).
+    if (player < 0 || player >= 4 || !out || !size) {
+        return 0;
+    }
+    auto& s = BbSettings::Get();
+    std::scoped_lock lock{s.players_mutex};
+    const std::string& value = s.player_pad[player];
+    if (value.empty() || value == "auto") {
+        return 0;
+    }
+    std::snprintf(out, size_t(size), "%s", value.c_str());
+    return 1;
+}
+unsigned lbp3gpu_player_pad_version(void) {
+    return BbSettings::Get().player_pad_version.load(std::memory_order_relaxed);
+}
+int lbp3gpu_save_chooser(void) {
+    return BbSettings::Get().save_chooser ? 1 : 0;
 }
 void lbp3gpu_player_status(int player, const char* text) {
     if (player < 0 || player >= 4) {

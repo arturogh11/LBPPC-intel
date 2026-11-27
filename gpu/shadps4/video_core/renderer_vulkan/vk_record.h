@@ -24,8 +24,9 @@ public:
     /// recording clock. `view` is sampled in ShaderReadOnlyOptimal; `srgb_view`: the view decodes
     /// sRGB. Records the conversion into the scheduler's current command buffer when the frame
     /// is recorded; Submit happens with the scheduler's next flush (`tick`).
+    /// lbppc (merge M-R8): `layout` the view's image is in (General for the presented / generated frames).
     void Capture(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D size, bool srgb_view,
-                 double seconds);
+                 double seconds, vk::ImageLayout layout = vk::ImageLayout::eShaderReadOnlyOptimal);
 
 private:
     void CreatePipeline();

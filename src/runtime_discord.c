@@ -137,8 +137,10 @@ static void json_escape(char *out, size_t size, const char *text) {
 static int discord_enabled(void) {
     const char *env = getenv("LBP3_DISCORD");
     if (env && !strcmp(env, "0")) return 0;
-    const char *in_game = getenv("LBPPC_DISCORD_IN_GAME"); /* lbppc: off by default (header) */
-    if (!in_game || strcmp(in_game, "1")) return 0;
+    /* lbppc: off by default (header). merge M-R8: on for a session with LBPPC_DISCORD_IN_GAME=1, or by the in-game
+     * menu's Discord row (lbppc.ini discord_in_game, lbp3gpu_discord_enabled; live). */
+    const char *in_game = getenv("LBPPC_DISCORD_IN_GAME");
+    if (in_game && !strcmp(in_game, "1")) return 1;
     return lbp3gpu_discord_enabled();
 }
 

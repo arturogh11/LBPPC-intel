@@ -41,6 +41,11 @@
 #include "lbp3_menu_options.h"
 #include "lbp3_freecam.h"
 #include "lbp3_teleport.h"
+#include "bbport_bug_report.h" // lbp3 (merge M-R8): their bug report, LBPPC's rules
+#include "lbp3_display.h"      // lbp3 (merge M-R8): monitors and exclusive modes
+#include "lbp3_drawdiff.h"     // lbp3 (merge M-R8): effect capture (F10)
+#include "lbp3_ui_style.h"     // lbp3 (merge M-R8): their menu look
+#include <cstring>
 #include <filesystem>
 #include "imgui.h"
 #include "imgui_internal.h" // ImGui::RegisterUserTexture (merge M-R7: trophy pictures)
@@ -542,9 +547,23 @@ constexpr const char* PageNames[PageCount] = {"Picture", "Frame rate", "Display"
 constexpr const char* PageKeys[PageCount] = {"picture", "frame_rate", "display", "camera", "controls",
                                              "counter", "players",    "trophies", "recording", "about"};
 
+// lbp3 (merge M-R8): their tab icons (lbp3_ui_style.h) in front of the page names with their look.
+const char* PageIcon(int page) {
+    static constexpr const char* icons[PageCount] = {ICON_GRAPHICS, ICON_PERFORMANCE, ICON_DISPLAY, ICON_CAMERA,
+                                                     ICON_CONTROLS, ICON_OVERLAY,     ICON_COOP,    ICON_TROPHIES,
+                                                     ICON_RECORDING, ICON_ABOUT};
+    return icons[page];
+}
+int applied_style_for_tabs(); // below (UpdateStyle's choice)
+
 bool BeginPage(int page) {
     const int wanted = wanted_page.load();
-    if (!ImGui::BeginTabItem(PageNames[page], nullptr, wanted == page ? ImGuiTabItemFlags_SetSelected : 0)) {
+    // "###key": the same tab whichever look labels it.
+    const std::string label = (applied_style_for_tabs() > BbSettings::MenuStyleLbppc
+                                   ? std::string(PageIcon(page)) + "  " + PageNames[page]
+                                   : std::string(PageNames[page])) +
+                              "###" + PageKeys[page];
+    if (!ImGui::BeginTabItem(label.c_str(), nullptr, wanted == page ? ImGuiTabItemFlags_SetSelected : 0)) {
         return false;
     }
     auto& s = BbSettings::Get();
@@ -654,10 +673,60 @@ void DisplayRows() {
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
+    // lbp3 (merge M-R8; their Display tab): the monitor and the exclusive fullscreen mode, from the list the window
+    // thread publishes (lbp3_display.h).
+    const Lbp3Display::State display = Lbp3Display::Snapshot();
+    if (!display.monitors.empty()) {
+        const int shown = std::clamp(s.monitor >= 0 ? s.monitor.load() : display.window_monitor, 0,
+                                     int(display.monitors.size()) - 1);
+        const auto monitor_label = [](const Lbp3Display::Monitor& m, int index) {
+            char label[160];
+            std::snprintf(label, sizeof(label), "%d: %s (%d x %d, %.0f Hz)%s", index + 1, m.name.c_str(), m.width,
+                          m.height, m.refresh_mhz / 1000.0, m.primary ? ", main" : "");
+            return std::string(label);
+        };
+        if (ImGui::BeginCombo("Monitor", monitor_label(display.monitors[shown], shown).c_str())) {
+            for (int i = 0; i < int(display.monitors.size()); ++i) {
+                if (ImGui::Selectable(monitor_label(display.monitors[i], i).c_str(), i == shown) && i != shown) {
+                    s.monitor = i;
+                    s.fullscreen_width = s.fullscreen_height = s.fullscreen_refresh_mhz = 0; // that monitor's own
+                    ++s.display_request;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        const auto& modes_here = display.monitors[shown].modes;
+        char mode_preview[64] = "Desktop mode";
+        if (s.fullscreen_width > 0) {
+            std::snprintf(mode_preview, sizeof(mode_preview), "%d x %d, %.2f Hz", s.fullscreen_width.load(),
+                          s.fullscreen_height.load(), s.fullscreen_refresh_mhz / 1000.0);
+        }
+        ImGui::BeginDisabled(mode != 2);
+        if (ImGui::BeginCombo("Exclusive mode", mode_preview)) {
+            if (ImGui::Selectable("Desktop mode", s.fullscreen_width == 0)) {
+                s.fullscreen_width = s.fullscreen_height = s.fullscreen_refresh_mhz = 0;
+                ++s.display_request;
+            }
+            for (const Lbp3Display::Mode& m : modes_here) {
+                char label[64];
+                std::snprintf(label, sizeof(label), "%d x %d, %.2f Hz", m.width, m.height, m.refresh_mhz / 1000.0);
+                const bool current = m.width == s.fullscreen_width && m.height == s.fullscreen_height &&
+                                     m.refresh_mhz == s.fullscreen_refresh_mhz;
+                if (ImGui::Selectable(label, current) && !current) {
+                    s.fullscreen_width = m.width;
+                    s.fullscreen_height = m.height;
+                    s.fullscreen_refresh_mhz = m.refresh_mhz;
+                    ++s.display_request;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+    }
     ImGui::TextDisabled("Now: %s, shown at %u x %u", modes[std::clamp(s.display_applied.load(), 0, 2)], output_width,
                         output_height);
     Hint("Changes the window at once, for this session. The launcher's Display and Resolution choose how the game "
-         "starts.");
+         "starts. Exclusive mode applies with the Exclusive fullscreen display mode.");
 }
 
 // lbp3 (merge M-R6; their FreecamRows, lbp3_freecam.h): needs their runtime hooks (LBPPC_FREECAM=1 or 60 fps).
@@ -935,6 +1004,91 @@ bool RemapEvent(const SDL_Event& event) {
     return event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
 }
 
+// lbp3 (merge M-R8; their Controllers tab): which controller each player uses ("auto" = LBPPC's assignment, the
+// default; "none"; or "GUID|name|k", the k-th connected controller with that GUID, as their runtime_pad.c reads it),
+// the keyboard's player, and input while the window is in the background. Mapped onto LBPPC's runtime_pad.c.
+std::string PadChoiceLabel(const std::string& value) {
+    if (value.empty() || value == "auto") {
+        return "Automatic";
+    }
+    if (value == "none") {
+        return "None";
+    }
+    const auto bar = value.find('|');
+    const auto bar2 = bar == std::string::npos ? std::string::npos : value.find('|', bar + 1);
+    return bar == std::string::npos ? value : value.substr(bar + 1, bar2 == std::string::npos ? std::string::npos
+                                                                                               : bar2 - bar - 1);
+}
+
+void PlayerChoiceRows(int players) {
+    auto& s = BbSettings::Get();
+    ImGui::SeparatorText("Controller choice");
+    // The connected controllers as choices: "GUID|name|k" (k counts controllers with the same GUID).
+    std::vector<std::pair<std::string, std::string>> pads; // value, label
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetGamepads(&count);
+    for (int i = 0; ids && i < count; ++i) {
+        char guid[64];
+        SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]), guid, sizeof(guid));
+        int nth = 0;
+        for (int j = 0; j < i; ++j) {
+            char other[64];
+            SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[j]), other, sizeof(other));
+            nth += std::strcmp(guid, other) == 0;
+        }
+        const char* name = SDL_GetGamepadNameForID(ids[i]);
+        std::string label = name ? name : "Controller";
+        for (char& c : label) {
+            if (c == '|' || c == '\n') {
+                c = ' ';
+            }
+        }
+        if (nth) {
+            label += " #" + std::to_string(nth + 1);
+        }
+        pads.emplace_back(std::string(guid) + "|" + label + "|" + std::to_string(nth), label);
+    }
+    SDL_free(ids);
+    for (int p = 0; p < std::max(players, 1); ++p) {
+        std::string current;
+        {
+            std::scoped_lock lock{s.players_mutex};
+            current = s.player_pad[p];
+        }
+        char name[32];
+        std::snprintf(name, sizeof(name), "Player %d controller", p + 1);
+        std::string chosen = current;
+        if (ImGui::BeginCombo(name, PadChoiceLabel(current).c_str())) {
+            if (ImGui::Selectable("Automatic", current == "auto")) {
+                chosen = "auto";
+            }
+            if (ImGui::Selectable("None", current == "none")) {
+                chosen = "none";
+            }
+            for (const auto& [value, label] : pads) {
+                if (ImGui::Selectable(label.c_str(), current == value)) {
+                    chosen = value;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (chosen != current) {
+            std::scoped_lock lock{s.players_mutex};
+            s.player_pad[p] = chosen;
+            s.player_pad_version++;
+            dirty = true;
+        }
+    }
+    static const char* const keyboard[] = {"Nobody", "Player 1", "Player 2", "Player 3", "Player 4"};
+    int kb = std::clamp(s.keyboard_player.load(), 0, 4);
+    if (ImGui::Combo("Keyboard and mouse", &kb, keyboard, std::min(players, 4) + 1)) {
+        Store(s.keyboard_player, kb, true);
+    }
+    Hint("Automatic is LBPPC's way: player 1 takes the controller used last, the others the next free one. A chosen "
+         "controller stays that player's. The keyboard and mouse belong to one player (player 1 by default).");
+    Checkbox("Controllers work while the game is in the background", s.pad_background);
+}
+
 // Players (their F1 > Controllers): connected controllers, each local player's controller and light bar, motion.
 void PlayersRows() {
     ImGui::SeparatorText("Connected controllers");
@@ -991,12 +1145,19 @@ void PlayersRows() {
                             "used; the others join with their own controller.", players);
     }
     ImGui::PopTextWrapPos();
+    PlayerChoiceRows(players); // lbp3 (merge M-R8)
     ImGui::SeparatorText("Motion");
     const char* sensors = std::getenv("LBPPC_MOTION_SENSORS");
     ImGui::TextDisabled("Motion controls: %s", sensors && sensors[0] == '0' ? "off (LBPPC_MOTION_SENSORS=0)"
                                                                             : "on for controllers that have them");
     Hint("Tilt controls with a DualShock 4, DualSense or another controller with motion sensors. Without one, "
          "input.ini's tilt_* keys tilt instead.");
+    // lbp3 (merge M-R8; their gyro_sensitivity): scales the motion sensors' turning speed (1.00 = as read).
+    auto& s = BbSettings::Get();
+    float sensitivity = s.gyro_sensitivity;
+    if (ImGui::SliderFloat("Motion sensitivity", &sensitivity, 0.0f, 4.0f, "%.2fx")) {
+        Store(s.gyro_sensitivity, sensitivity, true);
+    }
 }
 
 // Trophies (their F1 > Trophies): the runtime's list (src/runtime_trophies.c) with progress, pictures, grades and
@@ -1269,6 +1430,222 @@ void TrophyNoticeBox() {
     ImGui::PopStyleVar();
 }
 
+// ---- lbp3 (merge M-R8): LittleBigPlanet 3 PC's menu look as a choice (lbppc.ini menu_style; LBPPC's by default) ----
+int applied_style = -1; // imgui_mutex
+
+// The style at 1080p (unscaled) for a menu_style.
+ImGuiStyle StyleFor(int style) {
+    ImGuiStyle out;
+    if (style == BbSettings::MenuStyleLbp3 || style == BbSettings::MenuStyleCraft) {
+        if (style == BbSettings::MenuStyleCraft) {
+            Lbp3Ui::ApplyCraftTheme(out);
+            // Their craft pages draw their own paper under transparent windows; LBPPC's pages are plain windows.
+            out.Colors[ImGuiCol_WindowBg] = Lbp3Ui::Rgb(251, 246, 234, 0.97f);
+            out.Colors[ImGuiCol_Tab] = Lbp3Ui::Rgb(217, 183, 126);
+            out.Colors[ImGuiCol_TabHovered] = Lbp3Ui::Rgb(243, 190, 120);
+            out.Colors[ImGuiCol_TabSelected] = Lbp3Ui::Rgb(243, 154, 43);
+            out.Colors[ImGuiCol_TitleBg] = out.Colors[ImGuiCol_TitleBgActive] = Lbp3Ui::Rgb(29, 63, 122);
+        } else {
+            Lbp3Ui::ApplyTheme(out);
+            out.Colors[ImGuiCol_TabSelected] = Lbp3Ui::ColorAccentSoft;
+            out.Colors[ImGuiCol_TabSelectedOverline] = Lbp3Ui::ColorAccent;
+        }
+        out.WindowPadding = ImVec2(14.0f, 12.0f); // their pages pad inside their own panes; ours lay rows in the window
+    } else {
+        ImGui::StyleColorsDark(&out); // LBPPC's look (Init's, before the merge)
+        out.WindowRounding = 6.0f;
+        out.FrameRounding = 4.0f;
+        out.GrabRounding = 4.0f;
+        out.Colors[ImGuiCol_WindowBg].w = 0.92f;
+    }
+    return out;
+}
+
+// imgui_mutex held, before NewFrame: the chosen look at the current scale.
+void UpdateStyle() {
+    const int style = std::clamp(BbSettings::Get().menu_style.load(), 0, BbSettings::MenuStyleCount - 1);
+    if (style == applied_style) {
+        return;
+    }
+    ImGuiStyle next = StyleFor(style);
+    next.ScaleAllSizes(base_scale);
+    next.FontScaleMain = base_scale;
+    ImGui::GetStyle() = next;
+    applied_style = style;
+}
+
+int applied_style_for_tabs() {
+    return applied_style;
+}
+
+// Their look's text font (Inter with Tabler's icons), or null for LBPPC's (DejaVu Sans, the atlas default).
+ImFont* StyleFont() {
+    return applied_style > BbSettings::MenuStyleLbppc ? Lbp3Ui::Regular() : nullptr;
+}
+
+// ---- lbp3 (merge M-R8; their BeginChoice / ChoiceBox): a list to choose from, with pictures (the save list) ----
+std::mutex choice_mutex;
+std::atomic<bool> choice_active{false};
+std::atomic<int> choice_result{-2};
+std::string choice_title;                    // choice_mutex
+std::vector<std::string> choice_items;       // choice_mutex
+std::vector<Lbp3Png::Image> choice_pictures; // choice_mutex: decoded, waiting to become textures
+bool choice_pictures_new = false;            // choice_mutex
+int choice_index = 0;                        // choice_mutex
+std::vector<ImTextureData*> choice_textures; // imgui_mutex
+
+// imgui_mutex held, before NewFrame: a new list's pictures become textures; a closed list's are retired.
+void UpdateChoiceTextures() {
+    std::scoped_lock lock{choice_mutex};
+    const bool replace = choice_pictures_new || (!choice_active && !choice_textures.empty());
+    if (!replace) {
+        return;
+    }
+    for (ImTextureData* tex : choice_textures) {
+        if (tex) {
+            tex->WantDestroyNextFrame = true;
+            retired_textures.push_back(tex);
+        }
+    }
+    choice_textures.clear();
+    if (!retired_textures.empty()) {
+        trophy_pending = true; // keeps the overlay drawing until the backend destroyed them (UpdateTrophyNotice)
+    }
+    if (choice_pictures_new) {
+        choice_pictures_new = false;
+        choice_textures.assign(choice_pictures.size(), nullptr);
+        for (size_t i = 0; i < choice_pictures.size(); ++i) {
+            const Lbp3Png::Image& picture = choice_pictures[i];
+            if (picture.rgba.empty()) {
+                continue;
+            }
+            ImTextureData* tex = IM_NEW(ImTextureData)();
+            tex->Create(ImTextureFormat_RGBA32, picture.width, picture.height);
+            std::memcpy(tex->GetPixels(), picture.rgba.data(), picture.rgba.size());
+            ImGui::RegisterUserTexture(tex);
+            choice_textures[i] = tex;
+        }
+        choice_pictures.clear();
+    }
+}
+
+void ChoiceBox() {
+    std::scoped_lock lock{choice_mutex};
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(viewport->WorkSize.x * 0.36f, 0.0f),
+                                        ImVec2(viewport->WorkSize.x * 0.8f, viewport->WorkSize.y * 0.8f));
+    ImGui::SetNextWindowBgAlpha(0.94f);
+    ImGui::Begin("##choice", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                     ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImGui::TextColored(ImVec4(0.85f, 0.72f, 0.45f, 1.0f), "%s", choice_title.c_str());
+    ImGui::Separator();
+    // Save pictures are 228x128; rows without one keep the text aligned when others have one.
+    const bool pictures = std::any_of(choice_textures.begin(), choice_textures.end(),
+                                      [](ImTextureData* tex) { return tex != nullptr; });
+    const ImVec2 picture_size(228.0f * base_scale, 128.0f * base_scale);
+    for (int i = 0; i < int(choice_items.size()); ++i) {
+        const bool selected = i == choice_index;
+        ImGui::BeginGroup();
+        ImTextureData* tex = i < int(choice_textures.size()) ? choice_textures[i] : nullptr;
+        if (tex) {
+            ImGui::Image(tex->GetTexRef(), picture_size);
+        } else if (pictures) {
+            ImGui::Dummy(picture_size);
+        }
+        if (pictures) {
+            ImGui::SameLine();
+        }
+        if (selected) {
+            ImGui::TextColored(ImVec4(1.0f, 0.9f, 0.55f, 1.0f), "> %s", choice_items[i].c_str());
+        } else {
+            ImGui::Text("  %s", choice_items[i].c_str());
+        }
+        ImGui::EndGroup();
+        if (selected) {
+            if (pictures) {
+                const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                const float pad = 3.0f * base_scale;
+                ImGui::GetWindowDrawList()->AddRect(ImVec2(min.x - pad, min.y - pad), ImVec2(max.x + pad, max.y + pad),
+                                                    IM_COL32(255, 230, 140, 255), 0.0f, 0, 2.0f * base_scale);
+            }
+            ImGui::SetScrollHereY();
+        }
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("Choose with the arrow keys or D-pad. Enter or Cross (A) picks, Esc or Circle (B) cancels.");
+    ImGui::End();
+}
+
+// Window thread (HandleEvent, imgui_mutex held): the list's keys. True when the event was the list's.
+bool ChoiceEvent(const SDL_Event& event) {
+    if (!choice_active) {
+        return false;
+    }
+    int move = 0, pick = 0; // pick: 1 choose, -1 cancel
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+        switch (event.key.key) {
+        case SDLK_UP: case SDLK_W: move = -1; break;
+        case SDLK_DOWN: case SDLK_S: move = 1; break;
+        case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: pick = 1; break;
+        case SDLK_ESCAPE: case SDLK_BACKSPACE: pick = -1; break;
+        default: break;
+        }
+    } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        switch (event.gbutton.button) {
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: move = -1; break;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: move = 1; break;
+        case SDL_GAMEPAD_BUTTON_SOUTH: pick = 1; break;
+        case SDL_GAMEPAD_BUTTON_EAST: pick = -1; break;
+        default: break;
+        }
+    } else if (event.type != SDL_EVENT_KEY_UP && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP &&
+               event.type != SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        return false;
+    }
+    std::scoped_lock lock{choice_mutex};
+    const int count = int(choice_items.size());
+    if (move && count) {
+        choice_index = (choice_index + move + count) % count;
+    }
+    if (pick) {
+        choice_result = pick > 0 ? choice_index : -2;
+        choice_active = false;
+        std::printf("Overlay: list %s\n", pick > 0 ? "chosen" : "cancelled");
+        std::fflush(stdout);
+    }
+    return true; // the game gets none of the list's keys
+}
+
+// ---- lbp3 (merge M-R8; their bug report toast) ----
+void BugReportToast() {
+    float alpha = 1.0f;
+    bool error = false;
+    const std::string text = BbBugReport::Toast(alpha, error);
+    if (text.empty()) {
+        return;
+    }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                                   viewport->WorkPos.y + viewport->WorkSize.y - 40.0f * base_scale),
+                            ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+    ImGui::SetNextWindowBgAlpha(0.85f * alpha);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    ImGui::Begin("##bug_report", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                     ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
+    if (error) {
+        ImGui::TextColored(ImVec4(0.92f, 0.47f, 0.43f, 1.0f), "%s", text.c_str());
+    } else {
+        ImGui::TextUnformatted(text.c_str());
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
 // Recording (their F1 > Recording; lbp3_record.h). Off unless switched on here (lbppc.ini recording=1).
 template <size_t N>
 void ChoiceCombo(const char* label, std::atomic<int>& target, const char* const (&labels)[N], const int* values = nullptr) {
@@ -1292,6 +1669,22 @@ void RecordingRows() {
     Checkbox("Video recording (F9)", s.recording);
     Hint("Records the game's picture and sound to a video file, with your PC's video encoder (NVENC, AMF, Quick Sync) "
          "or the CPU. Off: F9 stays the game's. This menu, the counter and notices are not recorded.");
+    // lbp3 (merge M-R8; their "Capture effect diagnostics", lbp3_drawdiff.h): off by default.
+    ImGui::SeparatorText("Effect capture (F10)");
+    Checkbox("Effect capture (F10)", s.effect_capture);
+    Hint("For finding drawing bugs: F10 saves the next presents' draw lists, timings and small pictures of them in the "
+         "captures folder in LBPPC's user folder. Nothing is sent anywhere. Off: F10 stays the game's.");
+    if (s.effect_capture) {
+        ImGui::BeginDisabled(Lbp3DrawDiff::CaptureActive());
+        if (ImGui::Button("Capture now")) {
+            Lbp3DrawDiff::RequestCapture();
+        }
+        ImGui::EndDisabled();
+        if (const std::string status = Lbp3DrawDiff::CaptureStatus(); !status.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", status.c_str());
+        }
+    }
     if (!s.recording && !st.active) {
         return;
     }
@@ -1352,6 +1745,10 @@ void RecordingRows() {
     }
     static const char* const containers[] = {"MP4", "MKV (kept if the game crashes)"};
     ChoiceCombo("File type", r.container, containers);
+    // lbp3 (merge M-R8; their recording kept frame generation's frames): off by default.
+    Checkbox("Frame generation's frames too", s.record_generated);
+    Hint("With frame generation on: the video has the generated frames as well, as shown (the window's size). Off: "
+         "only the game's own frames. Use a 60 fps video for it.");
     bool audio = r.audio;
     if (ImGui::Checkbox("Record audio", &audio)) {
         r.audio = audio;
@@ -1427,7 +1824,37 @@ void RecordingBadge() {
 }
 
 // About (their F1 > About): the port, its owners and what it is built with.
+// lbp3 (merge M-R8): their About tab's bug report and their switches without a page here (Discord, the save list).
+void GameRows() {
+    auto& s = BbSettings::Get();
+    ImGui::SeparatorText("Bug report");
+    ImGui::BeginDisabled(BbBugReport::Busy());
+    if (ImGui::Button(BbBugReport::Busy() ? "Making a bug report..." : "Save a bug report")) {
+        BbBugReport::Request("menu");
+    }
+    ImGui::EndDisabled();
+    if (const std::string last = BbBugReport::LastResult(); !last.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("Last: %s", last.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    Checkbox("F12 saves a bug report", s.bug_report);
+    Checkbox("Picture of the game in the report", s.report_picture);
+    Hint("One zip in out/reports, next to the launcher's reports: where you are, frame rate, controllers, settings and, "
+         "with F12 on, the last 30 s of controller input. Nothing is sent: you choose whether to share the file. No "
+         "password, sign-in or game files are in it; the picture only when chosen above. Add the logs with the "
+         "launcher's Make a report.");
+    ImGui::SeparatorText("Game");
+    Checkbox("Discord status from the game", s.discord_in_game);
+    Hint("Shows where you are in the game (pod, level, Create) on your Discord profile instead of the launcher's short "
+         "status. Needs the Discord app running. Applies at once; the launcher's own status is left off next start.");
+    Checkbox("Save list with pictures", s.save_chooser);
+    Hint("When the game asks which save to use, a list with each save's picture is shown here. Off: the game's first "
+         "save is used, as before. Applies the next time the game asks.");
+}
+
 void AboutRows() {
+    GameRows(); // lbp3 (merge M-R8)
     ImGui::SeparatorText("LBPPC");
     ImGui::PushTextWrapPos(0.0f);
     const char* version = std::getenv("LBPPC_VERSION");
@@ -1442,7 +1869,9 @@ void AboutRows() {
     ImGui::TextDisabled("The Bloodborne PC port (bbport) and its contributors; shadPS4 (GPL 2.0 or later) and its "
                         "LittleBigPlanet 3 work by sgdc3; gow3_pc by FelipePrado0; Dear ImGui (MIT); SDL 3 (zlib); "
                         "FFmpeg (GPL); AMD FidelityFX FSR (MIT); NVIDIA DLSS SDK; DejaVu Sans (Bitstream Vera "
-                        "license). The full list is in the README and the launcher's About page.");
+                        "license); Inter, Fredoka and Patrick Hand (SIL Open Font License 1.1) and Tabler Icons (MIT) "
+                        "for LittleBigPlanet 3 PC's menu look. The full list is in the README and the launcher's "
+                        "About page.");
     ImGui::SeparatorText("Licence");
     ImGui::TextDisabled("Free software under the GNU GPL 2.0 or later (LICENSE).");
     ImGui::Spacing();
@@ -1796,7 +2225,7 @@ void Menu() {
         EndPage();
     }
     if (BeginPage(PageCounter)) {
-    ImGui::TextDisabled("Counter (top right), one switch per line it shows:");
+    ImGui::TextDisabled("Counter, one switch per line it shows:");
     Checkbox("FPS", s.show_fps);
     ImGui::SameLine();
     Checkbox("Frame times", s.show_frame_times);
@@ -1817,6 +2246,27 @@ void Menu() {
     ImGui::SameLine();
     Checkbox("PC's total RAM", s.show_ram_total);
     Checkbox("Colour-coded values", s.counter_colors);
+    // lbp3 (merge M-R8; their overlay Appearance): the counter's place, size, background and layout.
+    ImGui::SeparatorText("Appearance");
+    static const char* const corners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
+    ChoiceCombo("Corner", s.overlay_corner, corners);
+    {
+        int size = s.overlay_scale;
+        if (ImGui::SliderInt("Text size", &size, 50, 300, "%d%%")) {
+            Store(s.overlay_scale, size, true);
+        }
+        int opacity = s.overlay_opacity;
+        if (ImGui::SliderInt("Background opacity", &opacity, 0, 100, "%d%%")) {
+            Store(s.overlay_opacity, opacity, true);
+        }
+    }
+    static const char* const layouts[] = {"One line", "One item per line"};
+    ChoiceCombo("Layout", s.overlay_layout, layouts);
+    Hint("One line: the values side by side, short; the graph is left out. 0% opacity is no background.");
+    ImGui::SeparatorText("Menu look");
+    static const char* const looks[] = {"LBPPC", "LittleBigPlanet 3 PC (dark)", "LittleBigPlanet 3 PC (craft)"};
+    ChoiceCombo("Look", s.menu_style, looks);
+    Hint("The look of this menu and the counter, from LittleBigPlanet 3 PC (Inter, icons). Applies at once.");
     ImGui::SeparatorText("Other");
     Checkbox("Mute when the game is in the background", s.mute_unfocused);
     EndPage();
@@ -2085,18 +2535,87 @@ void FrameTimeGraph(const std::array<float, FrameHistorySize>& history, size_t c
     draw->AddCircleFilled(points[count - 1], 2.2f * base_scale, line);
 }
 
+// lbp3 (merge M-R8; their overlay_layout 0, "One line"): the counter's values side by side, without the graph.
+void FpsCounterLine() {
+    const auto& s = BbSettings::Get();
+    constexpr double gb = 1024.0 * 1024.0 * 1024.0;
+    std::string text;
+    char part[160];
+    const auto add = [&](const char* value) {
+        if (!text.empty()) {
+            text += "  |  ";
+        }
+        text += value;
+    };
+    if (s.show_fps) {
+        std::snprintf(part, sizeof(part), "%.1f FPS", frame_ms_avg > 0.0f ? 1000.0 / double(frame_ms_avg) : 0.0);
+        add(part);
+    }
+    if (s.show_frame_times) {
+        std::snprintf(part, sizeof(part), "%.1f ms", double(frame_ms_avg));
+        add(part);
+    }
+    if (s.show_latency) {
+        const float latency = s.latency_ms.load(std::memory_order_relaxed);
+        std::snprintf(part, sizeof(part), latency > 0.0f ? "latency %.1f ms" : "latency --", double(latency));
+        add(part);
+    }
+    if (const u64 used = vram_used.load(std::memory_order_relaxed); s.show_vram && used != 0) {
+        std::snprintf(part, sizeof(part), "VRAM %.1f GB", double(used) / gb);
+        add(part);
+    }
+    if (s.show_gpu) {
+        const float gpu = Load().gpu.load(std::memory_order_relaxed);
+        std::snprintf(part, sizeof(part), gpu < 0.0f ? "GPU --" : "GPU %.0f%%", double(gpu));
+        add(part);
+    }
+    if (s.show_cpu) {
+        const float cpu = Load().cpu.load(std::memory_order_relaxed);
+        std::snprintf(part, sizeof(part), cpu < 0.0f ? "CPU --" : "CPU %.0f%%", double(cpu));
+        add(part);
+    }
+    if (s.show_ram) {
+        const u64 ram = Load().ram.load(std::memory_order_relaxed);
+        std::snprintf(part, sizeof(part), ram == 0 ? "RAM --" : "RAM %.1f GB", double(ram) / gb);
+        add(part);
+    }
+    if (s.show_upscaler) {
+        u32 game_w, game_h;
+        GameSize(game_w, game_h);
+        const bool scaled = output_width && (output_width > game_w || output_height > game_h);
+        add(scaled ? (Fsr1On() ? "FSR 1" : "Stretched") : "Native");
+    }
+    if (s.show_ram_total) {
+        std::snprintf(part, sizeof(part), "PC %.0f GB", double(TotalMemory()) / gb);
+        add(part);
+    }
+    if (!text.empty()) {
+        ImGui::TextUnformatted(text.c_str());
+    }
+}
+
 void FpsCounter() {
+    const auto& s = BbSettings::Get();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float pad = 12.0f * base_scale;
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - pad,
-                                   viewport->WorkPos.y + pad),
-                            ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-    ImGui::SetNextWindowBgAlpha(0.5f);
+    // lbp3 (merge M-R8; their overlay_corner / overlay_opacity / overlay_scale): defaults top right, 50 %, 100 %.
+    const int corner = std::clamp(s.overlay_corner.load(), 0, 3);
+    const bool right = corner == 1 || corner == 3, bottom = corner >= 2;
+    ImGui::SetNextWindowPos(ImVec2(right ? viewport->WorkPos.x + viewport->WorkSize.x - pad : viewport->WorkPos.x + pad,
+                                   bottom ? viewport->WorkPos.y + viewport->WorkSize.y - pad : viewport->WorkPos.y + pad),
+                            ImGuiCond_Always, ImVec2(right ? 1.0f : 0.0f, bottom ? 1.0f : 0.0f));
+    ImGui::SetNextWindowBgAlpha(std::clamp(s.overlay_opacity.load(), 0, 100) / 100.0f);
     ImGui::Begin("##fps", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                      ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
                      ImGuiWindowFlags_NoFocusOnAppearing);
-    const auto& s = BbSettings::Get();
+    ImGui::SetWindowFontScale(std::clamp(s.overlay_scale.load(), 50, 300) / 100.0f);
+    if (s.overlay_layout == 0) {
+        FpsCounterLine();
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::End();
+        return;
+    }
     const ImVec4 pace = PaceColor(frame_ms_avg);
     const float rate = frame_ms_avg > 0.0f ? 1000.0f / frame_ms_avg : 0.0f;
     constexpr double gb = 1024.0 * 1024.0 * 1024.0;
@@ -2266,6 +2785,7 @@ void FpsCounter() {
         ImGui::SameLine(0.0f, 14.0f * base_scale);
         ImGui::TextDisabled("%.0f FPS", graph_ms > 0.0f ? 1000.0 / double(graph_ms) : 0.0);
     }
+    ImGui::SetWindowFontScale(1.0f);
     ImGui::End();
 }
 
@@ -2366,6 +2886,9 @@ void Init(const Vulkan::Instance& instance, vk::Format format, u32 image_count) 
         }
     }
 #endif
+    // lbp3 (merge M-R8): LittleBigPlanet 3 PC's fonts for their look (menu_style); DejaVu Sans above stays the default.
+    // ImGui 1.92 renders glyphs on demand: nothing is rasterized until their look is chosen.
+    Lbp3Ui::LoadFonts(io);
     const vk::Instance vk_instance = instance.GetInstance();
     ImGui_ImplVulkan_LoadFunctions(
         instance.ApiVersion(),
@@ -2424,6 +2947,9 @@ bool HandleEvent(const SDL_Event& event) {
     ImGuiIO& io = ImGui::GetIO();
     const bool is_open = menu_open;
     if (is_open && RemapEvent(event)) { // lbp3 (merge M-R7): Button mapping waits for a key / button
+        return true;
+    }
+    if (!is_open && ChoiceEvent(event)) { // lbp3 (merge M-R8): the save list takes its keys
         return true;
     }
     switch (event.type) {
@@ -2524,7 +3050,45 @@ bool ReadoutsOn() {
 
 bool Visible() {
     return initialized && (menu_open || text_entry_active || BbInvite::BoxShown() || WarningActive() ||
-                           ReadoutsOn() || trophy_pending || Lbp3Record::Active());
+                           ReadoutsOn() || trophy_pending || Lbp3Record::Active() || choice_active ||
+                           BbBugReport::ToastActive());
+}
+
+// lbp3 (merge M-R8; their BeginChoice / PollChoice)
+bool BeginChoice(const std::string& title, std::vector<std::string> items, std::vector<std::string> pictures,
+                 int initial) {
+    if (!initialized || items.empty() || choice_active) {
+        return false;
+    }
+    std::vector<Lbp3Png::Image> decoded(items.size());
+    for (size_t i = 0; i < items.size() && i < pictures.size(); ++i) {
+        if (!pictures[i].empty()) {
+            Lbp3Png::LoadRgba(pictures[i].c_str(), decoded[i]); // small PNGs (228 x 128), on the game's thread
+        }
+    }
+    std::scoped_lock lock{choice_mutex};
+    choice_title = title;
+    choice_items = std::move(items);
+    choice_pictures = std::move(decoded);
+    choice_pictures_new = true;
+    choice_index = std::clamp(initial, 0, int(choice_items.size()) - 1);
+    choice_result = -1;
+    choice_active = true;
+    std::printf("Overlay: list \"%s\", %zu entries\n", choice_title.c_str(), choice_items.size());
+    std::fflush(stdout);
+    return true;
+}
+
+int PollChoice() {
+    return choice_result;
+}
+
+bool ChoiceActive() {
+    return choice_active;
+}
+
+void RequestBugReport(const char* trigger) {
+    BbBugReport::Request(trigger);
 }
 
 bool TakeInputReload() {
@@ -2544,7 +3108,7 @@ void ShowTrophy(const std::string& icon, const std::string& name, int grade) {
 }
 
 bool CapturesInput() {
-    return menu_open || text_entry_active || BbInvite::BoxShown();
+    return menu_open || text_entry_active || BbInvite::BoxShown() || choice_active;
 }
 
 void SetMenuOpen(int open) {
@@ -2672,13 +3236,23 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
         base_scale = scale;
     }
 
+    UpdateStyle();              // lbp3 (merge M-R8): the menu's look
     UpdateTrophyListTextures(); // lbp3 (merge M-R7)
+    UpdateChoiceTextures();     // lbp3 (merge M-R8)
     UpdateTrophyNotice(io.DeltaTime);
     ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
+    ImFont* style_font = StyleFont();
+    if (style_font) {
+        ImGui::PushFont(style_font, Lbp3Ui::BodySize);
+    }
     if (menu_open) {
         Menu();
     }
+    if (choice_active) {
+        ChoiceBox(); // lbp3 (merge M-R8)
+    }
+    BugReportToast(); // lbp3 (merge M-R8)
     if (trophy_seconds >= 0.0f) {
         TrophyNoticeBox();
     }
@@ -2696,6 +3270,9 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     }
     if (WarningActive()) {
         WarningBanner();
+    }
+    if (style_font) {
+        ImGui::PopFont();
     }
     ImGui::Render();
 

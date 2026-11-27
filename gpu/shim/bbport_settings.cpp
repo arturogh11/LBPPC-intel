@@ -65,6 +65,29 @@ constexpr Readout Switches[] = {
     {"mouse_create_menus", &Values::mouse_create_menus},
     {"trophies", &Values::trophies},
     {"recording", &Values::recording}, // merge M-R7: their video recording, off by default
+    // merge M-R8 (defaults in bbport_settings.h):
+    {"discord_in_game", &Values::discord_in_game},
+    {"pad_background", &Values::pad_background},
+    {"record_generated", &Values::record_generated},
+    {"effect_capture", &Values::effect_capture},
+    {"bug_report", &Values::bug_report},
+    {"report_picture", &Values::report_picture},
+    {"save_chooser", &Values::save_chooser},
+};
+
+/// lbp3 (merge M-R8): whole-number keys with their range (out-of-range values are clamped).
+struct IntKey {
+    const char* key;
+    std::atomic<int> Values::*member;
+    int lo, hi;
+};
+constexpr IntKey IntKeys[] = {
+    {"menu_style", &Values::menu_style, 0, MenuStyleCount - 1},
+    {"overlay_corner", &Values::overlay_corner, 0, 3},
+    {"overlay_scale", &Values::overlay_scale, 50, 300},
+    {"overlay_opacity", &Values::overlay_opacity, 0, 100},
+    {"overlay_layout", &Values::overlay_layout, 0, 1},
+    {"keyboard_player", &Values::keyboard_player, 0, 4},
 };
 
 /// lbp3 (merge M-R7): other modules' keys (RegisterKeys).
@@ -95,6 +118,23 @@ bool Set(Values& v, const std::string& key, const std::string& value) {
     }
     if (key == "mouse_create_speed") {
         v.mouse_create_speed = Clamp(f, 0.25f, 4.0f);
+        return true;
+    }
+    for (const IntKey& entry : IntKeys) { // merge M-R8
+        if (key == entry.key) {
+            v.*entry.member = std::clamp(i, entry.lo, entry.hi);
+            return true;
+        }
+    }
+    if (key == "gyro_sensitivity") { // merge M-R8 (their range)
+        v.gyro_sensitivity = Clamp(f, 0.0f, 4.0f);
+        return true;
+    }
+    if (key.size() == 11 && key.compare(0, 6, "player") == 0 && key.compare(7, 4, "_pad") == 0 && key[6] >= '1' &&
+        key[6] <= '4') { // merge M-R8: player1_pad .. player4_pad (their names)
+        std::scoped_lock lock{v.players_mutex};
+        v.player_pad[key[6] - '1'] = value.empty() || value.find('\n') != std::string::npos ? "auto" : value;
+        v.player_pad_version++;
         return true;
     }
     if (key == "menu_tab") {
@@ -558,6 +598,16 @@ void SaveOwn() {
         std::fprintf(file, "%s=%d\n", readout.key, int((v.*readout.member).load()));
     }
     std::fprintf(file, "mouse_create_speed=%.2f\nmenu_tab=%d\n", v.mouse_create_speed.load(), v.menu_tab.load());
+    for (const IntKey& entry : IntKeys) { // merge M-R8
+        std::fprintf(file, "%s=%d\n", entry.key, (v.*entry.member).load());
+    }
+    std::fprintf(file, "gyro_sensitivity=%.2f\n", v.gyro_sensitivity.load());
+    {
+        std::scoped_lock lock{v.players_mutex};
+        for (int p = 0; p < 4; ++p) {
+            std::fprintf(file, "player%d_pad=%s\n", p + 1, v.player_pad[p].c_str());
+        }
+    }
     for (const KeyHook& hook : KeyHooks()) { // lbp3 (merge M-R7)
         hook.save(file);
     }

@@ -14,6 +14,7 @@
 
 #include <SDL3/SDL.h>
 #include "../../src/record_pad.h"
+#include "bbport_bug_report.h" // lbppc (merge M-R8)
 #include "lbp3_overlay.h"
 #include "lbp3_record.h"
 
@@ -414,13 +415,16 @@ void End(uint64_t frames_written) {
 } // namespace Lbp3RecordInput
 
 extern "C" int lbp3_record_inputs_wanted(void) {
-    return Lbp3RecordInput::Wanted() ? 1 : 0;
+    // lbppc (merge M-R8): also while the F12 bug report keeps its last 30 s of input (bbport_bug_report.h).
+    return Lbp3RecordInput::Wanted() || BbBugReport::InputsWanted() ? 1 : 0;
 }
 
 extern "C" void lbp3_record_pad(const Lbp3PadRecord* record) {
     using namespace Lbp3RecordInput;
-    // lbppc (merge M-R7): their bug report's input log (Lbp3BugReport::NotePad) is not taken: LBPPC's report is the
-    // launcher's (privacy rules there).
+    // lbppc (merge M-R8): their bug report's input log (Lbp3BugReport::NotePad), for LBPPC's local report.
+    if (record && BbBugReport::InputsWanted()) {
+        BbBugReport::NotePad(*record);
+    }
     if (!Wanted() || !record || record->player < 1 || record->player > Players) {
         return;
     }
