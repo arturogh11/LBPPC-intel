@@ -616,3 +616,83 @@ Progress log (newest last):
 | Slow-PC rule | proposal behind `LBPPC_60FPS_SLOW_PC=1`, measured; not default; start-up rule proposed |
 | Not taken | their overlay file and look (ui_style), Recording / About / Trophies-list / button-mapping / players tabs, perf_stats layout, display monitor / exclusive-mode list, their test_graphics_settings / test_perf_overlay as such, launcher Debug-page keys (I2 rest) |
 | Open | 60 fixed + their adaptive fallback after a live return (RESULTS m6-r2b/r2c); 30 fps latency gap (M-R5) |
+
+## M-R7 (2026-11-27): the rest of their menu, the stuck 60 fps fallback, the slow-PC start-up rule
+
+Worker M-R7, branch `merge-lbp3pc-b4`. Local commits only. Our menu stays the base (every LBPPC row kept).
+
+Progress log (newest last):
+- Step 1 (code): pages Players, Trophies, Recording, About after ours (`menu_tab` 6..9; menu file `tab=players` etc.);
+  Button mapping on the Controls page, on LBPPC's input.ini (PLAN row 29: ours; `gpu/shim/bbport_input_map.*`, their
+  capture + swap rule, writes input.ini and reloads it as F8; `input-map-test` checks it with the runtime's parser);
+  their trophy corner notice (`lbp3gpu_trophy_notice` real) and trophy list with pictures (`lbp3_png` verbatim);
+  their video recording module (`lbp3_record*.cpp` verbatim + lbppc edits: `<user>/videos`, `LBPPC_` file names,
+  record_* keys in lbppc.ini via `BbSettings::RegisterKeys`, off unless `recording=1`; F9; `vk_record.cpp` in,
+  `record_nv12.comp` built; game frames only, generated frames are not recorded; input log fed by our runtime_pad.c,
+  their bug-report input log left out); counter toggles `show_upscaling`, `show_ram_total` (their perf overlay items
+  we lacked; default off). Runtime -> menu functions through `lbp3gpu_set_runtime` (probe.c), so renderer tests link.
+- Step 2: first idea (a deep flip queue: latency read 300 ms) was WRONG: `LBPPC_FLIP_TRACE=1` (new diagnostic in
+  videoout/driver.cpp: every flip queued / taken with vblank count, rate, kind) shows 1 flip between the guest and
+  VideoOut (the latency line's 300 ms is a marker artefact). m7-r2n (started at 60, NO live switch, current build):
+  133-142 of 150 passes single from the heavy part of the movie level to the end, GPU thread idle 50 % there: the
+  "stuck after a live return" is not about live switching (M-R6's "a session started at 60 is fine" compared an older
+  build/run). Cause (trace): sceVideoOutSetFlipRate is port-wide and the vblank loop read it when a flip REACHED it;
+  the GPU thread is 10-16 ms behind, so a 2-present pass's real flip was shown with the next (single) pass's rate 1:
+  held for the even vblank, pass 50-66 ms, counted late, next pass single again, forever. Fix: the rate is latched
+  per flip when the guest asks for it (Request::lbp3_rate, `LBPPC_FLIP_RATE_LATCH=1`). m7-r2l (same route, latch
+  on): real flips now go at rate 0 as meant, but the passes stay single (128-145 of 150 per window from the heavy
+  part on): every frame still reaches VideoOut 15-19 ms after the flip before it (mean 15.6 ms for single frames,
+  17.7 / 18.8 for extra / real), and the guest waits for the previous flip before the next (depth 1), so one frame
+  per 60 Hz vblank does not fit there. NOT FIXED: in that scene their fallback is right for this build; the latch is
+  kept OFF by default (not proven). Next: why this build's GPU thread needs ~16 ms per frame where M-R5's m5-f1-60
+  did 60 there (GPU thread busy ~13 ms per frame) - a host profile of the GPU thread (M-R5's open latency gap).
+- Step 3 (code): start-up rule `LBPPC_60FPS_SLOW_START=1` (off): the game writes `frame_rate_history.txt` next to
+  lbppc.ini in a 60 session; `scripts/frame_rate_env.py` starts the next session at 30 when the last one on the same
+  `BB_GPU_ID` stepped under 25/s over >= 30 s (`LBPPC_60FPS_SLOW_STARTED` -> menu note); choosing a frame rate in the
+  menu removes the file. tests/test_frame_rate_env.py 8 pass.
+- Commits: `e710e1f` (theirs: lbp3_record*, lbp3_png verbatim), `db6e7de` (ours: pages, button mapping, recording
+  wiring, trophy notice, counter items, flip trace / latch (off), start-up rule game side), `c1181e4` (start-up rule
+  in frame_rate_env.py, launcher Debug-page keys).
+- m7-r2 / m7-r2b (r7 plan: every new page opened in the pod, `Menu: page players / trophies / recording / about /
+  controls / counter` logged, no exit or fault; then the live 30/60/FG switches): route to the end (263-266 s).
+- Step 4 (I2 rest): launcher Debug page has show_upscaling, show_ram_total, recording, mouse_create and the start-up
+  rule's switch. New launcher texts, English until translated: "Start slow PCs at 30", its hint ("With a frame rate
+  above 30: ..."), "Upscaler", "PC's total RAM", "Video recording (F9)", "Mouse in Create mode". Menu texts are
+  English (the menu has no translation table except the FSR 4.1 dialog).
+- C++ tests: 33 of 34 targets pass (fsr-driver-test is a harness needing fixture paths); first run showed
+  shared-graphics-test failing on the new key name show_upscaler (its "upscaler=" substring check): renamed
+  show_upscaling. srt-walker-test / taa-shader-test crash only when PowerShell redirects their output (pass run
+  plainly). Python tests: 9 of 10 (known: test_launcher_input mouse).
+- Step 3 measured (Radeon iGPU `BB_GPU_ID=1`, r7n route 240 s): m7-slow1 (60, rule on) wrote
+  `frame_rate_history.txt` (42 windows, 8.95 steps/s); game steps per 5 s window 14-18.6 in the pod, 4.1-4.6 in the
+  movie level's heavy end. m7-slow2 (lbppc.ini frame_rate_limit=60, no tester override, rule on): run.py "Frame rate:
+  limit 60 started at 30: the last 60 fps session on this PC ran 8.9 game steps a second", the game's note line, no
+  hooks; FPS (= steps at 30) median 11.3 against 9.45 presents (~4-5 steps) at 60; heavy end ~9 steps/s against ~4.1.
+  The rule works as built; default (E8) is Ethan's. lbppc.ini restored after the run.
+- Step 5 (m7-r2o, local dead server `BB_SHADNET_SERVER=127.0.0.1:9`, never a real server): "shadNet server ... is
+  offline", "sign-in failed; the game goes on offline"; menu pages frame_rate / players / trophies / about opened in
+  that session; no exit. Recording checked in the same run: recording=1, F9, 10 s, F9: "hevc_nvenc 3840x2160 60 fps",
+  300 frames, 0 dropped, encoder 0.92 ms/frame; files (mp4 29.9 MB + input csv / markers / meta) in
+  out/m-r3-user-merge/videos (git-ignored; never opened). NOT testable without a real server (listed for Ethan):
+  receiving an invitation (BbInvite box, Cross / Circle answer), joining from it, the menu while a co-op session
+  runs, the frame rate row's online lock with a signed-in session.
+- Step 6 (`500c9c5`): WSL Ubuntu 24.04 gcc-14 build of the game: one gcc error (vk_runtime.cpp extent), FFmpeg missing
+  from build.sh's game link (since L3), the package's run paths (refused by their local-path scan) - fixed. C tests:
+  all pass except runtime-test (posix_mutexes assertion at test_runtime.c:157; runtime_mutex.c and the test are as in
+  0.1.6-beta4, so not this merge: open). AppImage built, package checks pass, 0 local paths. The WSL copy is
+  ~/lbppc-m7 (rsync of the worktree; its build.sh patch loop and CRLF ends were adjusted in the copy only).
+- Step 7, R1 after M-R7 (podmovie, defaults, 30): m7-r1 p99 37.2 / latency 14.6 (first launch after the iGPU and WSL
+  work), m7-r1b 36.3 / 11.3, m7-r1c 35.7 / 10.7; FPS 30.0 in all; no exit. Median of three: p99 36.3, latency 11.3.
+
+### M-R7 status at the end (2026-11-27)
+
+| Item | State |
+|---|---|
+| Their tabs as pages | done: Players, Trophies (list + pictures + notice), Recording (module in, off by default), About (co-owners), button mapping (on input.ini), counter items show_upscaling / show_ram_total (off) |
+| Stuck 60 fps fallback | NOT fixed: cause found to be per-frame cost (GPU thread + guest > one 60 Hz vblank in the movie level's heavy part and its end) with a depth-1 flip pipeline; reproduced without any live switch (m7-r2n), so M-R6's "after a live return" framing was wrong. Flip-rate latch built (`LBPPC_FLIP_RATE_LATCH=1`, off), `LBPPC_FLIP_TRACE=1` diagnostic. Next: profile why this build's GPU thread needs ~16 ms per frame there where m5-f1-60 kept 60 |
+| Slow-PC start-up rule | built (`LBPPC_60FPS_SLOW_START=1`, off), measured on the iGPU: works (8.9 steps/s -> next start at 30, ~2x steps in the heavy part). Default = E8, Ethan's |
+| I2 rest | done: launcher Debug-page keys; 6 new texts English until translated |
+| R2 sign-in / invitation | dead local server only: offline sign-in path and menu pages fine; invitation receive / join / co-op menu not testable without a real server |
+| WSL / AppImage | done (runtime-test posix_mutexes open, older than the merge) |
+| R1 | holds on 2 of 3 runs (36.3 / 11.3 and 35.7 / 10.7); the first 37.2 / 14.6 |
+| Not brought over (theirs) | their overlay look (ui_style, fonts, icons), overlay corner / size / opacity / one-line layout options, their bug report (F12, zip) and its input log, the save-list chooser with pictures (lbp3gpu_choice_begin stays inert), drawdiff capture (F10), their per-player controller choice (player_pad "GUID|name", keyboard player choice) and pad_background / gyro sensitivity settings (our runtime_pad.c has its own assignment), their Discord on/off menu row (Discord in-game stays env-only), display monitor / exclusive-mode list, generated (FG) frames in recordings, their test_graphics_settings / test_perf_overlay as such |
