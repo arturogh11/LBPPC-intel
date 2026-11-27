@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* src/runtime_trophies.c (merge step X2): the trophy cases of LittleBigPlanet 3 PC's tests/test_services.c, plus
  * LBPPC's <user>/trophies.log (written on every unlock, read back as unlocked). Synthetic list, no game data. */
+#define _GNU_SOURCE /* putenv under -std=c11 on Linux */
 #undef NDEBUG /* the checks are asserts */
 #include "../src/runtime_trophies.c"
 #include <assert.h>
@@ -20,7 +21,7 @@ int lbp3gpu_trophies_enabled(void) { return trophies_on; }
 /* A trophy list as scripts/trophies.py writes it: platinum 0, gold 1 and bronze 2 under it,
  * and bronze 3 outside the platinum (a DLC-style group). */
 static void write_trophy_list(const char *dir) {
-    char path[300]; snprintf(path,sizeof(path),"%s/trophies.txt",dir);
+    char path[400]; snprintf(path,sizeof(path),"%s/trophies.txt",dir);
     FILE *f=fopen(path,"wb"); assert(f);
     fputs("title\tNPWR00000_00\tTest Game\tA test\n"
           "0\tP\t0\t-1\t-1\tAll of them\tEvery trophy\n"
@@ -30,7 +31,7 @@ static void write_trophy_list(const char *dir) {
     fclose(f);
 }
 static int log_lines(void) {
-    char path[300], line[64]; int n=0;
+    char path[400], line[64]; int n=0;
     snprintf(path,sizeof(path),"%s/trophies.log",test_user_dir);
     FILE *f=fopen(path,"rb");
     while (f && fgets(line,sizeof(line),f)) ++n;
@@ -47,7 +48,7 @@ int main(void) {
     mkdir(trophy_dir,0755);
     write_trophy_list(trophy_dir);
     /* LBPPC logged trophy 3 before the merge: it counts as unlocked. */
-    { char path[300]; snprintf(path,sizeof(path),"%s/trophies.log",test_user_dir);
+    { char path[400]; snprintf(path,sizeof(path),"%s/trophies.log",test_user_dir);
       FILE *f=fopen(path,"wb"); assert(f); fputs("3 1700000000\n",f); fclose(f); }
     static char trophy_env[320]; /* putenv keeps the string (Windows has no setenv) */
     snprintf(trophy_env,sizeof(trophy_env),"LBP3_TROPHY_DIR=%s",trophy_dir);

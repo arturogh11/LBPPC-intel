@@ -30,6 +30,19 @@ Ethan. Route = scripted podmovie (pod 40 s, map, the movie) on the RTX 4090 at 1
 | m5-f4-fg | `=60` + `BB_FRAME_GEN=fsr3` | 30.0 (FG on top) | 33.33 / 1.56 / 37.8 | 28.8 | - (no extra frames: FG wins) | 1.5 |
 | m5-f1-60L / -120L | as 60 / 120 + `BB_FPS_LIMIT=<limit>` | 60.0 / 97.0 | 16.65 / 1.43 / 18.7; 8.34 / 2.14 / 17.2 | 48.5 / 62.0 | 30 | 1.7 / 1.4 |
 
+Radeon iGPU (`BB_GPU_ID=1`, F3 / F5; the iGPU runs this route at ~14 FPS in 30 fps mode, M-R4 m4v-i1g):
+
+| Run | Env | FPS | pacing median / stddev / p99 | latency | sim steps/s median | device loss / 0x17 |
+|---|---|---|---|---|---|---|
+| m5-f3-60 | limit 60 | 13.6 | 66.8 / 14.4 / 101.1 | 221 | 11.8 | none |
+| m5-f5-dxgi | limit 60, `LBPPC_PRESENT=dxgi` | 10.1 | 99.7 / 9.4 / 133.6 | 345 | 5.0 | none |
+| m5-f5-gdi | unlimited, `LBPPC_PRESENT=gdi` | 11.9 | 81.6 / 3.8 / 115.7 | 337 | 10.1 | none |
+
+F5 stability passes (presents arrive, no `0x17`, no device loss). But on a PC that cannot hold 30, the extra frames
+slow the game itself: 11.8 / 10.1 / 5.0 steps a second against ~14 at 30 fps mode, with their status still "Active"
+or "Held back by this PC" (their fallback to single presents did not engage). A slow-PC rule is needed before 60 fps
+can be a default anywhere (E8).
+
 No exit, no fault, no device loss in any run; the movie part of 60 fps runs presents once per pass ("30 fps in menus and
 loading screens"). Latency in 60 fps sessions is in the GPU command thread and the present wait (frames queue on 60 Hz
 vblanks: 22.6 / 13.6 ms of the 61): their port has the same pacing (no low-latency limit).

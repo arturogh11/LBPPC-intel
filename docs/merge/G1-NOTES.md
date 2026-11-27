@@ -1,13 +1,9 @@
-# G1 running notes (vendored gpu/shadps4: their tree as base, ours re-applied)
-
-Resume from here if the PC was rebooted mid-step. Nothing is committed (Ethan: commit only when asked).
-
-## Sources
-
-- Base `d04c7d9`, theirs `0b07b21` (fetched read-only from `research/lbppc-ours` branch `theirs-on-base` into this
-  repo's object store; FETCH_HEAD), ours = working tree at `5d76962` + uncommitted merge step 1 files.
-- Ours before G1 (raw copies of every gpu/shadps4 file their side touched) kept in the scratchpad
-  `g1/ours_raw/` of the session; if lost, ours = `git show HEAD:<path>` (the step 1 files did not touch gpu/shadps4).
+- **P1 run locally (not pushed):** `bash build.sh` (rc 0), the workflow's C++ test list (all of its 20 pass; the
+  29-test script: 28 + the known shared-graphics-overlay-test), its runtime C tests (mp3, videodec, env-compat,
+  trophies: pass), its Python tests (pass). WSL gcc-14 -Werror: runtime_trophies.c, runtime_discord.c,
+  runtime_extra.c, runtime_lbp3_60fps.c, probe.c syntax clean; trophies-test passes (needed `_GNU_SOURCE` and
+  larger path buffers); runtime_services.c needs SDL3 headers WSL lacks (older than M-R5). Full WSL game build not run.
+s = `git show HEAD:<path>` (the step 1 files did not touch gpu/shadps4).
 
 ## Done
 
@@ -512,3 +508,39 @@ Worker M-R5, branch `merge-lbp3pc-b4` from `3faef96`. Ethan: "bring EVERYTHING o
   `tests/test_lbp3_import.py` 4 pass. lbp3_ini_import also skips online_id and their old lbp3_60fps keys. Launcher:
   frame generation list has "Drawn by the game, 60 / 120 FPS / display rate (beta, offline)" (lbppc.ini frame_gen=off +
   frame_rate_limit; S3's launcher half). 8 new launcher texts in strings.json, English until translated (as L2's 12).
+- G3: their XeSS bridge source vendored (`gpu/xess_bridge`, `scripts/build_xess_bridge.ps1`, not built: no MSVC or
+  XeSS SDK on this PC). L1: their `tools/hostprof.py`, `tools/gen_import_names.py` in (hostprof needs their host
+  profiler part of runtime_sampler.c, which L3 left out).
+
+### The menu block (G2 menu / perf stats / display, and what waits on it): plan for the next worker
+
+Not started in M-R5 (size: their `lbp3_overlay.cpp` 3,404 lines, 13 modules, 89 settings fields, driven by their
+presenter). What needs it: R2, the in-game half of S3 (Frame rate limit row), live FG switching (F4's 0.1.6 crash
+case), free camera / teleport / Create mouse switches (A8), the trophy notice, the save-list chooser, the F12 report.
+Order that builds at each step:
+1. Settings union: their `Lbp3Settings::Values` fields BbSettings lacks, as BbSettings fields with LBPPC defaults
+   (display_mode / monitor / window sizes from the launcher's resolution and display, vsync from the present mode,
+   reflex / anti_lag from BB_LOW_LATENCY, players / gyro from runtime_pad, mouse_create* false, lbp3_60fps derived
+   from frame_rate_limit, render_scale 1x, upscale_output "auto", overlay_* their defaults, discord / trophies as X2);
+   their helper functions (FrameRateLimit exists; SetFrameRateLimit: sets the limit, clears frame_gen, as their rule).
+2. Leaf modules verbatim or nearly: `lbp3_ui_style`, `lbp3_version` (LBPPC_VERSION), `lbp3_perf_stats` (our counters
+   added), `lbp3_upscaler_support` (on BbSettings' problems), `lbp3_display` + `lbp3_window_fit` (window.cpp hooks),
+   `lbp3_freecam`, `lbp3_teleport`, `lbp3_mouse`, `lbp3_png`, `lbp3_bug_report` (our builder / privacy rules behind
+   it: F12 hands off to the launcher's report), fonts from `gpu/third_party/fonts`. Inert stand-ins stay for record and
+   drawdiff.
+3. Their overlay compiled beside ours, chosen by `LBPPC_MENU=theirs` (ours default until R2): Init / HandleEvent /
+   Render / Visible / CapturesInput mapped to the places BbOverlay is called (vk_presenter.cpp NotePresent site,
+   window.cpp event loop, bbgpu_overlay_captures_input). Then the api-union functions the menu feeds (freecam_poll,
+   teleport_take, mouse_poll, choice_begin/poll, trophy_notice, player_pad, button_maps) become real.
+4. Ours ported into it: frame generation list (FSR 3 / DLSS / 4.0.1 / 4.0.2, multiplier), FSR 4.1.x backend dialog,
+   invitations, VRAM warning, our perf counters, the frame-gen-vs-60-fps rule (one clears the other).
+5. R2 launch (every page; FG switched live at limit 30 and 60), then the launcher Debug-page keys (I2 rest).
+- **F3 / F5 (Radeon iGPU, `BB_GPU_ID=1`):** no device loss, no 0x17 with limit 60, with DXGI forced (limit 60) and GDI
+  forced (unlimited): F5 stability passes. But the iGPU cannot hold 30 here, and with extra frames on the game itself
+  slows: 11.8 / 5.0 (DXGI) / 10.1 sim steps a second against ~14 in 30 fps mode; their status stays "Active" / "Held
+  back by this PC" (their single-present fallback did not engage). A slow-PC rule is needed before 60 fps is a
+  default (E8). Numbers in RESULTS.md.
+- **F6 (start only, US copy):** online session (local dead server, `LBPPC_60FPS_ONLINE=1`), exact math on (3373 sites):
+  the 60 fps install lines are the same 60 (numbers aside) as the offline run, none "unavailable", "differ" or
+  "failed": their byte checks pass on the exact-math image. EU copy not on this PC: not run.
+- **S3 online guard:** limit 60 + shadNet sign-in -> "Frame rate: limit 60 kept at 30 online", nothing installed.
