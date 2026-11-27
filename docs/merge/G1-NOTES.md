@@ -569,3 +569,26 @@ Open findings: 60 fps latency (~60 ms vs 10.5 at 30, frames queue on 60 Hz vblan
 gives 48 ms at 60 but worse pacing: no default change); 60 fps slows the game on a PC that cannot hold 30 (iGPU 11.8 vs
 ~14 steps/s; their fallback does not engage); the 30 fps latency gap is the GPU thread's per-draw cost (4.0 -> 7.3-7.7 us
 a draw, +2.4 ms a frame; needs their host profiler or another profile to name the part); 08743 x4 (shared with beta 4).
+
+## M-R6 (2026-11-27): the menu block
+
+Worker M-R6, branch `merge-lbp3pc-b4`. Local commits only.
+
+**Decision (for Ethan): their menu content was ported into OURS, not ours into theirs.** Their `lbp3_overlay.cpp`
+(3,404 lines) is driven by their presenter, display, record, bug-report and perf-stats modules and 89 settings fields,
+most of them for features LBPPC does not have (their render-scale / readback / engine-fps patches, their FSR 1 path,
+video recording). Our menu already has every LBPPC feature (FSR 4.1.x dialog, FG 4.0.1 / 4.0.2, DLSS FG multiplier,
+latency, counters, invitations, VRAM warning), so it is the base: their rows with a working feature here were added as
+pages. Their overlay file itself is not in the tree; if Ethan wants their look (ui_style) or their remaining tabs
+(Recording, About, Trophies list, button mapping, players) that is a separate step.
+
+Progress log (newest last):
+- `2d0befe` (theirs): lbp3_freecam / lbp3_teleport / lbp3_mouse verbatim (record_toggle left out).
+- `22fe656` (ours): settings union (mouse_create x4, trophies, menu_tab; SetFrameRateLimit, Apply, FrameRateOnline,
+  FrameRateNeedsRestart), menu pages Picture / Frame rate / Display / Camera / Controls / Counter, menu file
+  `LBPPC_MENU_FILE` (their commands; `tab=<page>`), live display mode + windowed size (window.cpp, not saved: the
+  launcher's Display chooses the start), `settings-union-test`. Build 0 errors, 0 warnings in touched files; C++ tests
+  38 of 41 (known three); Python scripts 9 of 10 (known test_launcher_input mouse).
+- Their test_graphics_settings.cpp / test_perf_overlay.cpp: not taken as such. They test their Lbp3Settings
+  implementation (render_scale, readbacks, engine_fps, fps_limit, their overlay_* perf layout), which the merged tree
+  does not have; their Lbp3Options asserts are in settings-union-test.
