@@ -221,6 +221,7 @@ typedef void (ABI *Ptr2Fn)(uint64_t a, uint64_t b);
 typedef void (ABI *SetCameraFn)(Mat16 camera_to_world, Mat16 projection);
 
 static unsigned char *g;            /* guest image */
+static unsigned char *place_g;      /* lbppc (merge X2): the image for the Discord status's reads, any mode */
 static int mode, animfix, blur = 1, log_stats = 1;
 static int test_mode;               /* 5 = E (no prediction in the extra frame), 6 = G (not flipped), 7 = H (flip hidden),
                                      * 8 = I (G without the render-only calls), 9 = J (G without RenderPrep); mode is then 1 */
@@ -10894,6 +10895,15 @@ static void f89_live_poll(void) {
     fclose(f);
 }
 void runtime_lbp3_60fps_install(unsigned char *image, uint64_t size) {
+    /* lbppc (merge step X2): the Discord status reads where the player is (runtime_lbp3_place) in every session,
+     * 60 fps or not, online too: reads only, no hook. Only on the image these addresses are for (code bytes checked). */
+    {
+        static const unsigned char flip_rate[] = {0xbe, 0x01, 0x00, 0x00, 0x00};
+        if (size > D_GAME + 8 && size > FLIP_RATE_SITE + sizeof(flip_rate) && size > G_RENDER_PREP &&
+            !memcmp(image + FLIP_RATE_SITE, flip_rate, sizeof(flip_rate)) && image[G_RENDER_PREP] == 0x55 &&
+            image[G_SET_CAMERA] == 0x48)
+            place_g = image;
+    }
     /* lbppc (merge steps S1/X1, online guard): in an online session (signed in to shadNet, or BB_ONLINE=1) nothing of
      * this file is installed: no 60 fps passes, no free camera, teleport or Create mouse, until launch F2 (co-op with
      * 60 fps) passes and exact math is shown to stay in step. LBPPC_60FPS_ONLINE=1 lifts it (that test only). */
@@ -12277,8 +12287,10 @@ void runtime_lbp3_place(char *details, size_t details_size, char *state, size_t 
         else snprintf(details, details_size, "Watching a cutscene");
         return;
     }
-    if (!g) return; /* not LittleBigPlanet 3 1.28 (the module did not install): just "Playing" */
-    const uint64_t game = mem_readable((uint64_t)(uintptr_t)GADDR(D_GAME), 8) ? RD64(GADDR(D_GAME)) : 0;
+    /* lbppc (merge X2): place_g, the image checked at install in every mode (g is set only when hooks install). */
+    if (!place_g) return; /* not LittleBigPlanet 3 1.28: just "Playing" */
+    const uintptr_t game_at = (uintptr_t)(place_g + D_GAME);
+    const uint64_t game = mem_readable((uint64_t)game_at, 8) ? RD64(game_at) : 0;
     if (!game || !mem_readable(game + 0x70, 8) || !mem_readable(game + 0x3c0, 16)) {
         snprintf(details, details_size, "Starting up");
         return;
