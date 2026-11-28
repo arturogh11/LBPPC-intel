@@ -412,9 +412,13 @@ bool Swapchain::AcquireNextImage() {
         return AcquireHostImage();
     }
     vk::Device device = instance.GetDevice();
-    vk::Result result =
-        device.acquireNextImageKHR(swapchain, std::numeric_limits<u64>::max(),
-                                   image_acquired[frame_index], VK_NULL_HANDLE, &image_index);
+    vk::Result result;
+    {
+        // lbppc (merge M-R10): as in Present, the swapchain is externally synchronized here.
+        std::scoped_lock reflex_lock{LowLatency::SwapchainMutex()};
+        result = device.acquireNextImageKHR(swapchain, std::numeric_limits<u64>::max(),
+                                            image_acquired[frame_index], VK_NULL_HANDLE, &image_index);
+    }
 
     switch (result) {
     case vk::Result::eSuccess:
@@ -457,7 +461,12 @@ bool Swapchain::Present(vk::Queue queue, u64 present_id) {
         .pImageIndices = &image_index,
     };
 
-    auto result = (queue ? queue : instance.GetPresentQueue()).presentKHR(present_info);
+    vk::Result result;
+    {
+        // lbppc (merge M-R10): Reflex markers and the sleep use this swapchain from other threads.
+        std::scoped_lock reflex_lock{LowLatency::SwapchainMutex()};
+        result = (queue ? queue : instance.GetPresentQueue()).presentKHR(present_info);
+    }
     if (LbppcDrawPos::Enabled()) {
         LbppcDrawPos::Presented();
     }

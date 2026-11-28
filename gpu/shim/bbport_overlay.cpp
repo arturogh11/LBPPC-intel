@@ -3402,7 +3402,20 @@ void Init(const Vulkan::Instance& instance, vk::Format format, u32 image_count) 
     info.Device = instance.GetDevice();
     info.QueueFamily = instance.GetGraphicsQueueFamilyIndex();
     info.Queue = instance.GetGraphicsQueue();
-    info.DescriptorPoolSize = 16;
+    // lbppc (merge M-R10): one descriptor set per texture: the font atlas, the Trophies page's pictures (one per
+    // trophy, 41+ for LBP3), the trophy notice and the save list's pictures. 16 ran out on the Trophies page: the
+    // pictures past it were drawn with a null descriptor set (validation 06563 / 08600) and the device was lost a
+    // few seconds later (m9-r2, m10-r9a/b).
+    info.DescriptorPoolSize = 1024;
+    info.CheckVkResultFn = [](VkResult result) {
+        if (result != VK_SUCCESS) {
+            static std::atomic<int> reported{0};
+            if (reported.fetch_add(1) < 5) {
+                std::printf("Overlay: Vulkan call failed (%d)\n", int(result));
+                std::fflush(stdout);
+            }
+        }
+    };
     info.MinImageCount = std::max(image_count, 2u);
     info.ImageCount = std::max(image_count, 2u);
     info.UseDynamicRendering = true;
