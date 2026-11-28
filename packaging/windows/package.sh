@@ -79,6 +79,8 @@ cp gpu/third_party/wepoll/LICENSE "$dest/licenses/wepoll-LICENSE.txt"
 cp gpu/third_party/httplib/LICENSE "$dest/licenses/cpp-httplib-LICENSE.txt"
 cp packaging/windows/licenses/*.txt "$dest/licenses/" 2>/dev/null || true
 cp launcher/fonts/Fredoka-OFL.txt "$dest/licenses/"
+# The in-game menu's fonts from LittleBigPlanet 3 PC (built into the game: Inter, Fredoka, Patrick Hand, Tabler Icons).
+cp gpu/third_party/fonts/LICENSE-*.txt "$dest/licenses/"
 cp gpu/bbnet/SHADNET-PORT.md "$dest/licenses/online-code-NOTICE.md"
 for package in protobuf abseil-cpp openssl miniupnpc zlib SDL3 ffmpeg; do
     license=/clang64/share/licenses/$package/LICENSE

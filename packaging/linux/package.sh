@@ -98,6 +98,8 @@ cp launcher/assets/logo-128.rgba "$dest/assets/"  # the game window's icon (run.
 cp docs/online.md docs/troubleshooting.md "$dest/docs/"
 cp gpu/third_party/httplib/LICENSE "$dest/licenses/cpp-httplib-LICENSE.txt"
 cp launcher/fonts/Fredoka-OFL.txt "$dest/licenses/"
+# The in-game menu's fonts from LittleBigPlanet 3 PC (built into the game: Inter, Fredoka, Patrick Hand, Tabler Icons).
+cp gpu/third_party/fonts/LICENSE-*.txt "$dest/licenses/"
 cp gpu/bbnet/SHADNET-PORT.md "$dest/licenses/online-code-NOTICE.md"
 for package in libsdl3-0 libprotobuf32t64 libzydis4 libfmt9 libxxhash0; do
     [[ -f /usr/share/doc/$package/copyright ]] && cp "/usr/share/doc/$package/copyright" "$dest/licenses/$package-copyright.txt"
