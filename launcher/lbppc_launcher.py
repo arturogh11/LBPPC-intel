@@ -28,7 +28,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-VERSION = '0.1.6-beta4'
+VERSION = '0.1.7-beta1'
 DISCORD = 'https://discord.gg/YqfBQCU4vc'  # the permanent invite: help, bug reports, finding co-op partners
 # Discord Rich Presence (scripts/discord_presence.py): LBPPC's application on the Discord Developer Portal, whose name
 # Discord shows ("Playing LBPPC") and whose art asset "lbppc" is the picture. Empty: no presence.
@@ -176,7 +176,11 @@ DIAGNOSTICS = [('frame_stats', 'BB_FRAME_STATS', N_('Frame log'), N_('Frame rate
                # merge M-R7: the 60 fps start-up rule for slow PCs (off; E8). Only acts with a frame rate above 30.
                ('slow_start', 'LBPPC_60FPS_SLOW_START', N_('Start slow PCs at 30'),
                 N_('With a frame rate above 30: if the last such session ran the game under 25 steps a second on '
-                   'this PC, the next one starts at 30.'), False)]
+                   'this PC, the next one starts at 30.'), False),
+               # merge M-R10: the same rule while playing (off; E8): 15 s under 25 steps a second -> 30 for the session.
+               ('slow_pc', 'LBPPC_60FPS_SLOW_PC', N_('Drop slow PCs to 30'),
+                N_('With a frame rate above 30: when the game runs under 25 steps a second for 15 seconds, it goes '
+                   'to 30 for the rest of the session.'), False)]
 # The Debug page's Performance overlay: lbppc.ini switches, which the in-game menu (Insert) also changes.
 OVERLAY = [('show_fps', N_('Frame rate'), False), ('show_frame_times', N_('Frame times'), False),
            ('show_latency', N_('Render latency'), False), ('show_vram', N_('Video memory'), False),
