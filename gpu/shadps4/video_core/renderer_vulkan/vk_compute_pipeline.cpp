@@ -106,8 +106,11 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
         .stage = shader_ci,
         .layout = *pipeline_layout,
     };
-    auto [pipeline_result, pipe] =
-        instance.GetDevice().createComputePipelineUnique(pipeline_cache, compute_pipeline_ci);
+    auto [pipeline_result, pipe] = [&] {
+        const auto build_lock = instance.LockPipelineBuild();
+        return instance.GetDevice().createComputePipelineUnique(pipeline_cache,
+                                                                compute_pipeline_ci);
+    }();
     // bbport: as for graphics pipelines, a driver failure skips its dispatches.
     if (pipeline_result != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "Failed to create compute pipeline {}: {}; its dispatches are skipped",

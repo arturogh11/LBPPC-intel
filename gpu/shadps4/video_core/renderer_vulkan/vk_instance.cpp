@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #ifdef _WIN32
 #include "native_fsr411.h"
 #include "native_fg401.h"
@@ -912,6 +913,15 @@ void Instance::CollectDeviceParameters() {
 
     driver_id = driver.driverID;
     vendor_name = driver.driverName.data();
+
+    serialize_pipeline_builds = driver_id == vk::DriverId::eIntelProprietaryWindows;
+    if (const char* env = std::getenv("BB_SERIAL_PIPELINES"); env && *env) {
+        serialize_pipeline_builds = *env != '0';
+    }
+    if (serialize_pipeline_builds) {
+        std::printf("Pipelines: built one at a time (Intel shader compiler)\n");
+        std::fflush(stdout);
+    }
 
     const std::string model_name{GetModelName()};
     const std::string driver_version = GetDriverVersionName();

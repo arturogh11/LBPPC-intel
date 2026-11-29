@@ -1258,6 +1258,9 @@ u32 PipelineCache::BuildPreloaded(std::vector<PreloadJob>& jobs) {
     }
     // One core is left to the rest of the start; BB_PRELOAD_THREADS=1 builds them one by one.
     u32 threads = std::clamp(std::thread::hardware_concurrency(), 2u, 17u) - 1;
+    if (instance.SerializesPipelineBuilds()) {
+        threads = 1; // they would only wait for each other on the build lock
+    }
     if (const char* env = std::getenv("BB_PRELOAD_THREADS"); env && *env) {
         threads = std::clamp<u32>(u32(std::strtoul(env, nullptr, 10)), 1u, 64u);
     }

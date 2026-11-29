@@ -450,8 +450,10 @@ void GraphicsPipeline::Build(vk::PipelineCache pipeline_cache, const Serializati
         .layout = *pipeline_layout,
     };
 
-    auto [pipeline_result, pipe] =
-        device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+    auto [pipeline_result, pipe] = [&] {
+        const auto build_lock = instance.LockPipelineBuild();
+        return device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+    }();
     // bbport: a driver that cannot build one pipeline (ErrorUnknown on some AMD drivers) stopped
     // the game here; the pipeline stays empty instead and the draws that use it are skipped.
     if (pipeline_result != vk::Result::eSuccess) {

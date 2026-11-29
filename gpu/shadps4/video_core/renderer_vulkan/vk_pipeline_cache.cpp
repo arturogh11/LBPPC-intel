@@ -288,9 +288,10 @@ struct PipelineCache::BuildWorkers {
     std::deque<GraphicsPipeline*> queue;
     std::vector<std::jthread> threads;
 
-    explicit BuildWorkers(std::atomic<u32>& done) {
-        // A few cores: the game's own threads and the GPU thread keep the rest.
-        const u32 count = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+    BuildWorkers(std::atomic<u32>& done, bool serial) {
+        // A few cores: the game's own threads and the GPU thread keep the rest; one when the
+        // driver's compiler builds one pipeline at a time.
+        const u32 count = serial ? 1u : std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
         for (u32 i = 0; i < count; ++i) {
             threads.emplace_back([this, &done](std::stop_token token) {
                 Common::SetCurrentThreadName("lbppc:PipelineBuild");
@@ -419,7 +420,7 @@ const GraphicsPipeline* Usable(const GraphicsPipeline* pipeline) {
 
 void PipelineCache::SubmitBackgroundBuild(GraphicsPipeline* pipeline) {
     if (!build_workers) {
-        build_workers = std::make_unique<BuildWorkers>(async_done);
+        build_workers = std::make_unique<BuildWorkers>(async_done, instance.SerializesPipelineBuilds());
     }
     build_workers->Submit(pipeline);
 }
@@ -642,7 +643,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
             sel.runtime_infos, sel.fetch_shader, sel.modules, sdata, false, async);
         if (async) {
             if (!build_workers) {
-                build_workers = std::make_unique<BuildWorkers>(async_done);
+                build_workers = std::make_unique<BuildWorkers>(async_done, instance.SerializesPipelineBuilds());
             }
             async_builds.push_back({sel.graphics_key, pipeline_hash, sdata, it.value().get()});
             build_workers->Submit(it.value().get());

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <mutex>
 #include <span>
 #include <unordered_map>
 
@@ -350,6 +351,21 @@ public:
         return driver_id;
     }
 
+    /// lbppc: Intel's Windows shader compiler (igc64.dll) crashed with a null read while two
+    /// pipelines were built at once (HD Graphics 630, driver 101.2145, on the first level after
+    /// the intro). On Intel's Windows driver pipelines are built one at a time; the lock is
+    /// empty everywhere else. BB_SERIAL_PIPELINES=1 turns it on, =0 off, on any driver.
+    [[nodiscard]] std::unique_lock<std::mutex> LockPipelineBuild() const {
+        if (!serialize_pipeline_builds) {
+            return {};
+        }
+        return std::unique_lock{pipeline_build_mutex};
+    }
+
+    bool SerializesPipelineBuilds() const {
+        return serialize_pipeline_builds;
+    }
+
     /// Returns the current driver version provided in Vulkan-formatted version numbers.
     u32 GetDriverVersion() const {
         return properties.driverVersion;
@@ -572,6 +588,8 @@ private:
     vk::PhysicalDeviceShaderClockFeaturesKHR shader_clock_features;
     vk::PhysicalDeviceComputeShaderDerivativesFeaturesKHR compute_shader_derivatives_features;
     vk::DriverIdKHR driver_id;
+    bool serialize_pipeline_builds{};
+    mutable std::mutex pipeline_build_mutex;
     vk::UniqueDebugUtilsMessengerEXT debug_callback{};
     std::string vendor_name;
     VmaAllocator allocator{};
