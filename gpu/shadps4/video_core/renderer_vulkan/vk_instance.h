@@ -351,15 +351,20 @@ public:
         return driver_id;
     }
 
-    /// lbppc: Intel's Windows shader compiler (igc64.dll) crashed with a null read while two
-    /// pipelines were built at once (HD Graphics 630, driver 101.2145, on the first level after
-    /// the intro). On Intel's Windows driver pipelines are built one at a time; the lock is
-    /// empty everywhere else. BB_SERIAL_PIPELINES=1 turns it on, =0 off, on any driver.
+    /// lbppc: BB_SERIAL_PIPELINES=1 builds pipelines one at a time (for chasing driver compiler
+    /// crashes); the lock is empty otherwise.
     [[nodiscard]] std::unique_lock<std::mutex> LockPipelineBuild() const {
         if (!serialize_pipeline_builds) {
             return {};
         }
         return std::unique_lock{pipeline_build_mutex};
+    }
+
+    /// lbppc: each pipeline is named in the log just before the driver compiles it, on Intel's
+    /// Windows driver (its compiler, igc64.dll, crashed on one of LBP3's pipelines) or with
+    /// LBPPC_PIPELINE_LOG=1, so a crash in the driver's compiler names the shaders it was given.
+    bool LogsPipelineBuilds() const {
+        return log_pipeline_builds;
     }
 
     bool SerializesPipelineBuilds() const {
@@ -589,6 +594,7 @@ private:
     vk::PhysicalDeviceComputeShaderDerivativesFeaturesKHR compute_shader_derivatives_features;
     vk::DriverIdKHR driver_id;
     bool serialize_pipeline_builds{};
+    bool log_pipeline_builds{};
     mutable std::mutex pipeline_build_mutex;
     vk::UniqueDebugUtilsMessengerEXT debug_callback{};
     std::string vendor_name;

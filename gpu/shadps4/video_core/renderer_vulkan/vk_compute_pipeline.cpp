@@ -5,6 +5,7 @@
 
 #include "shader_recompiler/info.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
+#include <cstdio>
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
@@ -108,6 +109,10 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
     };
     auto [pipeline_result, pipe] = [&] {
         const auto build_lock = instance.LockPipelineBuild();
+        if (instance.LogsPipelineBuilds()) {
+            std::printf("Pipeline build: compute %s\n", debug_str.c_str());
+            std::fflush(stdout);
+        }
         return instance.GetDevice().createComputePipelineUnique(pipeline_cache,
                                                                 compute_pipeline_ci);
     }();

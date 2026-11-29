@@ -10,6 +10,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv_quad_rect.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
+#include <cstdio>
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -452,6 +453,10 @@ void GraphicsPipeline::Build(vk::PipelineCache pipeline_cache, const Serializati
 
     auto [pipeline_result, pipe] = [&] {
         const auto build_lock = instance.LockPipelineBuild();
+        if (instance.LogsPipelineBuilds()) {
+            std::printf("Pipeline build: graphics %s\n", debug_str.c_str());
+            std::fflush(stdout);
+        }
         return device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
     }();
     // bbport: a driver that cannot build one pipeline (ErrorUnknown on some AMD drivers) stopped

@@ -914,14 +914,20 @@ void Instance::CollectDeviceParameters() {
     driver_id = driver.driverID;
     vendor_name = driver.driverName.data();
 
-    serialize_pipeline_builds = driver_id == vk::DriverId::eIntelProprietaryWindows;
-    if (const char* env = std::getenv("BB_SERIAL_PIPELINES"); env && *env) {
-        serialize_pipeline_builds = *env != '0';
-    }
+    const auto env_flag = [](const char* name, bool fallback) {
+        const char* env = std::getenv(name);
+        return env && *env ? *env != '0' : fallback;
+    };
+    serialize_pipeline_builds = env_flag("BB_SERIAL_PIPELINES", false);
+    log_pipeline_builds =
+        env_flag("LBPPC_PIPELINE_LOG", driver_id == vk::DriverId::eIntelProprietaryWindows);
     if (serialize_pipeline_builds) {
-        std::printf("Pipelines: built one at a time (Intel shader compiler)\n");
-        std::fflush(stdout);
+        std::printf("Pipelines: built one at a time (BB_SERIAL_PIPELINES)\n");
     }
+    if (log_pipeline_builds) {
+        std::printf("Pipelines: each one is named before the driver compiles it\n");
+    }
+    std::fflush(stdout);
 
     const std::string model_name{GetModelName()};
     const std::string driver_version = GetDriverVersionName();
