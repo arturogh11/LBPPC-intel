@@ -126,3 +126,21 @@ fix (none before it: letters did not reach ImGui). F12 report.txt: "perf now: NV
 RAM 1.5 / 31.1 GB   VRAM 1.6 / 22.8 GB" (m9-r2c; m9-r2b, made 3 s after bug_report=1, read "n/a" before the wait
 fix). The m9-r2 device loss did not come back in 5 more big live resizes (r2c, r2d) with or without the menu open:
 open, cause unknown (gpu_fault_report.txt kept as out/runs/m9-r2-gpu_fault_report.txt; no device-fault extension).
+
+## M-R10 (2026-11-28): release readiness, 0.1.7-beta1
+
+RTX 4090 unless said; 30 fps; numbers only (details in G1-NOTES M-R10).
+
+| Run | Result |
+|---|---|
+| m10-rz* (5 runs, 65 live resizes) + m10-rzv2 / rzfv (28, validation) | no device loss; validation: Reflex marker vs present threading error (fixed in `053007c`), 08743 x2 |
+| m10-r9a / r9b (M-R9's r9.plan) | device lost 2 of 2; validation 06563 / 08600 null descriptor set from the Trophies page on |
+| m10-r9c / d / e (after the pool fix) | 0 of 3; validation 08743 x2 only |
+| m10-soak1080, m10-soak1440 (ran at 1080p) | 54 min each; p99 by sixth 35.7-36.5; VRAM 2323 MiB flat; RAM +7 / +22 MiB |
+| m10-soak1440b (2560x1440), m10-soak4k (3840x2160) | 54 min each; p99 35.7-36.5 / 35.9-36.4; VRAM 2323 / 2364 MiB flat; 0 error lines |
+| m10-cold | 53 slow frames, 9 s with skipped draws (beta 4 55 / 8) |
+| m10-f60-movie / f60-air / f120-manor / fmatch-manor / fun-air | 60.0 / 60.0 / 99.6 / 100.2 / 140 FPS; p99 17.6 / 17.6 / 16.9 / 16.7 / 9.8; 151 world steps per 5 s |
+| m10-fg (live 30 -> 60 -> FSR 3 FG -> off -> 30) | no exit; p99 35.5 |
+| m10-up1 / up2 (beta 4 user, cache, ini) | cache rebuilt once, then 172 of 172 preloaded; settings kept; saves mount; pod reached |
+| m10-ig60 / igstart / ig30soak (Radeon iGPU) | live slow-PC rule at ~15 s; start-up rule "started at 30"; 35 min at 30: 19 FPS, p99 54-57, flat |
+| m10-pkg (zip smoke start) | Game files all present, 778 of 778 pipelines preloaded, 30.0 FPS, version 0.1.7-beta1 |

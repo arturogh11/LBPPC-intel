@@ -847,3 +847,123 @@ Progress log (newest last):
 | R1 | holds: p99 36.2 / 36.3 / 36.1, latency 8.6 / 9.7 / 8.6 |
 | Open | one device loss on a live 3424x1400 resize (m9-r2), not reproduced in 5 tries |
 | Theirs NOT in (final list) | their two-column rows / paper tooltips / Advanced folds / DevRows (rewrite of our pages); their native launcher (launcher/native/lbp3_launcher.cpp: ours is the Python launcher) and scripts/graphics_options.py window planning in run.py (our window = the render size, no window-size setting to plan); their render-scale / readback / engine-fps settings and FSR 1 path (M-R6: no feature here); deferred readback (in the tree, off: not proven); XeSS (needs MSVC + Intel SDK); their online sign-in with a fixed code and the bbnet removal (PLAN: ours kept); in the bug report: screenshot by default, note box, last_context.json every 10 s, teleport.json, scripts/bug_report.py (LBPPC privacy rules); their launcher's perf_diag switch (LBP3_PERF_DIAG works as a variable only); their test_graphics_settings / test_perf_overlay parts for their Lbp3Settings / Lbp3Graphics (no counterpart) |
+
+## M-R10 (2026-11-28): release-readiness testing, 0.1.7-beta1 merge beta packages
+
+Worker M-R10, branch `merge-lbp3pc-b4` from `893476e`. Local commits only (no push, no tag). lbppc.ini backed up
+(hash 8C9EB9F6...) and restored around runs. Added by Ethan mid-run: every merged feature reachable from the menu or
+launcher (defaults unchanged), an F2 co-op test switch `LBPPC_60FPS_ONLINE_TEST=1` (off), out/merge-test-checklist.txt,
+any crash or fault found = blocker before packaging (incl. the resize device loss).
+
+Progress log (newest last):
+- Device loss (m9-r2) FOUND and fixed. Repro: 65 live resizes over 5 runs (rz plans: 12-13 sizes each, menu open then
+  closed, look 3, FG off / FSR 3 / DLSS, lbp3-style ini; m10-rzv/rza/rzf/rzd/rzc) and 28 more with validation
+  (m10-rzv2, m10-rzfv): no device loss. M-R9's exact route r9.plan (every page opened, then the resize): device lost
+  2 of 2 (m10-r9a, m10-r9b). Validation in m10-r9b: from the moment the Trophies page opens,
+  `vkCmdBindDescriptorSets-06563` (VkDescriptorSet 0x0) and `vkCmdDrawIndexed-08600` on the overlay's draws; the device
+  is lost ~10 s later (at the resize: the resize was only when it gave way). Cause: the overlay's ImGui descriptor
+  pool had 16 sets; the Trophies page makes one texture per trophy picture (41+), so the sets past 16 were null and
+  bound. Fix: `DescriptorPoolSize` 1024 and a CheckVkResultFn that logs "Overlay: Vulkan call failed" (bbport_overlay.cpp).
+- Second finding in the same runs (validation, m10-rzv): `Threading-MultipleThreads` vkSetLatencyMarkerNV (Reflex marker,
+  game thread) against vkQueuePresentKHR ("bb:Present") on the same swapchain. Fix: the Reflex state mutex is held
+  around vkQueuePresentKHR and vkAcquireNextImageKHR (LowLatency::SwapchainMutex, vk_swapchain.cpp). Gone in
+  m10-rzv2 / m10-rzfv (only 08743 x2, known).
+- Launcher Debug page: "Drop slow PCs to 30" (`LBPPC_60FPS_SLOW_PC`, off), so both slow-PC rules switch on without
+  files. run.py names `LBPPC_60FPS_ONLINE` (the F2 lift, existing switch) in the log's test switch line.
+- Fix check: r9.plan again with the descriptor pool fix: m10-r9c (validation), m10-r9d, m10-r9e: route to the end, no
+  device loss; validation only 08743 x2 (known). Device loss: 0 in 3 (was 2 of 2).
+- Route exploration (m10-exp): in a level, options / down / cross / cross goes back to the Prologue map (after 8
+  jumps in the manor: map distance 23.5, the map's own means). The same after 9 minutes in the manor did not (m10-soak1080,
+  probe means differ: a pause screen or a later part of the level), so the soaks stayed in the manor after its 9 minutes.
+- Version 0.1.7-beta1 (launcher VERSION, LBPPC-Game.rc 0,1,7,0) built in before the soaks (exe FileVersion 0.1.7-beta1).
+- Soak 1080p (m10-soak1080, RTX 4090, 30 fps, cache warm): 3245 s (54 min) pod, map, manor (walk / jump, menu open
+  once); no exit, no fault, 0 error lines. Per sixth of the run: p99 36.5 / 36.4 / 36.1 / 36.0 / 36.1 / 36.1 ms,
+  stddev 1.19 -> 0.81, FPS 30.0 all, latency 12.5 -> 11.9 ms. VRAM 2323 MiB from the 1st sixth to the end (flat),
+  textures 785 -> 792, process committed 4288 -> 4255 MiB, RAM 1918 -> 1940 MiB (+22 MiB in 45 min). No drift.
+- Python tests 9 of 10 (test_launcher_input "mouse settings survive writing and reading", known).
+- Cold shader cache (m10-cold: podmovie, new empty BB_CACHE_DIR; "Pipeline cache: new"): no exit; 53 slow frames,
+  9 seconds with skipped draws, p99 36.6, stddev 1.01 (beta 4: 55 slow / 8 s skipped; M-R3 merge: 57 / 8).
+- 60 fps offline (F1, RTX 4090, 1080p): movie at 60 (m10-f60-movie): FPS 60.0, p99 17.6, stddev 0.78; airship at 60
+  (m10-f60-air, map-airship distance 0.8): 60.0, p99 17.6, stddev 0.40; manor at 120 (m10-f120-manor): 99.6 FPS, p99
+  16.9; manor at "match" (m10-fmatch-manor): 100.2 FPS, p99 16.7; airship unlimited (m10-fun-air): 140 FPS, p99 9.8.
+  Game speed: 151 world steps per 5 s statistics window in phase 2 in every run (30.2 a second, as at 30). No exit, no
+  fault, level loads in each. Live switching (m10-fg, r8 plan: pages, looks 1/2, 30 -> 60 -> FSR 3 FG -> off -> 30 in the
+  movie): no exit, p99 35.5 at 30.
+- C++ tests (rebuilt): 35 of 37 pass, the known two (fsr-driver-test needs fixture args, shared-graphics-overlay-test).
+- WSL (Ubuntu 24.04, gcc-14, ~/lbppc-m7 rsync, ninja -j4 shim: scratchpad m10wsl.sh): build OK, 0 errors, no warnings in
+  the touched files; build.sh --test: all pass except runtime-test posix_mutexes (known, older than the merge).
+  AppImage packaged twice (second from the committed tree, with the font licences): "Local paths: 0 found" (4 and 35
+  binaries); extracted: 497 files, LICENSE-Inter.txt etc. under opt/lbppc/licenses, no eboot / sprx / CUSA / farc /
+  lbppc.ini / launcher.json. WSL shut down after (its VM had taken free RAM to 5.1 GB; 9.1 GB after).
+- Commits: `053007c` (device loss + Reflex lock), `808e315` (launcher slow-PC switch, run.py F2 name), `89f0080`
+  (0.1.7-beta1 version, docs/beta-0.1.7.md, beta.env lines, font licences in both package scripts).
+- Windows package (packaging/windows/package.sh at `89f0080`; out/NVIDIA-DLSS-LICENSE.txt copied from the beta 4 tree,
+  the DLSS DLLs there and here are byte-identical): dist/LBPPC-0.1.7-beta1-windows.zip, 116,968,917 bytes, sha256
+  2cd3a2393276dfaa358eba61ae360c9093d6e01cca8eb66dec9e02edb79d0a02; "Local paths: 0 found" (3 and 36 binaries);
+  1251 entries, none matching eboot / sprx / CUSA / farc / savedata / lbppc.ini / launcher.json / logs / cache;
+  against beta 4 (outside _internal): + 5 font licences, + scripts frame_rate_env, lbp3_compat, lbp3_env_aliases,
+  lbp3_import, lbp3_ini_import, save_backup, trophies, build_xess_bridge.ps1; nothing removed.
+  AppImage: out/LBPPC-0.1.7-beta1-linux-x86_64.AppImage, 37,669,368 bytes, sha256
+  fc010f65017cd24566ea513ac8d22cbcc60eb39d19fbe357e917bd98c2e1125f.
+- Upgrade path (m10-up1, m10-up2): a copy of the beta 4 test user folder (out/m-r3-user-support), the beta 4 shader
+  cache (out/m-r4-cache-support) and a beta-4-style lbppc.ini (no merge keys; sharpness 0.45, show_fps 1, FSR 3 FG):
+  first start "0 of 0 pipelines preloaded" (cache rebuilt once), second "172 of 172 pipelines preloaded"; "Frame
+  generation: FSR 3.1, 2x", sharpness / show_fps kept in the file; the saves mount ("existing") and the pod is reached
+  (distance 0.5) both times; no exit.
+- m10-soak1440 ran at 1080p, not 1440p: BB_OUTPUT_RES does not override lbppc.ini's output_res ("Output resolution:
+  1920x1080 (live)"; the M-R runs with BB_OUTPUT_RES=1920x1080 were 1080p from the ini anyway). It counts as a second
+  1080p soak: 54 min, 0 error lines, p99 by sixth 36.5 / 36.2 / 36.2 / 36.1 / 36.0 / 35.7, stddev 1.38 -> 0.77, VRAM
+  2323 MiB flat, RAM 1912 -> 1919 MiB. 1440p / 4K soaks rerun with `menu output_res=WxH` after the pod (m10-soak1440b,
+  m10-soak4k; "Output resolution: 2560x1440 (live)" checked). The 4K run on the old plan was stopped after 5 min.
+- Tester message: out/beta-0.1.7-beta1-message.txt (plain text). Ethan's checklist: out/merge-test-checklist.txt.
+- Soak 1440p (m10-soak1440b: output_res 2560x1440 set from the menu after the pod; "Scene resolution: raster
+  2560x1440"): 3263 s, no exit, 0 error lines; p99 by sixth 36.5 / 36.5 / 35.7 / 36.1 / 36.3 / 36.1, stddev 1.26 ->
+  0.85, FPS 30.0, latency 11.9-13.2; VRAM 2323 MiB flat; RAM 1912 -> 1920 MiB; textures 783 -> 803.
+- Soak 4K (m10-soak4k: lbppc.ini had kept 2560x1440 from the run before (the menu saves output_res), then 3840x2160
+  from the menu; "Scene resolution: raster 3840x2160"): 3248 s, no exit, 0 error lines; p99 by sixth 36.0 / 36.4 / 36.2
+  / 36.1 / 36.0 / 35.9, stddev 1.18 -> 0.78, FPS 30.0, latency 11.0-12.8; VRAM 2364 MiB flat; RAM 1890 -> 1902 MiB.
+  lbppc.ini restored after (8C9EB9F6...). Places reached in every soak: pod, Prologue map, manor (the exit after 9
+  minutes does not reach the map; movie and airship are covered by the 60 fps runs).
+- Radeon iGPU (`BB_GPU_ID=1`, 512 MiB device-local, shared-memory textures): m10-ig60 (r7n route, limit 60,
+  `LBPPC_60FPS_SLOW_PC=1`): slow-PC checks 14.0 / 17.3 / 18.0 steps/s -> "30 for the rest of this session" at ~15 s;
+  no exit. m10-igstart (lbppc.ini frame_rate_limit=60 for this run only, `LBPPC_60FPS_SLOW_START=1`): "limit 60 started
+  at 30: the last 60 fps session on this PC ran 8.9 game steps a second"; no exit. m10-ig30soak (30 fps, 2092 s = 35
+  min): no exit, no device loss, 0 error lines; per sixth FPS 18.9-19.3 (the iGPU does not hold 30, as before: M-R3
+  17.1), p99 54.2-56.8, stddev 0.40-1.44, latency 103.6-105.5 ms (flat), VRAM 1175 -> 1182 MiB, RAM 1922 -> 1947 MiB
+  (+25 in the first sixth, flat after), committed 2659 -> 2636 MiB. lbppc.ini restored.
+- Package smoke test (scratchpad m10pkg.ps1, as beta 4's launch_pkg.ps1): the zip unzipped to out/m-r10-pkgcheck,
+  LBPPC.exe --script run.py <dump>: "Game files: all present", "Test switches: none (defaults)", 778 of 778 pipelines
+  preloaded, menu ready, 30.0 FPS at the title; closed after 120 s; game exe ProductVersion 0.1.7-beta1.
+
+### M-R10 status at the end (2026-11-28): release readiness of 0.1.7-beta1
+
+| Item | State |
+|---|---|
+| Device loss (m9-r2) | FIXED: overlay descriptor pool (16 -> 1024; Trophies page pictures); 2 of 2 before, 0 of 3 after on M-R9's route; 93 live resizes in other runs without it. Also fixed: Reflex marker vs present threading error |
+| Soaks (RTX 4090, 30) | 1080p x2 (54 min each), 1440p (54 min), 4K (54 min): no exit, no fault, 0 error / validation lines; p99 35.7-36.5 in every sixth, no drift; VRAM flat; RAM +7 to +22 MiB per run |
+| Cold shader cache | 53 slow frames, 9 s with skipped draws (beta 4: 55 / 8) |
+| 60 fps offline | 60 / 120 / match / unlimited in movie, manor, airship: 60.0 / 99.6 / 100.2 / 140 FPS, game at 30 steps a second in all; live 30 <-> 60 and FG switching: no crash |
+| Radeon iGPU | 35 min at 30: stable (19 FPS, as before); both slow-PC rules work (off by default) |
+| Upgrade from beta 4 | settings kept, cache rebuilt once (then 172 of 172 preloaded), saves load |
+| Tests | C++ 35/37 (known two), Python 9/10 (known), WSL build.sh --test all but runtime-test posix_mutexes (known) |
+| Packages | dist/LBPPC-0.1.7-beta1-windows.zip 116,968,917 bytes sha256 2cd3a2393276dfaa358eba61ae360c9093d6e01cca8eb66dec9e02edb79d0a02; out/LBPPC-0.1.7-beta1-linux-x86_64.AppImage 37,669,368 bytes sha256 fc010f65017cd24566ea513ac8d22cbcc60eb39d19fbe357e917bd98c2e1125f; 0 local paths, no game files; zip smoke-launched |
+| Defaults | unchanged: frame_rate_limit 30, FG default unchanged, Dive In off, LBPPC_LOCAL_PLAYERS 1, Discord in-game off, recording off, F12 off, slow-PC rules off, menu look 0 (LBPPC) |
+| Reachable without files | every merged feature: menu pages (Frame rate, Display, Camera, Controls incl. button mapping and Create mouse, Counter incl. menu look and items, Players, Trophies, Recording incl. F9 / F10, About incl. F12, report picture, Discord, save list) or the launcher's Debug page (slow-PC rules both, Create mouse, recording, counter items); only test switches (F2 lift, flip latch, F103 off) are beta.env lines |
+
+**Verified (numbers and logs):** the list above.
+
+**Left / known (not blockers for a beta):** runtime-test posix_mutexes on Linux (older than the merge); 08743 x2
+validation (shared with beta 4); the iGPU cannot hold 30 (19 FPS) or 60; the soak routes reach pod, map and manor only
+in one session (movie and airship in separate runs); Create mode was not driven by a route (no route reaches it);
+the save list with pictures was never launch-tested (no SaveDataDialog on the routes); BB_OUTPUT_RES does not override
+lbppc.ini (test tooling note); the menu's output resolution is saved to lbppc.ini (as designed); new launcher texts
+are English until translated; XeSS not built; their native launcher, two-column rows and the other items in M-R9's
+"Theirs NOT in" list.
+
+**Only Ethan / testers can check:** eye checks (pod, map, the FNAF level's lights, stripes and SMAA at 1440p / 4K,
+the four menu looks, FG ghosting); the Create mode mouse; real controllers and the controller choice per player, the
+tilt level; the Discord row with Discord running; F12 report and recording by eye (files open); sign-in, invitations and
+co-op on the real server; F2 co-op 60 fps on two PCs (`LBPPC_60FPS_ONLINE=1` on both; the Sync: lines in
+out\last_run.log); a real Linux PC; the default decision for 60 fps / slow-PC rules (E8). Ethan's list:
+out/merge-test-checklist.txt; tester guide docs/beta-0.1.7.md; message out/beta-0.1.7-beta1-message.txt.
+Nothing published, uploaded, tagged or pushed.
