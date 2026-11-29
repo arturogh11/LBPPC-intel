@@ -107,6 +107,11 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
         .stage = shader_ci,
         .layout = *pipeline_layout,
     };
+    if (instance.SkipsPipeline(debug_str)) {
+        std::printf("Pipeline skipped (LBPPC_SKIP_PIPELINES): compute %s\n", debug_str.c_str());
+        std::fflush(stdout);
+        return;
+    }
     auto [pipeline_result, pipe] = [&] {
         const auto build_lock = instance.LockPipelineBuild();
         if (instance.LogsPipelineBuilds()) {

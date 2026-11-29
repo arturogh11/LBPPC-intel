@@ -3,7 +3,11 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cstdlib>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <span>
 #include <unordered_map>
 
@@ -365,6 +369,25 @@ public:
     /// LBPPC_PIPELINE_LOG=1, so a crash in the driver's compiler names the shaders it was given.
     bool LogsPipelineBuilds() const {
         return log_pipeline_builds;
+    }
+
+    /// lbppc: LBPPC_SKIP_PIPELINES=<shader names, comma or space separated> leaves each pipeline
+    /// that uses one of them unbuilt, so its draws are skipped, as when a driver can't build one:
+    /// a pipeline that crashes the driver's compiler costs one effect rather than the game.
+    bool SkipsPipeline(std::string_view shaders) const {
+        static const std::string list = [] {
+            const char* env = std::getenv("LBPPC_SKIP_PIPELINES");
+            return std::string{env ? env : ""};
+        }();
+        for (size_t at = 0; at < list.size();) {
+            const size_t end = std::min(list.find_first_of(", ;", at), list.size());
+            if (end > at && shaders.find(std::string_view{list}.substr(at, end - at)) !=
+                                std::string_view::npos) {
+                return true;
+            }
+            at = end + 1;
+        }
+        return false;
     }
 
     bool SerializesPipelineBuilds() const {

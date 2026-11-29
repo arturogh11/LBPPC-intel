@@ -451,6 +451,11 @@ void GraphicsPipeline::Build(vk::PipelineCache pipeline_cache, const Serializati
         .layout = *pipeline_layout,
     };
 
+    if (instance.SkipsPipeline(debug_str)) {
+        std::printf("Pipeline skipped (LBPPC_SKIP_PIPELINES): graphics %s\n", debug_str.c_str());
+        std::fflush(stdout);
+        return;
+    }
     auto [pipeline_result, pipe] = [&] {
         const auto build_lock = instance.LockPipelineBuild();
         if (instance.LogsPipelineBuilds()) {
