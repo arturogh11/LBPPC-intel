@@ -1700,6 +1700,34 @@ class PasswordCard(BetaNotice):
         self.animate(0, opening=False)
 
 
+_WINDOW_ICONS = {}
+
+
+def set_window_icons(hwnd):
+    """Windows: the window's small and big icons straight from lbppc.ico, each the frame made for the size Windows
+    asks for at this screen's scaling (SM_CXSMICON / SM_CXICON: 16 and 32 at 100 %, 24 and 48 at 150 %), so neither
+    the taskbar nor Alt+Tab shrinks or stretches another size. Tk's own icon handling gave the window no icons of its
+    own (only the class's 16 and 32 px ones), which blurred at the taskbar's 24 px and on scaled screens."""
+    if os.name != 'nt' or not (theme.ASSETS / 'lbppc.ico').is_file():
+        return
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int,
+                                  wintypes.UINT]
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = ctypes.c_ssize_t
+    for kind, metric in ((0, 49), (1, 11)):  # ICON_SMALL: SM_CXSMICON; ICON_BIG: SM_CXICON
+        size = user32.GetSystemMetrics(metric) or (16, 32)[kind]
+        icon = _WINDOW_ICONS.get(size)
+        if not icon:  # kept for the launcher's life: the window uses the handle, it holds no copy
+            icon = _WINDOW_ICONS[size] = user32.LoadImageW(None, str(theme.ASSETS / 'lbppc.ico'), 1, size, size,
+                                                           0x10)  # IMAGE_ICON, LR_LOADFROMFILE
+        if icon:
+            user32.SendMessageW(hwnd, 0x80, kind, icon)  # WM_SETICON
+
+
 class TitleBar:
     """Windows: the window's own title bar (drag to move, minimise, close), the system's taken away. The window keeps
     its taskbar button (WS_EX_APPWINDOW)."""
@@ -1708,6 +1736,9 @@ class TitleBar:
         self.window = window
         width = int(scene['width'])
         scene.image('titlebar', theme.title_bar(width, TITLE_HEIGHT, subtitle), 0, 0, tags=('titlebar',))
+        globe = theme.title_globe(TITLE_HEIGHT)
+        if globe is not None:
+            scene.image('title:globe', globe, *theme.TITLE_GLOBE, tags=('titlebar',))
         close, margin = theme.window_button('close', theme.RED)
         x = width - 12 - (close.width - 2 * margin)
         item = scene.image('title:close', close, x - margin, (TITLE_HEIGHT - close.height) // 2)
@@ -1741,6 +1772,7 @@ class TitleBar:
         style = user32.GetWindowLongW(self.hwnd(), -20)  # GWL_EXSTYLE
         user32.SetWindowLongW(self.hwnd(), -20, (style & ~0x80) | 0x40000)  # not WS_EX_TOOLWINDOW, WS_EX_APPWINDOW
         self.animate_minimise()
+        set_window_icons(self.hwnd())
         # Shown again, so the taskbar picks the changed style up.
         self.window.withdraw()
         self.window.after(10, self.window.deiconify)
@@ -3093,9 +3125,12 @@ class Launcher(tk.Tk):
             except (AttributeError, OSError):
                 pass
             if (theme.ASSETS / 'lbppc.ico').is_file():
-                self.iconbitmap(default=str(theme.ASSETS / 'lbppc.ico'))
-        # Several sizes, so the title bar (16-24 px at 100-150 %) and the taskbar (32-48 px) each get one made for it.
-        globes = [theme.logo_image(size) for size in (256, 64, 48, 32, 24, 16)]
+                self.iconbitmap(default=str(theme.ASSETS / 'lbppc.ico'))  # every window's class icon (dialogs)
+            if not CUSTOM_FRAME:
+                self.after(50, lambda: set_window_icons(int(self.wm_frame(), 16)))
+            return  # the main window's own icons: set_window_icons (TitleBar.show_in_taskbar)
+        # Elsewhere the window manager takes Tk's photos: each size made for itself (theme.logo_icon).
+        globes = [theme.logo_icon(size) for size in (256, 128, 64, 48, 32, 24, 16)]
         if all(globes):
             self._icon = [ImageTk.PhotoImage(globe) for globe in globes]  # kept: Tk does not hold its own reference
             self.iconphoto(True, *self._icon)

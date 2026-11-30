@@ -195,6 +195,11 @@ def image(pil):
         return pil
     from PIL import Image, ImageFilter
     size = (max(1, round(pil.width * U)), max(1, round(pil.height * U)))
+    owner, owner_size, make = pil.info.get('exact') or (None, None, None)
+    if owner == id(pil) and owner_size == pil.size and make is not None:
+        made = make(size[0])  # an icon made at the shown pixel size (lbppc_theme.exact_logo), not resized
+        if made is not None and made.size == size:
+            return made
     owner, owner_size, redraw = pil.info.get('redraw') or (None, None, None)
     if owner == id(pil) and owner_size == pil.size and redraw is not None:
         # Text drawn again at twice its real pixel size and halved once (drawn at 1x, FreeType's whole-pixel
