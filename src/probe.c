@@ -1594,13 +1594,13 @@ static DWORD WINAPI quit_menu_thread(void *unused) {
  * number of distinct LAMS.Translate keys asked and an order-free signature of them; a line when that changes (a screen
  * opened or closed, the cursor moved onto a line with its own text). Keys and counts only. */
 static int translate_trace=-1;
-static SRWLOCK translate_trace_lock=SRWLOCK_INIT;
+static pthread_mutex_t translate_trace_lock=PTHREAD_MUTEX_INITIALIZER;
 static void translate_trace_note(int32_t key, LONG64 now) {
     static uint32_t seen[512];
     static LONG64 window;
     static unsigned count, last_count;
     static uint32_t signature, last_signature;
-    AcquireSRWLockExclusive(&translate_trace_lock);
+    pthread_mutex_lock(&translate_trace_lock);
     if (now/500!=window) {
         if (window && (count!=last_count || signature!=last_signature)) {
             printf("Translate trace: %u keys, set %08x\n",count,signature);
@@ -1615,7 +1615,7 @@ static void translate_trace_note(int32_t key, LONG64 now) {
         if (seen[i]==k) break;
         if (!seen[i]) { seen[i]=k; ++count; signature^=k*2654435761u; break; }
     }
-    ReleaseSRWLockExclusive(&translate_trace_lock);
+    pthread_mutex_unlock(&translate_trace_lock);
 }
 static ABI const uint16_t *quit_menu_translate(int32_t key) {
     static const uint16_t label[]=u"Quit Game", confirm[]=u"Press again to quit", empty[]=u"";
