@@ -13,7 +13,8 @@ import sys
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 FONTS = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) / 'fonts'
-# The logo (the stitched globe): logo.png, and lbppc.ico for the window's and LBPPC.exe's icon.
+# The logo (the stitched globe, 0.2.0): logo.png (459 px, transparent), lbppc.ico for the window's and LBPPC.exe's icon,
+# logo-256.png for Linux menus, logo-128.rgba for the game window (run.py). Made from Ethan's LBPPC-Icons files.
 ASSETS = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) / 'assets'
 
 
@@ -339,11 +340,10 @@ def title_bar(w, h, subtitle):
     img = felt(w * S, h * S, (14, 17, 30)).convert('RGBA')
     d = ImageDraw.Draw(img)
     d.line((0, h * S - 2 * S, w * S, h * S - 2 * S), fill=LIME, width=2 * S)
-    globe = logo_image(h - 10)
+    globe = logo_image((h - 8) * S)  # straight from logo.png at the drawing scale: one resize, sharp when scaled up
     if globe:
-        globe = globe.resize((globe.width * S, globe.height * S), Image.LANCZOS)
-        img.alpha_composite(globe, (9 * S, (h * S - globe.height) // 2))
-    x = 9 * S + (globe.width + 5 * S if globe else 2 * S)
+        img.alpha_composite(globe, (8 * S, (h * S - globe.height) // 2))
+    x = 8 * S + (globe.width + 6 * S if globe else 3 * S)
     f = font(17, 'Bold')
     logo = sticker_text('LBPPC', f, ORANGE, CREAM, 3 * S)
     img.alpha_composite(logo, (x, (h * S - logo.height) // 2))

@@ -2647,7 +2647,7 @@ class Launcher(tk.Tk):
 
         def quoted(word):  # the desktop entry spec's quoting
             return '"' + re.sub(r'(["`$\\])', r'\\\1', word) + '"'
-        icon = theme.ASSETS / 'logo.png'
+        icon = theme.ASSETS / 'logo-256.png'
         entry =('[Desktop Entry]\nType=Application\nName=LBPPC (direct)\n'
                  'Comment=LittleBigPlanet 3 on PC, straight into the game\n'
                  f'Exec={" ".join(quoted(word) for word in command)}\n'
@@ -3094,10 +3094,11 @@ class Launcher(tk.Tk):
                 pass
             if (theme.ASSETS / 'lbppc.ico').is_file():
                 self.iconbitmap(default=str(theme.ASSETS / 'lbppc.ico'))
-        globe = theme.logo_image(64)
-        if globe:
-            self._icon = ImageTk.PhotoImage(globe)  # kept: Tk does not hold its own reference
-            self.iconphoto(True, self._icon)
+        # Several sizes, so the title bar (16-24 px at 100-150 %) and the taskbar (32-48 px) each get one made for it.
+        globes = [theme.logo_image(size) for size in (256, 64, 48, 32, 24, 16)]
+        if all(globes):
+            self._icon = [ImageTk.PhotoImage(globe) for globe in globes]  # kept: Tk does not hold its own reference
+            self.iconphoto(True, *self._icon)
 
     def close(self):
         if self.process:

@@ -131,9 +131,7 @@ grep '^Local paths:' out/path-scan.txt
 
 install -m755 packaging/linux/AppRun "$appdir/AppRun"
 cp packaging/linux/lbppc.desktop "$appdir/lbppc.desktop"
-out/pyenv-linux/bin/python -c 'import sys; from PIL import Image
-Image.open(sys.argv[1]).convert("RGBA").resize((256, 256), Image.LANCZOS).save(sys.argv[2])' \
-    launcher/assets/logo.png "$appdir/lbppc.png"
+cp launcher/assets/logo-256.png "$appdir/lbppc.png"  # the stitched globe, 256 px (launcher/lbppc_theme.py)
 ln -s lbppc.png "$appdir/.DirIcon"
 mkdir -p "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/256x256/apps"
 cp packaging/linux/lbppc.desktop "$appdir/usr/share/applications/"
