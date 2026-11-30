@@ -22,9 +22,11 @@ the other. **The launcher's new texts are in English for now** (translations com
 opening the saves folder are in the Save file list; the log file opens from the log window (Show log).
 
 **What's new in 0.2.0 beta 1** (from the merge):
-- **60 fps mode** (offline): launcher **Frame rate**, or the in-game menu's **Frame rate** page: 30 (the original
-  game, default), 60, 120, match the display, or no limit. The game itself still steps 30 times a second; the extra
-  frames are drawn in between. Online it stays at 30 for now (see the co-op test in section 4 for the one exception).
+- **60 fps mode, now the default, online too**: launcher **Frame rate**, or the in-game menu's **Frame rate** page:
+  30 (the original game), 60 (default), 120, match the display, or no limit. The game itself still steps 30 times a
+  second; the extra frames are drawn in between. If you picked 30 yourself it stays 30; a 30 that an earlier beta's
+  launcher wrote by itself becomes 60 once. Online trouble at 60: `LBPPC_60FPS_ONLINE=0` in `beta.env` keeps online
+  games at 30.
   **Going from 30 to a higher rate in the in-game menu needs a restart** (the menu says so and has an Apply and
   restart button); between higher rates, and back to 30, it changes at once.
 - **Frame generation together with 60 fps**: frame generation (FSR 3.1 or DLSS) can now run on top of the game's own
@@ -82,7 +84,7 @@ time. The log's first lines say `Test switches: ...`. On Linux, a `beta.env` you
 `~/.local/share/LBPPC` is kept as it is: add the line yourself.
 
 New in this beta:
-- `LBPPC_60FPS_ONLINE=1`: **only for the co-op 60 fps test** (section 4), with a friend who also runs 0.2.0 beta 1.
+- `LBPPC_60FPS_ONLINE=0`: online games at 30 again (as before 0.2.0), if co-op at 60 gives you trouble.
 - `LBPPC_FLIP_RATE_LATCH=1`: 60 fps only, if the frame rate falls back to 30 by itself in a busy level and stays there.
 - `LBPPC_F103_HOTENV=0`: only if something with bloom or glow looks different from 0.1.6 (a speed fix off).
 
@@ -107,11 +109,10 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
       try "Next start at 30 if this PC was too slow" and "Go to 30 while playing if this PC is too slow". Do they help? Tell us your GPU.
 
 ### Co-op at 60 fps (two PCs, F2)
-This needs two players on two PCs, both on 0.2.0 beta 1, both signed in. Online games normally stay at 30. For this
-test only, both of you turn on the line `LBPPC_60FPS_ONLINE=1` in `beta.env` (then set the frame rate in the menu).
+This needs two players on two PCs, both on this beta, both signed in. Online games now run at your frame rate (60 by
+default); nothing to turn on.
 1. Both players at 60: play the reset tutorial, then one story level together, about 15 minutes.
 2. One player at 60, the other at 30 (Frame rate page): the same again, about 15 minutes.
-3. Then turn the line off again (put the `#` back).
 
 What to look for and tell us: does the session stay together (nobody thrown out, nobody frozen)? Is a wheel or
 object stuck for one player and not the other? Does it stutter more than at 30? After each part, both players click
@@ -201,6 +202,6 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
       #40, #74): no crash? Do outlines look closed?
 - [ ] Create mode mouse
 - [ ] Recording (F9), F12 report, Discord status, save list
-- [ ] Co-op at 60 (two PCs, `LBPPC_60FPS_ONLINE=1`), reports from both players
+- [ ] Co-op at 60 (two PCs, the default), reports from both players
 - [ ] Anything worse than beta 4
 - [ ] One report per test, with which switch was on

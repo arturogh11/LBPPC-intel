@@ -373,7 +373,8 @@ void Load() {
             Set(v, "object_motion_cache", cache);
         }
     }
-    // lbp3 F119 (merge S2): run.py's session limit (an env set by a tester, or 30 forced online). Not saved unless the
+    // lbp3 F119 (merge S2): run.py's session limit (an env set by a tester, the slow-PC rule, or 30 online with
+    // LBPPC_60FPS_ONLINE=0). Not saved unless the
     // menu changes it (the file's value is kept by Save's unknown-key rule only when the menu never set it: see Save).
     if (const char* limit = std::getenv("LBPPC_FRAME_RATE_LIMIT"); limit && *limit) {
         v.frame_rate_limit = NormalizeFrameRateLimit(std::atoi(limit));
@@ -448,13 +449,14 @@ void SetFrameRateLimit(int limit) {
 }
 
 bool FrameRateOnline() {
-    // As scripts/frame_rate_env.py and runtime_lbp3_60fps.c: any of these is an online session; 30 there until F2.
+    // As scripts/frame_rate_env.py and runtime_lbp3_60fps.c: any of these is an online session. Since 0.2.0 online
+    // runs at the player's limit too (Ethan's co-op test at 60); LBPPC_60FPS_ONLINE=0 keeps online sessions at 30.
     const char* online = std::getenv("BB_ONLINE");
     const char* npid = std::getenv("BB_SHADNET_NPID");
     const char* user = std::getenv("LBPPC_NP_USER");
-    const char* lift = std::getenv("LBPPC_60FPS_ONLINE");
+    const char* opt_out = std::getenv("LBPPC_60FPS_ONLINE");
     const bool is_online = (online && online[0] == '1') || (npid && *npid) || (user && *user);
-    return is_online && !(lift && lift[0] == '1');
+    return is_online && opt_out && std::strcmp(opt_out, "0") == 0;
 }
 
 bool FrameRateNeedsRestart() {

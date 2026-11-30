@@ -28,7 +28,7 @@ Open it with **Insert** on the keyboard, or **L3 + R3** on a controller, or from
 then **PC settings** in the PC section at the bottom (Circle or Esc brings you back to the game's Settings screen).
 New pages:
 
-- **Frame rate:** 30 (the original game, the default), 60, 120, match your display, or no limit. See "Higher frame
+- **Frame rate:** 30 (the original game), 60 (the default), 120, match your display, or no limit. See "Higher frame
   rates" below.
 - **Display:** display mode, window size, monitor and exclusive mode, changed while you play. These apply to the
   running game; the launcher's Display settings still choose how the game starts.
@@ -50,16 +50,18 @@ why it is greyed out). The old looks are still there: Game > Menu look has LBPPC
 
 The menu is in English for now.
 
-### Higher frame rates (beta, offline only)
+### Higher frame rates (60 by default, online too)
 
-- Choose 60, 120, your display's rate or no limit on the **Frame rate** page. The game itself still steps 30 times a
-  second, so it plays at the right speed; the extra frames are drawn in between.
+- **60 is the default.** Choose 30 (the original game), 120, your display's rate or no limit on the **Frame rate**
+  page. The game itself still steps 30 times a second, so it plays at the right speed; the extra frames are drawn in
+  between. If you chose 30 yourself, it stays 30.
 - **A change from 30 to a higher rate applies after you restart the game.** The menu tells you when a restart is
   needed.
 - **Frame generation works on top of it:** at 60 with FSR 3.1 or DLSS frame generation you get up to 120 frames a
   second on a fast enough display. Frame rate and frame generation are two separate settings, in the launcher and in
   the menu.
-- **Online, the game stays at 30** for now.
+- **Online too:** co-op runs at your frame rate. If online play at 60 gives you trouble, the line
+  `LBPPC_60FPS_ONLINE=0` in `beta.env` keeps online games at 30.
 - **Slow PCs:** if your PC can't keep up at 60, two rules on the launcher's **Debug** page can help: "Next start at 30
   if this PC was too slow" and "Go to 30 while playing if this PC is too slow". Both are off by default.
 
@@ -176,8 +178,8 @@ launcher's save file list, choose **Import from LittleBigPlanet 3 PC...**.
 
 These are still open. Reports help:
 
-- **Higher frame rates are a beta.** They work offline only, and slower PCs (laptops, built-in graphics) may not keep
-  up at 60. Try the slow-PC rules on the Debug page.
+- **Slower PCs at 60** (laptops, built-in graphics) may not keep up. Choose 30 on the Frame rate page, or try the
+  slow-PC rules on the Debug page.
 - **Particles, smoke and gas in strong wind** (#43) can behave strangely.
 - **Climbing:** Sackboy can sometimes jump to another spot while climbing, and hop on some ground. The timing fix
   above may help; tell us if it still happens.

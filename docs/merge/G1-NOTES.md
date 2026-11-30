@@ -1358,3 +1358,34 @@ junction, so the other workers' unfinished edits were not in it); -j4, free memo
    version and GPU name (the log header has them); whether it dies at the title, the intro or the first level; for a
    device lost, the "Compiling at the fault" lines and the last "Frame stats" line before it; Windows Event Viewer >
    System, a Display "4101" (driver stopped responding) entry at that time.
+
+## 60 fps by default, online too; the launcher keeps in-game frame rate changes (2026-11-30)
+
+- Ethan: "60 FPS should be default". No frame_rate_limit line now means 60: scripts/frame_rate_env.py DEFAULT_LIMIT,
+  BbSettings::FrameRateDefault (Values::frame_rate_limit{60}), launcher FRAME_RATE_DEFAULT. An explicit
+  frame_rate_limit=30 stays 30. The launcher never writes the default into a file without the line.
+- Written-by-default 30: the merge betas' launcher (0.1.7-beta1 from 92dac97, and 0.2.0-beta1) wrote
+  frame_rate_limit=30 on every save, chosen or not (0.1.7: even over another value while frame generation was on);
+  0.1.5 and older never wrote the key, and the game's Save writes it only when the menu changed it. So once per
+  launcher.json (marker frame_rate_default=60 in launcher.json), a frame_rate_limit=30 is dropped from lbppc.ini
+  (forget_written_frame_rate). A tester who chose 30 on purpose gets 60 once and picks 30 again; after that it stays.
+- Online at 60 by default (Ethan's co-op test: "works like a charm"): LBPPC_60FPS_ONLINE=0 brings back online at 30
+  (frame_rate_env.online_at_30, BbSettings::FrameRateOnline, runtime_lbp3_60fps.c's guard). Online the free camera's
+  hooks stay off (frame_rate_env sets LBPPC_FREECAM=0 online; the 60 fps hooks bring them with them, LBP3_FREECAM=0
+  skips them), so free camera, teleport and Create mouse stay offline-only. packaging/beta.env: the opt-out line,
+  commented. Not changed: the in-game menu texts shown only online with the opt-out (bbport_overlay.cpp "30 (online)",
+  "Online the game runs at 30 ... until co-op at 60 has been checked.") belong to the overlay redesign.
+- Slow-PC rules unchanged (LBPPC_60FPS_SLOW_START, LBPPC_60FPS_SLOW_PC off): a weak PC now starts at 60 and stays
+  there however slow (the game steps fewer than 30 times a second: slow motion, not dropped frames), until the
+  player picks 30 or turns a Debug-page rule on.
+- Design C1 (docs/merge/SETTINGS-OVERLAY-DESIGN.md step 1): _save_settings wrote frame_gen= and frame_rate_limit= from
+  the lists the launcher loaded at its start, so finished() -> refresh_game() -> store() undid in-game changes. Now
+  each key is written only when the launcher's value differs from what it last read from or wrote to lbppc.ini
+  (_INI_SYNCED); finished() re-reads both (reload_ini_choices: lists, the custom-limit entry, hints) and the Extras /
+  Controls checkboxes (IniSwitches.reload) before refresh_game(); Make a report reads without resyncing. Those two
+  keys are the only lbppc.ini lines save_settings writes; the other launcher controls write their line at the click
+  (latest wins). Left: the game's own Save writes frame_gen= from its memory, so a launcher change made while the
+  game runs is replaced if the game saves later (the game's is then the latest).
+- Tests: tests/test_frame_rate_env.py (default 60, online, opt-out, free camera online), tests/test_launcher_ini_sync.py
+  (game change kept, launcher change written, latest wins, custom kept, default not written, the one-time drop),
+  tests/test_settings_union.cpp and test_graphics_settings.cpp (default 60, FrameRateOnline opt-out).

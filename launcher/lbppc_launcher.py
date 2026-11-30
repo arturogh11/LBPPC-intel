@@ -106,13 +106,16 @@ UPSCALING = [(N_('Off (plain scaling)'), 'off'), (N_('FSR 1, no sharpening'), 'f
 # BB_LOW_LATENCY: NVIDIA Reflex (AMD Anti-Lag 2 on AMD), with the 30 FPS limit kept before each game frame.
 LATENCY = [(N_('On (NVIDIA Reflex / AMD Anti-Lag 2)'), 'on'), (N_('On + Boost (NVIDIA)'), 'boost'), (N_('Off'), 'off')]
 # lbppc.ini frame_rate_limit (LittleBigPlanet 3 PC's 60 fps, merge step S3): the game draws the in-between frames
-# itself (the menu's names). Offline only for now (scripts/frame_rate_env.py). merge M-R11 (Ethan): a list of its own;
-# frame generation adds its frames between the drawn ones (LBPPC_60FPS_WITH_FG=0: their never-both rule).
+# itself (the menu's names). 60 by default since 0.2.0, online too (LBPPC_60FPS_ONLINE=0: online at 30;
+# scripts/frame_rate_env.py). merge M-R11 (Ethan): a list of its own; frame generation adds its frames between the
+# drawn ones (LBPPC_60FPS_WITH_FG=0: their never-both rule).
 FRAME_RATE_LIST = [(N_('30 (original)'), '30'), (N_('60 (beta)'), '60'), (N_('120 (beta)'), '120'),
                    (N_('Match display (beta)'), '0')]
 FRAME_RATES = {'rate60': '60', 'rate120': '120', 'rate0': '0'}  # launcher.json frame_gen values before M-R11
 # A limit the in-game menu set that is not in the list (unlimited, a custom number): shown as itself, kept on save.
 FRAME_RATE_CUSTOM = 'custom'
+# frame_rate_limit when lbppc.ini has no line (scripts/frame_rate_env.py DEFAULT_LIMIT, BbSettings::FrameRateDefault).
+FRAME_RATE_DEFAULT = '60'
 OPTIONS = [('resolution', N_('Resolution'), RESOLUTIONS,
             N_('Lower runs faster on a slow PC; wider than 16:9 shows more.')),
            ('display', N_('Display mode'), DISPLAY_MODES,
@@ -199,7 +202,9 @@ DEBUG_PANELS = [(N_('Logs'), ('frame_stats', 'profile', 'positions', 'friends_lo
 # The counter, recording, reports, the Create mouse and the other lbppc.ini switches the in-game menu also changes:
 # launcher_options.py (Extras, Controls and Debug pages; merge M-R11).
 DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': 'dlss', 'latency': 'on',
-            'upscaling': 'off', 'sharpening': 'medium', 'beta_notice_seen': False, 'frame_rate': '30',
+            'upscaling': 'off', 'sharpening': 'medium', 'beta_notice_seen': False, 'frame_rate': FRAME_RATE_DEFAULT,
+            # The default frame rate this launcher.json has seen (forget_written_frame_rate): '' before 0.2.0.
+            'frame_rate_default': '',
             'online': False, 'online_name': '', 'password': '', 'lbppc_signin': None, 'discord_presence': True, 'save_file': save_files.MAIN, 'discord_app_id': '',
             'diagnostics': {key: on for key, _env, _title, _hint, on in DIAGNOSTICS},
             # Not shown: the LBPPC server unless launcher.json names another (a test server on this PC).
@@ -339,7 +344,9 @@ def _dpapi(data, protect):
         ctypes.windll.kernel32.LocalFree(result.data)
 
 
-def load_settings():
+def load_settings(sync=True):
+    """launcher.json with lbppc.ini's frame_gen and frame_rate_limit. sync=False (Make a report): the launcher's record
+    of the file (_INI_SYNCED) is left as it is."""
     try:
         values = json.loads(SETTINGS.read_text(encoding='utf-8'))
         values.setdefault('password', values.get('shadnet_password', ''))  # 0.0.1 betas' name for it
@@ -361,11 +368,46 @@ def load_settings():
     # them there too). Before, the frame rates were frame_gen values ('rate60'...): those mean frame generation off.
     if settings['frame_gen'] in FRAME_RATES or settings['frame_gen'] == 'rate_custom':
         settings['frame_gen'] = 'off'
-    settings['frame_gen'] = ini_frame_gen() or settings['frame_gen']
-    limit = ini_values().get('frame_rate_limit') or '30'
-    settings['frame_rate'] = FRAME_RATE_CUSTOM if custom_limit(limit) else \
-        limit if limit in {value for _name, value in FRAME_RATE_LIST} else '30'
+    if settings.get('frame_rate_default') != FRAME_RATE_DEFAULT:
+        forget_written_frame_rate()
+        settings['frame_rate_default'] = FRAME_RATE_DEFAULT
+    read_ini_choices(settings, sync)
     return settings
+
+
+# lbppc.ini's frame_gen and frame_rate_limit as the launcher last read or wrote them (design C1: the in-game menu changes
+# the same two lines; the launcher writes one only when its own list changed since, so closing the game never puts the
+# launcher's older value back). None: the file had no such line.
+_INI_SYNCED = {}
+
+
+def read_ini_choices(settings, sync=True):
+    """frame_gen and frame_rate from lbppc.ini into `settings` (the file wins over launcher.json), and remembered as
+    what the file says (_INI_SYNCED). At start and after the game closes (Launcher.reload_ini_choices)."""
+    ini = ini_values()
+    settings['frame_gen'] = ini_frame_gen() or settings['frame_gen']
+    limit = ini.get('frame_rate_limit') or FRAME_RATE_DEFAULT
+    settings['frame_rate'] = FRAME_RATE_CUSTOM if custom_limit(limit) else \
+        limit if limit in {value for _name, value in FRAME_RATE_LIST} else FRAME_RATE_DEFAULT
+    if sync:
+        _INI_SYNCED.clear()
+        _INI_SYNCED.update(frame_gen=ini.get('frame_gen'), frame_rate_limit=ini.get('frame_rate_limit'))
+    return settings
+
+
+def forget_written_frame_rate():
+    """Once per launcher.json (0.2.0, 60 by default): 0.1.7-beta1 and 0.2.0-beta1's launcher wrote frame_rate_limit=30
+    into lbppc.ini on every save, chosen or not, so a 30 there is the old default and is dropped (no line = 60). The
+    in-game menu writes the line only when the player changes it; after this, an explicit 30 stays 30."""
+    try:
+        lines = INI.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return False
+    if ini_values().get('frame_rate_limit') != '30':
+        return False
+    INI.write_text('\n'.join(line for line in lines if line.split('=', 1)[0].strip() != 'frame_rate_limit') + '\n',
+                   encoding='utf-8')
+    return True
 
 
 _SETTINGS_LOCK = threading.Lock()  # the sign-in is saved from the friends list's thread too
@@ -398,16 +440,25 @@ def _save_settings(values):
             os.chmod(SETTINGS, 0o600)
         except OSError:
             pass
-    # lbppc.ini: frame_gen set, its other lines kept.
+    # lbppc.ini: frame_gen and frame_rate_limit, each only when the launcher's list changed since the launcher last read
+    # or wrote the file (_INI_SYNCED): the in-game menu changes the same lines, and its later change must stay (design
+    # C1). frame_rate_limit (merge M-R11: its own list): a limit the list lacks ('custom') is the file's and kept; the
+    # default (60) is not written into a file without the line (no line means the default).
     lines = INI.read_text(encoding='utf-8').splitlines() if INI.is_file() else []
-    lines = [line for line in lines if not line.startswith('frame_gen=')]
-    lines.append(f"frame_gen={values['frame_gen']}")
-    # frame_rate_limit (merge M-R11: its own list): a limit the in-game menu set that the list lacks ('custom') is kept.
-    rate = values.get('frame_rate', '30')
-    if rate != FRAME_RATE_CUSTOM:
-        lines = [line for line in lines if not line.startswith('frame_rate_limit=')]
-        lines.append(f'frame_rate_limit={rate}')
-    INI.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    current = {line.split('=', 1)[0].strip(): line.split('=', 1)[1].strip() for line in lines if '=' in line}
+    wanted = {'frame_gen': values['frame_gen']}
+    rate = values.get('frame_rate', FRAME_RATE_DEFAULT)
+    if rate != FRAME_RATE_CUSTOM and not (rate == FRAME_RATE_DEFAULT and current.get('frame_rate_limit') is None):
+        wanted['frame_rate_limit'] = rate
+    changed = False
+    for key, value in wanted.items():
+        if current.get(key) is not None and (value == _INI_SYNCED.get(key, value) or current.get(key) == value):
+            continue  # the launcher's list is as the file was: the file's line (maybe the game's newer one) stays
+        lines = [line for line in lines if line.split('=', 1)[0].strip() != key] + [f'{key}={value}']
+        _INI_SYNCED[key] = value
+        changed = True
+    if changed:
+        INI.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
 def host_environment():
@@ -483,7 +534,7 @@ def make_report(friends=None):
     path = reports / time.strftime('LBPPC-report-%Y%m%d-%H%M%S.zip')
     # The same replacements as the logs get while the game runs (scripts/log_privacy.py), one scrubber for the
     # whole report so a label means the same thing in every file. Logs from before 0.1.1 were written unscrubbed.
-    settings = load_settings()
+    settings = load_settings(sync=False)
     scrub = report_scrubber(settings, friends)
 
     logs = sorted((DATA / 'out' / 'logs').glob('run-*.log'))[-3:]
@@ -2028,6 +2079,8 @@ class Launcher(tk.Tk):
             scene.widget(box, cx, cy + 22, half, 28)
             hint_item = self.text(cx + 2, cy + 54, self.fit(t(hint), half))
             self.choices[key] = (var, values)
+            self.choice_boxes = getattr(self, 'choice_boxes', {})
+            self.choice_boxes[key] = box  # reload_ini_choices changes the Frame rate list
             self.hint_items = getattr(self, 'hint_items', {})
             self.hint_items[key] = hint_item
             self.frame_rate_half = half
@@ -2331,6 +2384,33 @@ class Launcher(tk.Tk):
         elif self.process:
             self.set_state(t('Used the next time the game starts.'), MUTED)
 
+    def reload_ini_choices(self):
+        """Frame rate and Frame generation as lbppc.ini has them now (design C1): the in-game menu changes the same
+        lines while the game runs; the launcher's lists follow it, so its next save keeps the game's choice."""
+        read_ini_choices(self.settings)
+        if not hasattr(self, 'choices'):
+            return
+        for key in ('frame_gen', 'frame_rate'):
+            if key not in self.choices:
+                continue
+            var, values = self.choices[key]
+            if key == 'frame_rate':
+                values[:] = [(name, value) for name, value in values if value != FRAME_RATE_CUSTOM]
+                limit = custom_limit(ini_values().get('frame_rate_limit'))
+                if limit:
+                    values.append((frame_rate_name(limit), FRAME_RATE_CUSTOM))
+                if key in getattr(self, 'choice_boxes', {}):
+                    self.choice_boxes[key].configure(values=[name for name, _value in values])
+            var.set(next((name for name, value in values if value == self.settings[key]), values[0][0]))
+        self.frame_rate_hint()
+        if hasattr(self, 'debug'):
+            self.debug.rules_state()
+        for page in (getattr(self, 'extras', None), getattr(self, 'controls', None)):
+            if page is not None:
+                page.ini.reload()
+        if hasattr(self, 'extras'):
+            self.extras.refresh()
+
     def chosen(self, key):
         var, values = self.choices[key]
         return next((value for name, value in values if name == var.get()), values[0][1])
@@ -2351,13 +2431,15 @@ class Launcher(tk.Tk):
             return
         half = self.frame_rate_half
         rate, gen = self.chosen('frame_rate'), self.chosen('frame_gen')
-        online = hasattr(self, 'online') and self.online.get()
+        # Online games run at the chosen rate too since 0.2.0; LBPPC_60FPS_ONLINE=0 (beta.env) keeps them at 30.
+        online = hasattr(self, 'online') and self.online.get() and \
+            (os.environ.get('LBPPC_60FPS_ONLINE') or beta_env().get('LBPPC_60FPS_ONLINE')) == '0'
         if rate == '30':
             text, colour = t('Above 30 the game draws extra frames itself.'), MUTED
         elif online:
             text, colour = t('Online is ticked: this game runs at 30.'), WARN
         else:
-            text, colour = t('Beta. Offline only: online games stay at 30.'), MUTED
+            text, colour = t('The game draws the extra frames itself, online too.'), MUTED
         self.scene.itemconfigure(self.hint_items['frame_rate'], text=self.fit(text, half), fill=colour)
         dlss_missing = gen == 'dlss' and not all((BIN / name).is_file() for name in self.dlss_files())
         if dlss_missing:
@@ -2909,6 +2991,7 @@ class Launcher(tk.Tk):
                 self.reveal()
             if not self.log_shown:
                 self.toggle_log()
+        self.reload_ini_choices()  # before refresh_game's store(): the game's menu may have changed them
         self.refresh_game()
         if self.direct and (stopped or code == 0):
             self.close()  # the game closed normally: nothing to show
@@ -3170,9 +3253,20 @@ class IniSwitches:
     def __init__(self, launcher, status, changed=None):
         self.launcher, self.scene, self.status, self.changed = launcher, launcher.scene, status, changed
         self.values = ini_values()
-        self.on, self.titles, self.disabled = {}, {}, {}
+        self.on, self.titles, self.disabled, self.defaults = {}, {}, {}, {}
+
+    def reload(self):
+        """The boxes as lbppc.ini has them now (after the game closed: Insert in the game changes the same lines)."""
+        self.values = ini_values()
+        for key, default in self.defaults.items():
+            on = self.values.get(key, '1' if default else '0') == '1'
+            if on != self.on[key]:
+                self.on[key] = on
+                x, y = self.scene.coords(self.scene.images[f'ini:{key}:box'][0])
+                self.scene.image(f'ini:{key}:box', theme.checkbox(on), x, y)
 
     def switch(self, key, x, y, title, default, tags=()):
+        self.defaults[key] = default
         self.on[key] = self.values.get(key, '1' if default else '0') == '1'
         self.titles[key] = title
         box = self.scene.image(f'ini:{key}:box', theme.checkbox(self.on[key]), x, y, tags=tags)

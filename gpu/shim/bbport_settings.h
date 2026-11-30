@@ -185,12 +185,14 @@ struct Values {
     std::atomic<bool> async_shaders{true};
 
     /// lbp3 F119 (merge S2; LittleBigPlanet 3 PC lbp3_settings.h): THE frame rate setting, lbppc.ini frame_rate_limit:
-    /// 30 = the original game (no extra frames, LBPPC's default), 31..1000 a cap in presents per second,
-    /// FrameRateMatchDisplay (0) the monitor's refresh rate, FrameRateUnlimited (-1) no cap (VSync on: the refresh rate).
+    /// 30 = the original game (no extra frames), 31..1000 a cap in presents per second (60, FrameRateDefault, when the
+    /// file has no line: LBPPC's default since 0.2.0), FrameRateMatchDisplay (0) the monitor's refresh rate,
+    /// FrameRateUnlimited (-1) no cap (VSync on: the refresh rate).
     /// Anything but 30 at start makes run.py install their 60 fps hooks (LBPPC_60FPS); then the limit changes live.
-    /// LBPPC_FRAME_RATE_LIMIT overrides it for a session (run.py sets it, offline only).
-    std::atomic<int> frame_rate_limit{30};
-    int startup_frame_rate_limit = 30;
+    /// LBPPC_FRAME_RATE_LIMIT overrides it for a session (run.py sets it: a tester's value, the slow-PC rule, or 30
+    /// online with LBPPC_60FPS_ONLINE=0).
+    std::atomic<int> frame_rate_limit{60};
+    int startup_frame_rate_limit = 60;
     /// Set by the runtime (src/runtime_lbp3_60fps.c): Lbp3FpsStatus, and whether a rate change applies at once.
     std::atomic<int> lbp3_60fps_status{0};
     std::atomic<bool> frame_rate_live{false};
@@ -288,6 +290,9 @@ struct Values {
 /// lbp3 F119: frame_rate_limit values and their status (LittleBigPlanet 3 PC lbp3_settings.h).
 enum Lbp3FpsStatus { Lbp3FpsNotInstalled, Lbp3FpsActive, Lbp3FpsFallback, Lbp3FpsWaiting, Lbp3FpsOff };
 inline constexpr int FrameRateOriginal = 30, FrameRateMatchDisplay = 0, FrameRateUnlimited = -1, FrameRateMax = 1000;
+/// frame_rate_limit when lbppc.ini has no line (since 0.2.0; scripts/frame_rate_env.py DEFAULT_LIMIT). An explicit
+/// frame_rate_limit=30 stays 30.
+inline constexpr int FrameRateDefault = 60;
 /// A frame_rate_limit value as stored: 30, 31..1000, 0 or -1 (below 30 -> 30, above 1000 -> 1000, other negatives -> -1).
 inline int NormalizeFrameRateLimit(int limit) {
     return limit == 0 ? 0 : limit < 0 ? -1 : limit < 30 ? 30 : limit > FrameRateMax ? FrameRateMax : limit;
@@ -309,7 +314,7 @@ void SetFrameRateLimit(int limit);
 /// lbp3 (merge M-R7; lbp3_frame_rate.cpp): the menu's frame rate row was used in a session the 60-fps start-up rule
 /// started at 30 (slow_start_30): the measurement is removed so the next start uses the player's choice.
 void ForgetSlowStart();
-/// The limit cannot change in this session: online (30 there, S3) or the extra-frame hooks were not installed at start.
+/// The limit cannot change in this session: online with LBPPC_60FPS_ONLINE=0 (30 there; the rule before 0.2.0).
 bool FrameRateOnline();
 /// lbp3 (merge M-R6): lbppc.ini trophies, unless LBPPC_TROPHIES=0 turned them off for this session.
 bool TrophiesOn();
