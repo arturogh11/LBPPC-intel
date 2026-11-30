@@ -144,3 +144,15 @@ RTX 4090 unless said; 30 fps; numbers only (details in G1-NOTES M-R10).
 | m10-up1 / up2 (beta 4 user, cache, ini) | cache rebuilt once, then 172 of 172 preloaded; settings kept; saves mount; pod reached |
 | m10-ig60 / igstart / ig30soak (Radeon iGPU) | live slow-PC rule at ~15 s; start-up rule "started at 30"; 35 min at 30: 19 FPS, p99 54-57, flat |
 | m10-pkg (zip smoke start) | Game files all present, 778 of 778 pipelines preloaded, 30.0 FPS, version 0.1.7-beta1 |
+
+## M-R11 (2026-11-30): through the launcher; frame generation with the game's own extra frames (A/B)
+
+RTX 4090, 240 Hz, 1080p, Reflex on, airship route, started by the launcher (`--play`). A = the game's frames only,
+B = with frame generation (now allowed together; LBPPC_60FPS_WITH_FG=0 is the old rule).
+| Limit | A: FPS / p99 / latency | B FSR 3.1: game FPS + generated / p99 / latency | B DLSS: game FPS + generated / p99 / latency |
+|---|---|---|---|
+| 60 | 60.0 / 17.6 / 116.8 | 60.0 + 60 (120/s) / 17.6 / 125.1 | 60.0 + 60 (120/s) / 17.6 / 125.0 |
+| 120 | 120.0 / 9.1 / 67.7 | ~95 + ~95 (~190/s; held back) / 17.2 / 91.6 | 120.0 + 120 (240/s) / 9.3 / 73.7 |
+Game speed 150-151 world steps per 5 s in every run (30 a second). Live FG switching at 60 (FSR 3.1, off, DLSS, off,
+FSR 3.1): no exit; validation 08743 x2 only. Unlimited without FG: 140 FPS, p99 9.7. 30 -> 60 from the menu: restart
+prompt, the session stays at 30, after Apply and restart 60.0 "Active".

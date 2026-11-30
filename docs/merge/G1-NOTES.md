@@ -967,3 +967,118 @@ co-op on the real server; F2 co-op 60 fps on two PCs (`LBPPC_60FPS_ONLINE=1` on 
 out\last_run.log); a real Linux PC; the default decision for 60 fps / slow-PC rules (E8). Ethan's list:
 out/merge-test-checklist.txt; tester guide docs/beta-0.1.7.md; message out/beta-0.1.7-beta1-message.txt.
 Nothing published, uploaded, tagged or pushed.
+
+## M-R11 (2026-11-29/30): launcher path, frame rate restart, FG + extra frames together, launcher pages, 0.2.0-beta1
+
+Worker M-R11, branch `merge-lbp3pc-b4` from `b69d64f`. Added mid-run by Ethan (through the coordinator): launcher
+cohesion and page plan (A), version 0.2.0 (B), frame generation and the game's own 60 fps together, credits as one
+team. Stopped before the package rebuild for a design review of the launcher (as asked).
+
+### Frame rate, menu change mid-session (task 1)
+- Chosen: the safe option. A session started at 30 has no extra-frame hooks and LBPPC's 30 FPS pacing, so it keeps
+  its start mode until a restart (BbSettings::FrameRateLimit already returned 30 there). The Frame rate page now says
+  "Restart the game to apply the new frame rate." (orange) and "Until then the game draws 30 fps." The page's
+  Apply and restart button was already there. A log line: `Frame rate: limit 60 chosen: restart the game to apply`.
+- Found and fixed: the menu's Apply and restart reused the first start's environment in run.py, so a restart after
+  30 -> 60 came back with LBPPC's 30 FPS pacing (no hooks, or hooks held at 30). run.py now sets the frame rate again
+  from lbppc.ini at every restart (`frame_rate_env.session(env, ini, base=...)`, SESSION_KEYS from the environment
+  before the first start). The `Frame rate:` line is now in the log header (it was printed before the log opened).
+- The FR status read "Applies after a restart" in a 60 session until the runtime's first pass (loading); now
+  "30 fps in menus and loading screens" (lbp3_frame_rate.cpp, before_first_pass).
+- Test hook: the menu file (LBPPC_MENU_FILE) has `restart` (Save + runtime_restart; the file is emptied so the
+  restarted game does not restart again) and ignores commands written before the process started.
+
+### Launcher-to-game audit (task 2)
+| Launcher sends | run.py / frame_rate_env relied on | Result |
+|---|---|---|
+| BB_LOW_LATENCY / BB_VBLANK_HZ / BB_FPS_LIMIT always (latency on: 0 / 30; off: 60 / -1) | setdefault 60 Hz pacing | fixed in b69d64f (assigned); now tested for latency on and off, 60 and 120 |
+| frame_gen via lbppc.ini only | "FG wins" rule | rule removed (below); LBPPC_60FPS_WITH_FG=0 brings it back |
+| online: BB_SHADNET_NPID etc. | online -> 30 | correct; beta.env's LBPPC_60FPS_ONLINE=1 is in run.py's environment and wins (tested) |
+| Debug page: LBPPC_60FPS_SLOW_START / SLOW_PC as 0 or 1, BB_FRAME_STATS, LBPPC_PROFILE, LBPPC_POS_LOG, LBPPC_TOGGLES, LBPPC_FRIENDS_LOG, BB_ASYNC_PIPELINES, LBPPC_WRITE_FAULT_NO_READBACK as 0/1 | readers check `== '1'` / `[0]=='1'` / `[0]=='0'` | all read "0" as off (checked each getenv) |
+| Discord: launcher presence unless env or lbppc.ini discord_in_game | beta.env's LBPPC_DISCORD_IN_GAME=1 never reached the launcher (it is run.py's) | fixed: the launcher reads beta.env too; and a menu switch-on mid-session ("Discord: connected" from the game) stops the launcher's status: one status, not two |
+| recording / F12 / report picture / save list | lbppc.ini only | nothing set by the launcher; fine |
+| the launcher's "Running" state matched any line with "Frame rate" | run.py's `Frame rate:` line came before the game | fixed: lines starting `Frame rate:` do not count |
+Tests: tests/test_frame_rate_env.py (launcher values on every path, restart, FG together), test_launcher_options.py.
+
+### Frame generation and the game's own extra frames together (Ethan)
+- Default now: both run. FrameRateLimit, SetFrameRateLimit, Apply(frame_gen), the menu's FG combo, Save and the FR
+  status follow `BbSettings::NeverBoth()` = LBPPC_60FPS_WITH_FG=0 (their rule back); frame_rate_env the same.
+- Pacing: the game is paced on 60 Hz vblanks with no present-thread limit; FG spaces its images by the measured
+  game-frame interval / (generated + 1) (vk_presenter.cpp), so at 60 it presents at 120. frame_gen_flip_limit (FIFO
+  only) is ignored while BB_FPS_LIMIT=0 (driver.cpp: `fg_limit > 0 && frame_limit`): with FIFO on a 60 Hz display
+  the presenter's own "does not keep up" pause turns FG off for a while (not tested: the 4090 PC is 240 Hz Mailbox).
+  Fit to display: hz / game fps = 4 at 60 on 240 Hz, the multiplier as chosen.
+- Camera: LbpCamera takes each displayed frame's camera from that frame's own draws (EndFrame at the display pass),
+  so the extra frame's interpolated camera is the one FG sees for it. Ghosting is an eye check (checklist 10).
+
+### Launcher pages (A): plan and what changed
+Plan (each page shows what most players change; niche options one click deeper):
+- **Game**: Game folder; Settings (two columns): Resolution, Display, **Frame rate** (30 (original) / 60 / 120 /
+  Match display, beta offline; a menu-set unlimited or custom value is shown as "N (set in the game)" and kept),
+  **Frame generation** (Off / FSR 3.1 / DLSS), Low latency, **Upscaling** (one list: Off, or FSR 1 with no / low /
+  medium / high / maximum sharpening; sharpening only works with FSR 1, so it is no longer its own control),
+  Language, Save file. Online: sign-in, and **Discord status** as one choice (Off / Playing LittleBigPlanet 3 /
+  Where I am in the game) instead of a launcher checkbox and a hidden game switch. With Online ticked and a rate
+  above 30 the Frame rate hint says "Online games stay at 30 for now."
+- **Controls**: Controllers panel: "Controllers work while the game is in the background", "Mouse in Create mode",
+  "Motion sensitivity" (slider); one line pointing to the menu for each player's controller and the button details.
+  Then the existing key / button list.
+- **Extras** (new tab): Counter (FPS, Frame times, Frame time graph, GPU / CPU / RAM usage; "More counter items"
+  swaps in Render latency, VRAM, VRAM (driver), GPU 3D engine, Upscaler, PC's total RAM, Graph the game's own
+  frames, Colour-coded values; corner / size / layout stay in the menu); Recording and reports (Video recording (F9),
+  Frame generation's frames too | F12 saves a bug report, Picture of the game in the report); Game (Trophies, Save
+  list with pictures, Menu look).
+- **Debug**: diagnostics only (the nine switches) + Effect capture (F10). The counter moved to Extras. The slow-PC
+  rules stay here: test rules waiting for E8, not player settings yet.
+- In the game only (each listed with its reason in launcher/launcher_options.py IN_GAME_ONLY, checked by the test):
+  Create mouse details, counter look, keyboard player, per-player controllers, bloom, DLSS model, mute in background,
+  the window / monitor (live; the launcher's Display + Resolution choose the start), free camera, teleport.
+- Names: the menu's own (test_launcher_options.py checks each launcher label against bbport_overlay.cpp); every
+  control reads and writes the same lbppc.ini key as the menu. Defaults unchanged (the test checks each against
+  bbport_settings.h).
+- Fit: same window size as before (no new height); out/tools/layoutcheck.py at scale 1.0, 0.625 (1280x720), 0.51
+  (125 %), 0.40 (150 %): nothing outside the window but the title bar buttons (as before), no overlap of text and
+  widgets beyond the ones HEAD has (tabs drawn overlapping by design, two old hints).
+- New launcher strings (49, English only, untranslated): listed in launcher/lang/strings.json (i18n.py --extract;
+  launcher_options.py added to its sources).
+
+### Version and credits (B)
+- 0.2.0-beta1: launcher VERSION, LBPPC-Game.rc (0,2,0,0); docs/beta-0.1.7.md renamed docs/beta-0.2.0.md (updated:
+  restart after choosing a higher rate, FG with 60, the launcher pages); beta.env comments; out/beta-0.2.0-beta1-
+  message.txt (new) and out/merge-test-checklist.txt (0.2.0-beta1, items 10 and 12 new). Release notes draft:
+  docs/release-0.2.0.md (0.1.6 betas + merge).
+- Credits: one team, as equals: "LBPPC is owned and made together by its team: Ethan, sethlikepie and Emre_exe."
+  (README, the menu's About page "Team" section, release notes). Lineage credits kept.
+
+### Launches through the launcher (task 3; numbers only)
+All with `launcher/lbppc_launcher.py --play` (the desktop shortcut's path: Play from launcher.json + lbppc.ini, the
+launcher's own environment) in a data folder of its own (LBPPC_DATA_DIR=out/m-r11-data; out/tools/ldrive.py,
+lbatch.py; each after 5 min idle and no LBPPC process). RTX 4090, 240 Hz, 1080p, latency On (Reflex), airship route
+(pod, map, airship) unless said. "Game frames" = the game's own presents; FG adds as many generated.
+| Run | Settings | Result |
+|---|---|---|
+| m11-l60 | 60 | VideoOut 60 Hz / limit 0; 60.0 FPS, p99 17.6, stddev 0.39; 151 steps per 5 s; latency 116.8 (as M-R10's run.py m10-f60-air: 116.8) |
+| m11-l120 | 120 | 120.0 FPS, p99 9.1; 151 steps; latency 67.7 |
+| m11-lun | unlimited (-1; launcher shows "Unlimited (set in the game)") | 140 FPS, p99 9.7; 151 steps |
+| m11-fsr60s | 60 + FSR 3.1 FG | 60.0 game frames + 300 generated per 5 s (120 presents/s); p99 17.6; steps 150-151; latency 125.1 |
+| m11-dlss60s | 60 + DLSS FG | 60.0 + 300 generated per 5 s (120/s); p99 17.6; latency 125.0 |
+| m11-fsr120s | 120 + FSR 3.1 FG | game held at ~95 FPS (81-97; "Held back by this PC"), ~190 presents/s; p99 17.2; steps 151; latency 91.6. Works, but FSR 3.1's presenting at ~190/s holds the game below 120 |
+| m11-dlss120s | 120 + DLSS FG | 120.0 + 600 generated per 5 s (240 presents/s = the display); p99 9.3; latency 73.7 |
+| m11-live | 60; menu: FSR 3.1 -> off -> DLSS -> off -> FSR 3.1 live | each switch applied ("Frame generation: off, its memory freed"; 300 generated per 5 s with each); no exit; latency 50.1 off / 58.4 FG (pod) |
+| m11-val | the same with validation (layer 1.4.363) | VUID 08743 x2 only (known); no other message |
+| m11-mid / mid2 / mid3 | start 30; menu frame_rate_limit=60; menu restart | "Frame rate: limit 60 chosen: restart the game to apply"; session stayed 30 (480 Hz / limit 30); after the restart "Frame rate: limit 60, extra frames on", VideoOut 60 Hz, 60.0 presents/s "Active". mid/mid2: the scripted restart ran 3 times (the test hook re-read its own file; fixed in window.cpp, mid3: once). Status while loading now "30 fps in menus and loading screens" (mid3) |
+No run exited by itself, no fault, no device loss. Earlier m11-fsr60 / dlss60 / fsr120 / dlss120 set frame_gen only in
+launcher.json, which lbppc.ini overrides (load_settings, as designed): they ran without FG; rerun as *s with the ini.
+Not covered by the script: after a scripted menu restart the restarted game did not act on later menu-file
+commands (3 of 3; it presents and takes pad input; probably its window gets no events in the background under
+--play, the menu file being polled in the event loop). The live 60 -> 30 -> 120 changes are covered by M-R10's
+m10-fg and the FG switches by m11-live.
+
+### Tests and builds
+- C++ (MSYS2 CLANG64, -j4): 35 of 37 (fsr-driver-test fixtures, shared-graphics-overlay-test: known); settings-union
+  with the new FG-together, restart-keeps-start-mode and NeverBoth cases.
+- Python: 10 of 11 files (test_launcher_input "mouse settings survive writing and reading": known); new
+  test_launcher_options.py, test_frame_rate_env.py +3 tests.
+- Launcher layout: out/tools/layoutcheck.py (above).
+- Version: log header "System: LBPPC 0.2.0-beta1", game exe FileVersion / ProductVersion 0.2.0-beta1, the launcher's
+  title from VERSION, the About page from LBPPC_VERSION (the launcher sets it).
