@@ -1192,3 +1192,30 @@ For Emre (PR findings): (1) the section's labels, presses and descriptions are f
 Settings script had no version check beyond its shapes (kept; a hash like Quit Game's would be stricter); (3) the
 frame-rate save bug above is not his, but his section showed it. For Ethan: label widths ("Frame rate: Match display
 (after a restart)", "Mute when the game is in the background") need eyes; whether to keep Upscaler on this screen.
+
+### PR #31 merge and the 0.2.0-beta1 packages (2026-11-30)
+- Merged `pr31-in-game-settings` (M-R12) as `f852d02`: bbport_settings.cpp keeps their frame_rate_chosen (30 -> 60 ->
+  30 saved) with the restart-aware never-both switch; the Settings screen's Frame generation line follows the
+  combinable rule (never-both only with LBPPC_60FPS_WITH_FG=0) and its descriptions say frame generation adds its
+  frames on top of the frame rate. Names: "Frame rate", "Mute when the game is in the background".
+- Tests after the merge: C++ 36 of 38 (game-menu-test passes; fsr-driver-test, shared-graphics-overlay: known);
+  Python 11 of 12 (test_settings_menu.py passes; test_launcher_input mouse: known); WSL build OK, build.sh --test all
+  but runtime-test posix_mutexes (known), game-menu-test and test_settings_menu.py pass there too.
+- Through the launcher (60, FG off; m11-pc, m11-pc3): "PC settings: added to the Settings screen", "section shown",
+  no script error; pause, down twice, Settings, PC: a Frame generation press "Frame generation: FSR 3.1" and lbppc.ini
+  frame_gen=fsr3 (m11-pc); then 120.0 presents/s with 60.0 game frames + 300 generated per 5 s (60 + FSR 3.1);
+  a Frame rate press "Frame rate: 120" and lbppc.ini frame_rate_limit=120 (m11-pc3). Blind presses miss at times
+  (m11-pc2 did not reach Settings; in m11-pc a down moved two lines), as M-R12 found.
+- Windows: dist/LBPPC-0.2.0-beta1-windows.zip, 116,996,332 bytes, sha256
+  ea99c2bf056d81643170a32d3edebfdbc13af6da0d6930dc8aefaa8fdd38c941; "Local paths: 0 found" (3 and 37 binaries);
+  1252 entries (0.1.7-beta1 + scripts/settings_menu.py), none matching eboot / sprx / CUSA / farc / savedata /
+  lbppc.ini / launcher.json / logs / cache.
+- Linux: out/LBPPC-0.2.0-beta1-linux-x86_64.AppImage, 37,718,520 bytes, sha256
+  c602b1e35d5ac3a586cc8f50e3a6d0961a5e6f2437e0a7752df5972f1a518fca; "Local paths: 0 found" (4 and 36 binaries);
+  extracted 498 files, no game files, scripts/settings_menu.py in.
+- Smoke start: unzipped to out/m-r11-pkgcheck, `LBPPC.exe --script run.py <dump>` (output piped, as the launcher
+  does): game files all present, Quit Game and PC settings added, menu ready, ~28.6 FPS at the title on a cold
+  pipeline cache, closed cleanly. Game exe ProductVersion 0.2.0-beta1. (A first try without a stdout pipe hit the
+  windowed exe's missing stdout and was closed; not a player path.)
+- Deleted: dist/LBPPC-0.1.7-beta1-windows.zip (+ .sha256), out/LBPPC-0.1.7-beta1-linux-x86_64.AppImage.
+  out/m-r10-pkgcheck untouched.
