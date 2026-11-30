@@ -1268,3 +1268,51 @@ another worker's. No game launched for steps 2-3; no picture viewed.
 - Tests: game-menu-test rewritten (request rules, label, description with and without openers, press asks once,
   old keys not ours); test_settings_menu.py 9 tests (both shapes, no check box / LBC key, shape 3 refused, switch 0
   and 2 through script_edits, runtime and probe.c match).
+
+## Triage fixes (M-R14, 2026-11-30)
+
+From docs/merge/0.2.0-TRIAGE.md (its status column updated). Own build dirs out/gpu-triage (compile check of the
+working tree) and out/gpu-triage-head (a `git archive` copy of HEAD 20ebdd5 in the scratch folder, submodules by
+junction, so the other workers' unfinished edits were not in it); -j4, free memory 7.7-8.5 GB throughout.
+
+1. **Players on this PC (#45), `20ebdd5`.** Launcher Controls > Controllers: "Players on this PC" 1/2/3/4 (the code
+   supports 4: runtime_pad.c MAX_PLAYERS), lbppc.ini `local_players`, default 1. run.py ->
+   scripts/local_players_env.py -> `LBPPC_LOCAL_PLAYERS` at start and at a menu restart; a tester's own
+   `LBPPC_LOCAL_PLAYERS` wins; log header "Players on this PC: N". The in-game Players page text now names the
+   launcher choice (two strings in PlayersRows, bbport_overlay.cpp; a minimal edit, the overlay redesign may move it).
+   What works (code + one launch): players 2-4 each take a further controller (player 1 keeps keyboard, mouse and its
+   controller), log in as "<name> (n)" guests while connected, light bar per player, Insert > Players picks
+   controllers. Not for players 2-4: keyboard, mouse, BB_PAD_FILE, recording. Online: guests get no NP state of their
+   own; never tested (no real-server sign-ins with test accounts) -> the hint says "Not tested online yet".
+   Tests: tests/test_local_players_env.py 5/5 (in Windows CI), test_launcher_options 4/4, test_frame_rate_env pass;
+   launcher screenshots of the Controls page at 1 and 2 (scratch data folder, synthetic lbppc.ini).
+   **Launch tri1** (HEAD copy, US copy, RTX 4090, own data/user folder, `local_players=2`, `keyboard_player=2` so
+   player 2 is present without a second controller; one DualSense connected; logs only, no dumps): header "Players
+   on this PC: 2", "Runtime: 2 local players", "UserService event LOGIN user 2", "pad opened for user 2 (its own
+   controller)", **"Place: In the Pod / 2 players"** (the game counted two players), 30.0 FPS in the pod, 437
+   draws/frame, no fault; ended by the driver at 150 s. Not shown: a second real controller (only one here).
+2. **Ultrawide prompts (#98): not fixed.** The stretch is about 2.389/1.778 = 1.34, so those prompts are laid out on
+   a fixed 16:9 width that is neither the canvas (0x1060a04) nor one of the six centre constants probe.c already
+   moves. Finding it means tracing the prompt widget's code and checking the result at 21:9 by eye, which a worker
+   cannot (no pictures). Known issue added to release-0.2.0.md.
+3. **Create mode lines (#104, #40, #74): no launch.** Create mode is not reachable offline by script (R1 notes
+   above), and the check needs eyes for the open outline. Code re-checked: PrimitiveType 18 (LineLoop) is in both
+   switches of liverpool_to_vk.cpp, the shader recompiler's primitive switches only see it as a geometry shader's input (the players' logs name the topology switch, now
+   handled), no other UNREACHABLE for it. Tester whitenoises confirmed the background case on beta 1; checklist
+   line added to beta-0.2.0.md (colour selector, background, Popit on the moon, outlines closed?).
+4. **Weak PCs.** Built: Resolution hint "Lower runs faster on a slow PC; wider than 16:9 shows more."; release notes
+   known issue with the slow-PC settings (Frame rate 30, Frame generation Off, 1280 x 720 + FSR 1); beta checklist.
+   No default changed. **Proposal (not built; the Game page rows are being changed by the frame-rate and upscaler
+   workers now):** a "Slow PC settings" link under the Settings panel that sets Resolution 1280 x 720, Upscaling
+   FSR 1 (medium), Frame rate 30, Frame generation Off in one click and says what it changed; and on the first start
+   on a GPU that Vulkan reports as integrated (bb-gpu-capabilities), a one-time notice offering it. Bigger, for
+   Ethan: LBPPC_60FPS_SLOW_START on by default for integrated GPUs (a default change), a published minimum /
+   recommended line (needs a measured iGPU run), and the renderer rework (P3 rows) for real gains.
+5. **Intel (#86, #36, #48, #92): no code change.** From the triage text only: #92 is the igc64.dll compiler fault
+   d33ca07 already catches (thread-local recovery point; both game pipeline kinds go through GuardedCompile). #86 is a
+   device lost after a 3 s GPU wait with FSR 3.1 frame generation on an Ice Lake UHD on driver 101.2141 (2022): a
+   Windows GPU timeout, cause not in the logs, so no safe fix. #36/#48 (Arc 130V) have no 0.2.0 log. What we need from
+   them (in beta-0.2.0.md): a 0.2.0 report with Frame generation Off, then with Intel's newest driver; the driver
+   version and GPU name (the log header has them); whether it dies at the title, the intro or the first level; for a
+   device lost, the "Compiling at the fault" lines and the last "Frame stats" line before it; Windows Event Viewer >
+   System, a Display "4101" (driver stopped responding) entry at that time.

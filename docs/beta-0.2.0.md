@@ -138,6 +138,10 @@ with `Sync: DIFFERENCE` or `Sync: WATCH` are the interesting ones.
 ### Controllers and players
 - [ ] Players page: with two controllers, choose which is player 1 and 2. Does it stick after a restart?
 - [ ] Keyboard player, "controllers work while the game is in the background", motion sensitivity.
+- [ ] **Players on this PC** (launcher, Controls page; #45): set 2, start with two controllers. Does a second Sackboy
+      join with the second controller? Does player 1 still have the keyboard and mouse? Unplug the second controller:
+      does player 2 leave cleanly? Set it back to 1: is everything as before? Online with 2 (both PCs on 0.2.0): what
+      happens? Send a report either way (the log's header says "Players on this PC: 2").
 - [ ] Controls page, Button mapping: change a button, play, change it back.
 
 ### Create mode mouse
@@ -152,6 +156,13 @@ with `Sync: DIFFERENCE` or `Sync: WATCH` are the interesting ones.
 - [ ] About page: **Save list with pictures**. Does the save chooser show your saves?
 
 ### Upgrading from 0.1.6
+### Intel graphics and slow PCs (#53, #66, #92, #86, #36)
+- [ ] Intel HD / UHD / Iris Xe / Arc: does the game get past the intro and into the first level? Send a report either
+      way. If it crashes: first with Frame generation **Off**, then also with the newest driver from Intel's site
+      (Windows Update often has an old one), and say which driver version you have.
+- [ ] Slow PC: Frame rate 30, Frame generation Off, Resolution 1280 x 720, Upscaling FSR 1. Playable? Turn on
+      **Slow-frame profiler** (Debug page) for the report.
+
 - [ ] With a copy of your 0.1.6 `user` folder: are your settings (resolution, upscaler, frame generation, counter)
       kept? Do your saves load?
 
@@ -170,7 +181,9 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Every menu page opened; the four menu looks
 - [ ] The PC settings button in the game's Settings screen opens the menu
 - [ ] Trophies list and notice
-- [ ] Two controllers: player choice sticks
+- [ ] Two controllers: player choice sticks; Players on this PC = 2 adds a second Sackboy
+- [ ] Create mode: paint with the advanced colour selector, change the background, open the Popit on the moon (#104,
+      #40, #74): no crash? Do outlines look closed?
 - [ ] Create mode mouse
 - [ ] Recording (F9), F12 report, Discord status, save list
 - [ ] Co-op at 60 (two PCs, `LBPPC_60FPS_ONLINE=1`), reports from both players

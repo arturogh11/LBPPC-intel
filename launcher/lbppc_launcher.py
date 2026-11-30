@@ -113,7 +113,8 @@ FRAME_RATE_LIST = [(N_('30 (original)'), '30'), (N_('60 (beta)'), '60'), (N_('12
 FRAME_RATES = {'rate60': '60', 'rate120': '120', 'rate0': '0'}  # launcher.json frame_gen values before M-R11
 # A limit the in-game menu set that is not in the list (unlimited, a custom number): shown as itself, kept on save.
 FRAME_RATE_CUSTOM = 'custom'
-OPTIONS = [('resolution', N_('Resolution'), RESOLUTIONS, N_('Wider than 16:9 shows more of the level.')),
+OPTIONS = [('resolution', N_('Resolution'), RESOLUTIONS,
+            N_('Lower runs faster on a slow PC; wider than 16:9 shows more.')),
            ('display', N_('Display mode'), DISPLAY_MODES,
             N_('Borderless suits most screens; a full-size window is shrunk.')),
            # merge M-R11: both hints follow the choices (Launcher.frame_rate_hint).

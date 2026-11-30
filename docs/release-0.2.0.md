@@ -73,6 +73,10 @@ pages). You never need to edit a file.
 - **Save list with pictures:** the game's save chooser shows your saves with pictures.
 - **Trophies** are on: you earn them in the game and see them on the Trophies page. Your own PS4 trophy key
   (Extras > Trophy key) adds their names, descriptions and grades; it stays on your PC.
+- **Two to four players on one PC** (#45, new and still being tested): on the launcher's **Controls** page, set
+  **Players on this PC** to 2, 3 or 4 before you start. Each further controller is another player; player 1 keeps the
+  keyboard and mouse, and the in-game **Players** page chooses which controller is whose. Play together offline; with
+  more than one player online is not tested yet.
 
 ### Coming from LittleBigPlanet 3 PC?
 
@@ -173,7 +177,13 @@ These are still open. Reports help:
   above may help; tell us if it still happens.
 - **FSR 3.1 frame generation:** fast-moving things can show a little ghosting.
 - **Co-op:** a session can still end with "Connection has diverged" (#34), or get stuck joining a friend.
-- **Two players on one PC** (#45) is not supported yet.
+- **Two to four players on one PC** (#45) is new: tell us how it goes. Online with more than one player on a PC is
+  not tested yet.
+- **Ultrawide** (#98): the button prompts at the bottom of the screen are still stretched sideways on 21:9 and 32:9
+  screens. The rest of the interface is laid out for the wide screen.
+- **Slow PC or built-in graphics?** On the launcher's Game page: Frame rate **30 (original)**, Frame generation
+  **Off**, Resolution **1280 x 720** with Upscaling **FSR 1** (the picture is scaled up to your screen). Lower
+  resolution helps the most.
 - **New launcher texts** are in English until they are translated.
 - **The save list with pictures** is new and has had little testing.
 
