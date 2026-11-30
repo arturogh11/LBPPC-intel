@@ -431,6 +431,12 @@ def main(argv):
     import frame_rate_env
     frame_rate_base = dict(env)
     frame_rate_line = frame_rate_env.session(env, DATA / 'lbppc.ini')  # in the log's header (below)
+    # Players on this PC (#45; the launcher's Controls page, lbppc.ini local_players, 1 by default): each further
+    # controller is another player (LBPPC_LOCAL_PLAYERS, src/runtime_pad.c). Read again at a restart from the menu.
+    import local_players_env
+    players_line = local_players_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
+    if players_line:
+        frame_rate_line = f'{frame_rate_line}\n{players_line}' if frame_rate_line else players_line
     # Beta: frame rate, pacing and where each frame's time went, every 5 s in the log (a few KB a minute), so a
     # player's slow level can be told apart (the game's own work, the GPU, shader compiles, stalls).
     env.setdefault('BB_FRAME_STATS', '1')
@@ -526,6 +532,7 @@ def main(argv):
                 break
             # merge M-R11: the frame rate the menu saved (lbppc.ini), with its pacing; not the first start's.
             frame_rate_line = frame_rate_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
+            local_players_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
             restart = 'Restarting the game (settings menu)\n' + (frame_rate_line + '\n' if frame_rate_line else '')
             log.write(scrub(restart).encode())
             sys.stdout.write(restart)

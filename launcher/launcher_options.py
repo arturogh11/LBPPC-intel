@@ -46,6 +46,15 @@ MENU_LOOKS = [N_('LBPPC'), N_('LittleBigPlanet 3 PC (dark)'), N_('LittleBigPlane
 CONTROLS = [('pad_background', N_('Controllers work while the game is in the background'), True),
             ('mouse_create', N_('Mouse in Create mode'), False)]
 GYRO_RANGE = (0.25, 4.0)  # the slider (log scale); the menu also allows 0 (motion off)
+# Players on this PC (#45): lbppc.ini local_players, 1..4 (scripts/local_players_env.py -> LBPPC_LOCAL_PLAYERS,
+# src/runtime_pad.c MAX_PLAYERS 4). Read at the game's start; the menu's Players page shows it and has no row for it.
+LOCAL_PLAYERS_KEY = 'local_players'
+LOCAL_PLAYERS = ['1', '2', '3', '4']
+LOCAL_PLAYERS_HINTS = {
+    1: N_('Each player\'s controller and the button details: in the game, Insert > Controls.'),
+    2: N_('Each further controller is another player (player 1 keeps the keyboard and mouse); Insert > Players '
+          'picks who has which. Not tested online yet. Used at the next start.'),
+}
 
 # Discord, on the Online panel: one choice for the two ways (the launcher's status, or the game's own with the place;
 # never both, they would fight over the profile). discord_in_game is the game's lbppc.ini key.
@@ -78,4 +87,5 @@ def launcher_keys():
     """Every lbppc.ini key a launcher control writes (outside the Game page's list: frame_gen, frame_rate_limit)."""
     keys = {key for key, _name, _on in COUNTER_MAIN + COUNTER_MORE + RECORDING + REPORTS + GAME_EXTRAS + CONTROLS}
     keys |= {key for key, _name, _on, _hint in DEBUG}
-    return keys | {'menu_style', 'gyro_sensitivity', 'discord_in_game', 'frame_gen', 'frame_rate_limit'}
+    return keys | {'menu_style', 'gyro_sensitivity', 'discord_in_game', 'frame_gen', 'frame_rate_limit',
+                   LOCAL_PLAYERS_KEY}

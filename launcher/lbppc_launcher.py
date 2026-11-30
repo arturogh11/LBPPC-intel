@@ -3467,11 +3467,9 @@ class ControlsPage:
         # merge M-R11: Controllers (lbppc.ini, the in-game menu's Controls and Players pages' names): background input,
         # the Create mouse, motion sensitivity. Each player's controller needs the connected ones: in the game.
         cy0 = y + mouse_h + 12
-        pads_h = 44 + 2 * 38 + 26
+        pads_h = 44 + 3 * 38 + 40  # two switches, Players on this PC, a two-line hint
         scene.image('panel:pads', theme.panel(w, pads_h, t('Controllers')), x, cy0)
-        self.pads_status = launcher.text(x + 22, cy0 + pads_h - 22, launcher.fit(t(
-            'Each player\'s controller and the button details: in the game, Insert > Controls.'), w - 44),
-            HINT_FONT, MUTED, 'w')
+        self.pads_status = launcher.text(x + 22, cy0 + pads_h - 42, '', HINT_FONT, MUTED, 'nw', width=w - 44)
         self.ini = IniSwitches(launcher, self.pads_status)
         for index, (key, title, on) in enumerate(LO.CONTROLS):
             self.ini.switch(key, x + 20, cy0 + 44 + index * 38, t(title), on)
@@ -3569,6 +3567,16 @@ class ControlsPage:
     def toggle_invert(self):
         self.model.invert_y = not self.model.invert_y
         self.scene.image('invert:box', theme.checkbox(self.model.invert_y), *self.invert_at)
+        # Players on this PC (#45): lbppc.ini local_players, LBPPC_LOCAL_PLAYERS at the game's start (run.py).
+        py = cy0 + 44 + 2 * 38
+        launcher.label('label:local_players', x + 20, py + 1, t('Players on this PC'))
+        players = self.ini.values.get(LO.LOCAL_PLAYERS_KEY, '1')
+        self.local_players = tk.StringVar(value=players if players in LO.LOCAL_PLAYERS else '1')
+        box = ttk.Combobox(launcher, textvariable=self.local_players, values=LO.LOCAL_PLAYERS, state='readonly',
+                           font=UI_FONT, style='Night.TCombobox')
+        box.bind('<<ComboboxSelected>>', lambda _e: (self.local_players_changed(), launcher.selection_clear()))
+        scene.widget(box, x + 200, py - 4, 64, 28)
+        self.players_hint()
         self.save(t('Up and down inverted.') if self.model.invert_y else t('Up and down not inverted.'))
 
     # Saving
@@ -3607,6 +3615,25 @@ class ControlsPage:
     def cancel_reset(self):
         self.confirm_reset = False
         self.scene.itemconfigure(self.reset_link, text=t('Reset to defaults'), fill=theme.hex_colour((200, 225, 150)))
+
+    # Players on this PC (#45)
+
+    def players_hint(self, colour=MUTED, prefix=''):
+        count = int(self.local_players.get())
+        text = t(LO.LOCAL_PLAYERS_HINTS[1 if count == 1 else 2])
+        self.scene.itemconfigure(self.pads_status, text=prefix + text, fill=colour)
+
+    def local_players_changed(self):
+        value = self.local_players.get()
+        try:
+            ini_set(LO.LOCAL_PLAYERS_KEY, value)
+        except OSError as error:
+            self.scene.itemconfigure(self.pads_status, text=t('lbppc.ini could not be saved: {error}', error=error),
+                                     fill=ERROR)
+            return
+        saved = t('Saved: 1 player on this PC.') if value == '1' else t('Saved: {count} players on this PC.',
+                                                                         count=value)
+        self.players_hint(GOOD, saved + ' ')
 
     # The list of buttons
 

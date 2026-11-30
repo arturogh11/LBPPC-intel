@@ -1278,11 +1278,12 @@ void PlayersRows() {
     }
     ImGui::PushTextWrapPos(0.0f);
     if (players == 1) {
-        ImGui::TextDisabled("One local player. Up to 4 play on one PC with the launcher's local players setting "
-                            "(LBPPC_LOCAL_PLAYERS); each further controller is another player. Applies at the next start.");
+        // #45: the launcher's Controls page, "Players on this PC" (lbppc.ini local_players -> LBPPC_LOCAL_PLAYERS).
+        ImGui::TextDisabled("One player on this PC. Up to 4 can play: choose Players on this PC on the launcher's "
+                            "Controls page; each further controller is another player. Applies at the next start.");
     } else {
-        ImGui::TextDisabled("%d local players this session: player 1 keeps the keyboard and the controller it last "
-                            "used; the others join with their own controller.", players);
+        ImGui::TextDisabled("%d players on this PC this session: player 1 keeps the keyboard and the controller it "
+                            "last used; the others join with their own controller. Not tested online yet.", players);
     }
     ImGui::PopTextWrapPos();
     PlayerChoiceRows(players); // lbp3 (merge M-R8)
