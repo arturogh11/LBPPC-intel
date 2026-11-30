@@ -37,6 +37,7 @@
 #include "lbp3_runtime.h"
 #include "bbport_process_memory.h"
 #include "bbport_settings.h"
+#include "lbppc_upscaling.h"
 #include "bbport_fsr41_ui.h"
 #include "lbp3_frame_rate.h"   // lbp3 (merge M-R6): LittleBigPlanet 3 PC's frame rate status and choices
 #include "lbp3_menu_options.h"
@@ -2663,16 +2664,76 @@ void Menu() {
     if (BeginPage(PagePicture)) {
     PageSection("Picture");
     {
+        // lbppc (0.2.0, M-R13): the Upscaler (lbppc.ini upscaling / upscaling_quality, as the launcher's Game page;
+        // lbppc_upscaling.h). FSR 3.1, FSR 4 and DLSS switch live at the same quality; the rest after a restart.
+        namespace Up = LbpUpscaling;
+        LbpUpscaling::Support support;
+        support.fsr4 = s.fsr4_supported || s.fsr411_supported || AnyFsr41();
+        support.dlss = s.dlss_supported;
+        const char* dlss_problem = s.dlss_problem.load();
+        support.dlss_reason = dlss_problem && std::strstr(dlss_problem, "not installed") ? "the DLSS files are not installed"
+                              : dlss_problem ? dlss_problem : nullptr;
+        const int start = s.startup_upscaling >= 0 ? s.startup_upscaling : (Fsr1On() ? int(Up::Fsr1) : int(Up::Off));
+        const int choice = s.upscaling >= 0 ? s.upscaling.load() : start;
+        const int start_quality = s.startup_upscaling_quality >= 0 ? s.startup_upscaling_quality : int(Up::Quality);
+        const int quality = s.upscaling_quality >= 0 ? s.upscaling_quality.load() : start_quality;
+        if (ImGui::BeginCombo("Upscaler", Up::ChoiceNames[choice])) {
+            for (int c = 0; c < Up::ChoiceCount; ++c) {
+                const char* reason = Up::Unavailable(c, support);
+                ImGui::BeginDisabled(reason != nullptr);
+                if (ImGui::Selectable(Up::ChoiceNames[c], c == choice) && c != choice) {
+                    Store(s.upscaling, c, true);
+                    if (s.upscaling_quality < 0) Store(s.upscaling_quality, quality, true);
+                    if (Up::Temporal(c) && Up::Temporal(start)) { // live: the same render size
+                        const int live = c == Up::Dlss ? BbSettings::UpscalerDlss
+                                         : c == Up::Fsr3 ? BbSettings::UpscalerFsr3
+                                         : AnyFsr41() ? BbSettings::UpscalerFsr412
+                                         : s.fsr4_supported ? BbSettings::UpscalerFsr4 : BbSettings::UpscalerFsr411;
+                        Store(s.upscaler, live, true);
+                    } else if (Up::Temporal(start)) {
+                        Store(s.upscaler, int(BbSettings::UpscalerOff), true); // stretched until the restart
+                    }
+                }
+                ImGui::EndDisabled();
+                if (reason) {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("- %s", reason);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        Hint("Off and FSR 1 draw the game at the launcher's Resolution (FSR 1 sharpens it up to your window). FSR 3.1, "
+             "FSR 4 and DLSS draw the scene below the Resolution and rebuild the detail from several frames, with the "
+             "menus and text at the full Resolution. FSR 3.1 runs on any GPU, FSR 4 on AMD Radeon RX 9000, DLSS on "
+             "NVIDIA RTX.");
+        if (Up::Temporal(choice)) {
+            if (ImGui::BeginCombo("Quality", Up::QualityNames[quality])) {
+                for (int q = 0; q < Up::QualityCount; ++q) {
+                    char label[64];
+                    if (q == Up::Native) {
+                        std::snprintf(label, sizeof(label), "%s (anti-aliasing only)", Up::QualityNames[q]);
+                    } else {
+                        std::snprintf(label, sizeof(label), "%s (%.1fx)", Up::QualityNames[q], Up::QualityScales[q]);
+                    }
+                    if (ImGui::Selectable(label, q == quality)) Store(s.upscaling_quality, q, q != quality);
+                }
+                ImGui::EndCombo();
+            }
+            Hint("How far below the Resolution the scene is drawn: Quality 1.5x, Balanced 1.7x, Performance 2x fewer "
+                 "pixels per side. Native AA draws at the Resolution and only smooths the edges.");
+        }
         u32 game_w, game_h;
         GameSize(game_w, game_h);
-        if (output_width && (output_width > game_w || output_height > game_h)) {
+        if (Up::NeedsRestart(start, start_quality, choice, quality)) {
+            ImGui::TextDisabled("Applies after a restart");
+        } else if (Up::Temporal(choice) && output_width && output_width > game_w) {
+            ImGui::Text("Scene at %u x %u, shown at %u x %u", game_w, game_h, output_width, output_height);
+        } else if (output_width && (output_width > game_w || output_height > game_h)) {
             ImGui::Text("Drawn at %u x %u, shown at %u x %u: %s", game_w, game_h, output_width, output_height,
                         Fsr1On() ? "upscaled with FSR 1" : "stretched");
         } else {
             ImGui::Text("Drawn at %u x %u", game_w, game_h);
         }
-        Hint("Resolution, Upscaling (FSR 1) and Sharpening are in the launcher's Game page. Upscaling only does "
-             "something when the resolution is below the window's.");
     }
     Checkbox("Bloom", s.bloom);
     Hint("The game's glow around bright parts of the picture. Off: no glow; the rest of the picture is unchanged. "

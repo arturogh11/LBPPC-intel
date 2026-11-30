@@ -51,6 +51,7 @@ import lbp3_import  # noqa: E402
 import log_privacy  # noqa: E402
 import trophies  # noqa: E402
 import discord_presence  # noqa: E402
+import upscaling_choice as UC  # noqa: E402  (0.2.0: the Upscaler cell; scripts/upscaling_env.py)
 import updater  # noqa: E402
 import ui_scale  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -91,18 +92,12 @@ DISPLAY_MODES = [(N_('Windowed'), 'windowed'), (N_('Borderless fullscreen'), 'bo
                  (N_('Exclusive fullscreen'), 'fullscreen')]
 # lbppc.ini frame_gen: frames generated between the game's (the in-game menu's Frame rate page, its names).
 FRAME_GENS = [(N_('Off'), 'off'), (N_('FSR 3.1 (any GPU)'), 'fsr3'), (N_('DLSS (NVIDIA RTX 40/50)'), 'dlss')]
-# BB_FSR1: the finished picture scaled to the window with AMD FSR 1 instead of a plain stretch. It only does something
-# when the resolution is below the window's (full screen at a lower resolution): that is upscaling.
-UPSCALERS = [(N_('Off (plain scaling)'), 'off'), (N_('FSR 1 (any GPU)'), 'fsr1')]
-# BB_RCAS / BB_RCAS_ATTENUATION: FSR 1's sharpening (RCAS), in thousandths of a stop: 0 is the sharpest.
-SHARPENING = [(N_('Off'), 'off'), (N_('Low'), 'low'), (N_('Medium'), 'medium'), (N_('High'), 'high'),
-              (N_('Maximum'), 'max')]
+# BB_FSR1: the finished picture scaled to the window with AMD FSR 1 instead of a plain stretch (the Upscaler's FSR 1;
+# only does something when the resolution is below the window's). BB_RCAS / BB_RCAS_ATTENUATION: FSR 1's sharpening
+# (RCAS), in thousandths of a stop: 0 is the sharpest; the list beside the Upscaler when FSR 1 is chosen (0.2.0).
+SHARPENING = [(N_('No sharpening'), 'off'), (N_('Low sharpening'), 'low'), (N_('Medium sharpening'), 'medium'),
+              (N_('High sharpening'), 'high'), (N_('Maximum sharpening'), 'max')]
 SHARPENING_ATTENUATION = {'low': 800, 'medium': 250, 'high': 100, 'max': 0}
-# merge M-R11: Upscaling and its sharpening are one list (sharpening only does something with FSR 1): the settings
-# keep their two keys ('upscaling', 'sharpening'); 'off' keeps the sharpening chosen before.
-UPSCALING = [(N_('Off (plain scaling)'), 'off'), (N_('FSR 1, no sharpening'), 'fsr1:off'),
-             (N_('FSR 1, low sharpening'), 'fsr1:low'), (N_('FSR 1, medium sharpening'), 'fsr1:medium'),
-             (N_('FSR 1, high sharpening'), 'fsr1:high'), (N_('FSR 1, maximum sharpening'), 'fsr1:max')]
 # BB_LOW_LATENCY: NVIDIA Reflex (AMD Anti-Lag 2 on AMD), with the 30 FPS limit kept before each game frame.
 LATENCY = [(N_('On (NVIDIA Reflex / AMD Anti-Lag 2)'), 'on'), (N_('On + Boost (NVIDIA)'), 'boost'), (N_('Off'), 'off')]
 # lbppc.ini frame_rate_limit (LittleBigPlanet 3 PC's 60 fps, merge step S3): the game draws the in-between frames
@@ -124,7 +119,9 @@ OPTIONS = [('resolution', N_('Resolution'), RESOLUTIONS,
            ('frame_rate', N_('Frame rate'), FRAME_RATE_LIST, N_('Above 30 the game draws extra frames itself.')),
            ('frame_gen', N_('Frame generation'), FRAME_GENS, N_('Adds generated frames between the game\'s.')),
            ('latency', N_('Low latency'), LATENCY, N_('Less delay between your input and the screen.')),
-           ('upscaling', N_('Upscaling (FSR 1)'), UPSCALING, N_('Sharper when the resolution is below your screen\'s.')),
+           # 0.2.0 (M-R13): Off, FSR 1, FSR 3.1, FSR 4, DLSS, with Quality (or FSR 1's Sharpening) beside it when it
+           # means something (launcher/upscaling_choice.py; lbppc.ini upscaling / upscaling_quality).
+           ('upscaling', N_('Upscaler'), UC.CHOICES, N_('Sharper when the resolution is below your screen\'s.')),
            ('language', N_('Language'), None, N_('The game and this launcher. Automatic follows Windows.'))]
 # The game's language: the PS4 system language LittleBigPlanet 3 reads (BB_LANGUAGE, runtime_services.c), numbered as
 # the game's own E_LANG list and the PS4's. The US edition allows only English and French by itself; LBPPC lifts that
@@ -202,7 +199,7 @@ DEBUG_PANELS = [(N_('Logs'), ('frame_stats', 'profile', 'positions', 'friends_lo
 # The counter, recording, reports, the Create mouse and the other lbppc.ini switches the in-game menu also changes:
 # launcher_options.py (Extras, Controls and Debug pages; merge M-R11).
 DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': 'dlss', 'latency': 'on',
-            'upscaling': 'off', 'sharpening': 'medium', 'beta_notice_seen': False, 'frame_rate': FRAME_RATE_DEFAULT,
+            'upscaling': 'off', 'upscaling_quality': UC.DEFAULT_QUALITY, 'sharpening': 'medium', 'beta_notice_seen': False, 'frame_rate': FRAME_RATE_DEFAULT,
             # The default frame rate this launcher.json has seen (forget_written_frame_rate): '' before 0.2.0.
             'frame_rate_default': '',
             'online': False, 'online_name': '', 'password': '', 'lbppc_signin': None, 'discord_presence': True, 'save_file': save_files.MAIN, 'discord_app_id': '',
@@ -389,6 +386,7 @@ def read_ini_choices(settings, sync=True):
     limit = ini.get('frame_rate_limit') or FRAME_RATE_DEFAULT
     settings['frame_rate'] = FRAME_RATE_CUSTOM if custom_limit(limit) else \
         limit if limit in {value for _name, value in FRAME_RATE_LIST} else FRAME_RATE_DEFAULT
+    UC.from_ini(ini, settings)  # 0.2.0: the Upscaler and its quality (the in-game menu changes them too)
     if sync:
         _INI_SYNCED.clear()
         _INI_SYNCED.update(frame_gen=ini.get('frame_gen'), frame_rate_limit=ini.get('frame_rate_limit'))
@@ -2063,12 +2061,13 @@ class Launcher(tk.Tk):
         for index, (key, title, values, hint) in enumerate(OPTIONS):
             cx, cy = (x + 20, right)[index % 2], y + 44 + (index // 2) * 76
             self.label(f'label:{key}', cx, cy, t(title))
+            if key == 'upscaling':  # 0.2.0: what this PC can run, named so (upscaling_choice.py)
+                values = UC.choice_names(self.upscaler_availability())
             values = [(t(name), value) for name, value in values]  # shown in the launcher's language
             if key == 'frame_rate' and (limit := custom_limit(ini_values().get('frame_rate_limit'))):
                 values.append((frame_rate_name(limit), FRAME_RATE_CUSTOM))
             names = [name for name, _value in values]
-            setting = self.settings[key] if key != 'upscaling' else \
-                'off' if self.settings['upscaling'] != 'fsr1' else f"fsr1:{self.settings['sharpening']}"
+            setting = self.settings[key]
             current = next((name for name, value in values if value == setting), names[0])
             var = tk.StringVar(value=current)
             box = ttk.Combobox(self, textvariable=var, values=names, state='readonly', font=UI_FONT,
@@ -2076,13 +2075,15 @@ class Launcher(tk.Tk):
             box.bind('<<ComboboxSelected>>', lambda _e, k=key: (self.store(), self.selection_clear(),
                                                                 k == 'language' and self.language_changed(),
                                                                 self.setting_changed(k)))
-            scene.widget(box, cx, cy + 22, half, 28)
+            box_item = scene.widget(box, cx, cy + 22, half, 28)
             hint_item = self.text(cx + 2, cy + 54, self.fit(t(hint), half))
             self.choices[key] = (var, values)
             self.choice_boxes = getattr(self, 'choice_boxes', {})
             self.choice_boxes[key] = box  # reload_ini_choices changes the Frame rate list
             self.hint_items = getattr(self, 'hint_items', {})
             self.hint_items[key] = hint_item
+            if key == 'upscaling':
+                self.build_upscale_detail(cx, cy, half, box_item)
             self.frame_rate_half = half
         # Save file: the eighth cell (save_files.py). Its list ends with New save file... and Manage...
         index = len(OPTIONS)
@@ -2402,6 +2403,12 @@ class Launcher(tk.Tk):
                 if key in getattr(self, 'choice_boxes', {}):
                     self.choice_boxes[key].configure(values=[name for name, _value in values])
             var.set(next((name for name, value in values if value == self.settings[key]), values[0][0]))
+        if hasattr(self, 'upscale_detail'):  # 0.2.0: the menu's choice, and what the game found this PC runs
+            var, values = self.choices['upscaling']
+            values[:] = [(t(name), value) for name, value in UC.choice_names(self.upscaler_availability())]
+            self.choice_boxes['upscaling'].configure(values=[name for name, _value in values])
+            var.set(next((name for name, value in values if value == self.settings['upscaling']), values[0][0]))
+            self.refresh_upscale_cell()
         self.frame_rate_hint()
         if hasattr(self, 'debug'):
             self.debug.rules_state()
@@ -2415,9 +2422,64 @@ class Launcher(tk.Tk):
         var, values = self.choices[key]
         return next((value for name, value in values if name == var.get()), values[0][1])
 
+    # 0.2.0 (M-R13): the Upscaler cell. The Upscaler list takes the whole cell when Off; beside it Quality (FSR 3.1,
+    # FSR 4, DLSS) or FSR 1's Sharpening. Entries this PC can't run are named so, with the reason in the hint.
+    def upscaler_availability(self):
+        """choice -> the reason it can't run here (upscalers.ini from the game's last start; the DLSS files)."""
+        return UC.availability(DATA, all((BIN / name).is_file() for name in self.dlss_files()))
+
+    def build_upscale_detail(self, cx, cy, half, box_item):
+        self.upscale_box_item, self.upscale_cell = box_item, (cx, cy, half)
+        self.upscale_detail_var = tk.StringVar()
+        self.upscale_detail = ttk.Combobox(self, textvariable=self.upscale_detail_var, state='readonly', font=UI_FONT,
+                                           style='Night.TCombobox')
+        self.upscale_detail.bind('<<ComboboxSelected>>', lambda _e: (self.store(), self.selection_clear(),
+                                                                     self.setting_changed('upscale_detail')))
+        split = half * 11 // 20
+        self.upscale_detail_item = self.scene.widget(self.upscale_detail, cx + split + 8, cy + 22, half - split - 8, 28)
+        self.upscale_detail_kind = None
+        self.upscale_detail_choices = (self.upscale_detail_var, [])
+        self.refresh_upscale_cell()
+
+    def refresh_upscale_cell(self):
+        """The second list, the Upscaler's width and the hint for the current choice."""
+        _cx, _cy, half = self.upscale_cell
+        choice = self.settings['upscaling']
+        kind = UC.detail(choice)
+        values = [(t(name), value) for name, value in
+                  (UC.QUALITIES if kind == 'quality' else SHARPENING if kind == 'sharpening' else [])]
+        current = self.settings['upscaling_quality'] if kind == 'quality' else self.settings['sharpening']
+        self.upscale_detail.configure(values=[name for name, _value in values])
+        self.upscale_detail_var.set(next((name for name, value in values if value == current),
+                                         values[0][0] if values else ''))
+        self.upscale_detail_choices = (self.upscale_detail_var, values)
+        self.upscale_detail_kind = kind
+        self.scene.itemconfigure(self.upscale_box_item, width=half * 11 // 20 if kind else half)
+        self.scene.itemconfigure(self.upscale_detail_item, state='normal' if kind else 'hidden')
+        resolution = self.chosen('resolution') if 'resolution' in self.choices else self.settings['resolution']
+        text, fields, warn = UC.hint(choice, self.settings['upscaling_quality'], resolution,
+                                     self.upscaler_availability())
+        self.scene.itemconfigure(self.hint_items['upscaling'], text=self.fit(t(text, **fields), half),
+                                 fill=WARN if warn else MUTED)
+
+    def upscaling_changed(self, key):
+        """The Upscaler or its Quality chosen here: into lbppc.ini (the game and the in-game menu read it there)."""
+        try:
+            if key == 'upscaling' or UC.detail(self.settings['upscaling']) == 'quality':
+                ini_set('upscaling', self.settings['upscaling'])
+                if UC.detail(self.settings['upscaling']) == 'quality':
+                    ini_set('upscaling_quality', self.settings['upscaling_quality'])
+        except OSError as error:
+            self.set_state(t('lbppc.ini could not be saved: {error}', error=error), ERROR)
+        self.refresh_upscale_cell()
+
     def setting_changed(self, key):
         """A Settings list changed (merge M-R11): its hints, and the state line while the game runs."""
         self.frame_rate_hint()
+        if key in ('upscaling', 'upscale_detail'):
+            self.upscaling_changed(key)
+        elif key == 'resolution' and hasattr(self, 'upscale_detail'):
+            self.refresh_upscale_cell()
         if key == 'frame_rate' and hasattr(self, 'debug'):
             self.debug.rules_state()
         if key == 'frame_gen' and hasattr(self, 'extras'):
@@ -2649,13 +2711,15 @@ class Launcher(tk.Tk):
         self.settings['game'] = self.game.get().strip()
         for key, (var, values) in self.choices.items() if hasattr(self, 'choices') else ():
             value = next(value for name, value in values if name == var.get())
-            if key == 'upscaling':  # one list for the two settings (merge M-R11): 'off' keeps the sharpening
-                self.settings['upscaling'], _sep, sharpening = ('fsr1', ':', value[5:]) if value != 'off' else \
-                    ('off', '', '')
-                if sharpening:
-                    self.settings['sharpening'] = sharpening
-            else:
-                self.settings[key] = value
+            self.settings[key] = value
+        if hasattr(self, 'upscale_detail'):  # 0.2.0: Quality or FSR 1's Sharpening, beside the Upscaler
+            var, values = self.upscale_detail_choices
+            value = next((value for name, value in values if name == var.get()), None)
+            kind = self.upscale_detail_kind  # the list it holds now (the Upscaler may have just changed)
+            if value is not None and kind == 'quality':
+                self.settings['upscaling_quality'] = value
+            elif value is not None and kind == 'sharpening':
+                self.settings['sharpening'] = value
         if hasattr(self, 'password'):
             self.settings['online'] = bool(self.online.get())
             self.settings['online_name'] = self.online_name.get().strip()
@@ -3567,6 +3631,16 @@ class ControlsPage:
         self.ini = IniSwitches(launcher, self.pads_status)
         for index, (key, title, on) in enumerate(LO.CONTROLS):
             self.ini.switch(key, x + 20, cy0 + 44 + index * 38, t(title), on)
+        # Players on this PC (#45): lbppc.ini local_players, LBPPC_LOCAL_PLAYERS at the game's start (run.py).
+        py = cy0 + 44 + 2 * 38
+        launcher.label('label:local_players', x + 20, py + 1, t('Players on this PC'))
+        players = self.ini.values.get(LO.LOCAL_PLAYERS_KEY, '1')
+        self.local_players = tk.StringVar(value=players if players in LO.LOCAL_PLAYERS else '1')
+        box = ttk.Combobox(launcher, textvariable=self.local_players, values=LO.LOCAL_PLAYERS, state='readonly',
+                           font=UI_FONT, style='Night.TCombobox')
+        box.bind('<<ComboboxSelected>>', lambda _e: (self.local_players_changed(), launcher.selection_clear()))
+        scene.widget(box, x + 200, py - 4, 64, 28)
+        self.players_hint()
         launcher.label('label:gyro', right, cy0 + 83, t('Motion sensitivity'))
         try:
             gyro = float(self.ini.values.get('gyro_sensitivity', '1'))
@@ -3605,6 +3679,25 @@ class ControlsPage:
         self.draw_list()
         self.update_mouse_hint()
         self.items = [item for item in scene.find_all() if item not in before]
+
+    # Players on this PC (#45)
+
+    def players_hint(self, colour=MUTED, prefix=''):
+        count = int(self.local_players.get())
+        text = t(LO.LOCAL_PLAYERS_HINTS[1 if count == 1 else 2])
+        self.scene.itemconfigure(self.pads_status, text=prefix + text, fill=colour)
+
+    def local_players_changed(self):
+        value = self.local_players.get()
+        try:
+            ini_set(LO.LOCAL_PLAYERS_KEY, value)
+        except OSError as error:
+            self.scene.itemconfigure(self.pads_status, text=t('lbppc.ini could not be saved: {error}', error=error),
+                                     fill=ERROR)
+            return
+        saved = t('Saved: 1 player on this PC.') if value == '1' else t('Saved: {count} players on this PC.',
+                                                                         count=value)
+        self.players_hint(GOOD, saved + ' ')
 
     # Mouse
 
@@ -3661,16 +3754,6 @@ class ControlsPage:
     def toggle_invert(self):
         self.model.invert_y = not self.model.invert_y
         self.scene.image('invert:box', theme.checkbox(self.model.invert_y), *self.invert_at)
-        # Players on this PC (#45): lbppc.ini local_players, LBPPC_LOCAL_PLAYERS at the game's start (run.py).
-        py = cy0 + 44 + 2 * 38
-        launcher.label('label:local_players', x + 20, py + 1, t('Players on this PC'))
-        players = self.ini.values.get(LO.LOCAL_PLAYERS_KEY, '1')
-        self.local_players = tk.StringVar(value=players if players in LO.LOCAL_PLAYERS else '1')
-        box = ttk.Combobox(launcher, textvariable=self.local_players, values=LO.LOCAL_PLAYERS, state='readonly',
-                           font=UI_FONT, style='Night.TCombobox')
-        box.bind('<<ComboboxSelected>>', lambda _e: (self.local_players_changed(), launcher.selection_clear()))
-        scene.widget(box, x + 200, py - 4, 64, 28)
-        self.players_hint()
         self.save(t('Up and down inverted.') if self.model.invert_y else t('Up and down not inverted.'))
 
     # Saving
@@ -3709,25 +3792,6 @@ class ControlsPage:
     def cancel_reset(self):
         self.confirm_reset = False
         self.scene.itemconfigure(self.reset_link, text=t('Reset to defaults'), fill=theme.hex_colour((200, 225, 150)))
-
-    # Players on this PC (#45)
-
-    def players_hint(self, colour=MUTED, prefix=''):
-        count = int(self.local_players.get())
-        text = t(LO.LOCAL_PLAYERS_HINTS[1 if count == 1 else 2])
-        self.scene.itemconfigure(self.pads_status, text=prefix + text, fill=colour)
-
-    def local_players_changed(self):
-        value = self.local_players.get()
-        try:
-            ini_set(LO.LOCAL_PLAYERS_KEY, value)
-        except OSError as error:
-            self.scene.itemconfigure(self.pads_status, text=t('lbppc.ini could not be saved: {error}', error=error),
-                                     fill=ERROR)
-            return
-        saved = t('Saved: 1 player on this PC.') if value == '1' else t('Saved: {count} players on this PC.',
-                                                                         count=value)
-        self.players_hint(GOOD, saved + ' ')
 
     # The list of buttons
 
