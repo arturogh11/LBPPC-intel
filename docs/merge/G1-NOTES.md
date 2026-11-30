@@ -1502,3 +1502,53 @@ junction, so the other workers' unfinished edits were not in it); -j4, free memo
    version and GPU name (the log header has them); whether it dies at the title, the intro or the first level; for a
    device lost, the "Compiling at the fault" lines and the last "Frame stats" line before it; Windows Event Viewer >
    System, a Display "4101" (driver stopped responding) entry at that time.
+
+## M-R15 (2026-11-30): Slow PC settings, launcher-path checks, 0.2.0-beta1 repackaged
+
+Worker M-R15, the only worker in this worktree. Game exe rebuilt from HEAD (`150d666`, -j4) into out/gpu and copied
+to out/ (out/LBPPC-Game.exe was 1:20 AM's, before the upscalers and the overlay redesign).
+
+- **Slow PC settings** (`3fce1f2`, triage item 4's proposal): a "Slow PC settings" link on the Settings panel's title
+  row (Game page) sets Resolution 1280 x 720, Upscaler FSR 1, Frame rate 30, Frame generation Off (LO.SLOW_PC); only
+  what differs changes; each changed list's hint says "Was <old> before Slow PC settings." (green) until that list is
+  changed again or the game has run; status "Slow PC settings: N changed". One-time offer: at launcher start (not
+  --play), scripts/vulkan_check.py in a process of its own (BB_GPU_ID from the environment or beta.env, as the game
+  picks); type "integrated" -> card "Integrated graphics" (Use slow PC settings / Keep mine); launcher.json
+  slow_pc_offer = offered / not needed (a check that found no card asks again next start). No default changed; the
+  slow-PC rules untouched. Tests: test_launcher_options.py +2 (changes, values in the lists, defaults kept;
+  integrated_gpu). Checked in the launcher UI (pictures of the launcher only): the link on a default folder (4
+  changed, four green hints, frame rate changed back -> its note gone), the card with BB_GPU_ID=1 (the Radeon iGPU)
+  and Use -> 4 changed, slow_pc_offer=offered; on the 4090 slow_pc_offer=not needed. Launcher strings +23 (English).
+- **Through the launcher** (out/tools/r15drive.py = ldrive.py on a fresh data folder out/m-r15-data made for this:
+  launcher.json with only the game folder and notice/Discord off, no lbppc.ini; saves from m-r1-save-src; the game
+  closed by WM_CLOSE so the launcher's finished() runs; out/tools/r15ui.py reads the launcher window's state):
+  | Run | Result |
+  |---|---|
+  | m15-default (fresh folder) | "Frame rate: limit 60, extra frames on, frame generation dlss too" (the launcher's frame_gen default is dlss); pod 60.0 game FPS, 120.0 presents/s, p99 9.1 ms; no fault |
+  | same run, menu file frame_rate_limit=30, frame_gen=fsr3, save; window closed | launcher exited 0 by itself; lbppc.ini 30 / fsr3; reopened launcher shows Frame rate 30 (original), Frame generation FSR 3.1 (design C1 holds through the player's path) |
+  | Upscaler lists (4090) | launcher: Off, FSR 1, FSR 3.1, FSR 4 (not on this GPU), DLSS (NVIDIA RTX); upscalers.ini fsr3=ok, dlss=ok, fsr4="the FSR 4 model files are not installed". Menu (code): FSR 4 greyed with "- needs an AMD Radeon RX 9000 GPU" (the overlay does not get the files reason) |
+  | m15-dlssq (launcher: DLSS, Quality, 60, FG off) | "F108 super resolution 1280x720 -> 1920x1080", 60.0 presents/s, p99 17.65 ms; no fault |
+  | trophy key, no key | launcher "No key: trophies still unlock, without names"; log "trophies: 38 (no names: no trophy key)" |
+  | Players on this PC | row present, 1 |
+  | look | lbppc.ini menu_style=4 after the first start; launcher Look "LBPPC" |
+  | m15-pc .. pc5 (PC settings button) | NOT reached: the blind pause-menu route lands on Quit Game or back on Resume (the cursor positions share translate key sets; one Quit Game press each time, never two within 3 s). The Settings screen and "button shown" were reached in pc3; no press of the button. M-R13's m13-pc1 is the last proof |
+  last_run.log is written through a buffer, so a live log wait (r15drive.py stepto) does not see lines in time.
+- **Tests (Windows):** C++ 44 of 48 (fg401-bridge-test "FAIL Supported ML provider selection failed",
+  fg401-stress-test "FAIL ML-FG requires Win32 memory/fence interop", fsr-driver-test "Assertion failed: argc == 3 ||
+  argc == 4", shared-graphics-overlay-test "Assertion failed: text.find("FSR 4.1 Settings") != std::string::npos":
+  all known); menu-preview 12 PNGs, 0 checks failed; runtime C tests (mp3, videodec, env-compat, trophies) pass;
+  Python 17 files, all pass but test_launcher_input "mouse settings survive writing and reading" (known).
+- **Linux: not built.** Starting the WSL VM alone took free memory from 7.4 to 5.2 GB (below the 6 GB rule); WSL
+  shut down at once (7.7 GB after). The old AppImage (packaged at `8c9d005`, before the trophy key, 60 default,
+  overlay, upscalers) is renamed out/LBPPC-0.2.0-beta1-linux-x86_64.AppImage.stale-8c9d005 so it is not uploaded by
+  mistake. Needs a reboot (the zombie-process leak) and then the WSL build, build.sh --test and package.sh.
+- **Windows package:** dist/LBPPC-0.2.0-beta1-windows.zip, 117,089,056 bytes, sha256
+  2a3c05c0aaebded3590098286f40021b9181cc3a017bed3886bb6e13d22f1fbe (.sha256 beside it); "Local paths: 0 found" (3 and
+  39 binaries); 1254 entries, none matching eboot / sprx / CUSA / farc / savedata / lbppc.ini / launcher.json /
+  keys.json / logs / cache / user; beta.env all comments; no trophy-key-like text. Unpacked to out/m-r15-pkgcheck and
+  started once through its LBPPC.exe --play (its own user folder with only the game path): game exe ProductVersion
+  0.2.0-beta1, "Frame rate: limit 60", title screen, closed by its window, launcher exit 0.
+- **Deleted** (worker build dirs and snapshots): out/gpu-overlay 2.52 GB, out/gpu-triage-head 0.83 GB, out/m13-build
+  0.83 GB, out/m13-src 0.36 GB, out/gpu-triage 0.28 GB, out/m-r1-save-tri1 (< 1 MB); also the worktree root's stray
+  upscalers.ini (an M-R13 run's) and bug-report-test-data/ (this run's test). out/m-r11-pkgcheck, out/m-r10-pkgcheck
+  untouched.
