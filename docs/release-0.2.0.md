@@ -82,8 +82,8 @@ The menu is in English for now.
 All of these are **off by default**. Turn them on in the in-game menu or in the launcher (its Extras and Controls
 pages). You never need to edit a file.
 
-- **Create mode mouse:** point, click and scroll in Create mode with the mouse (offline for now: online it
-  could put co-op out of step).
+- **Create mode mouse:** point, click and scroll in Create mode with the mouse, offline and online. Online is new:
+  if co-op goes out of step with it, tell us (`LBPPC_MOUSE_ONLINE=0` in `beta.env` makes it offline only).
 - **Video recording (F9):** F9 starts and stops. Videos go to the `videos` folder in your LBPPC `user` folder.
 - **Effect capture (F10):** saves a capture of what the game drew, for bug reports. It goes to the `captures`
   folder in your `user` folder.
@@ -93,8 +93,8 @@ pages). You never need to edit a file.
 - **Save list with pictures:** the game's save chooser shows your saves with pictures.
 - **Two to four players on one PC** (#45, new and still being tested): on the launcher's **Controls** page, set
   **Players on this PC** to 2, 3 or 4 before you start. Each further controller is another player; player 1 keeps the
-  keyboard and mouse, and the in-game **Players** page chooses which controller is whose. Play together offline; with
-  more than one player online is not tested yet.
+  keyboard and mouse, and the in-game **Players** page chooses which controller is whose. Online, the extra players
+  play as guests of player 1's account (as on PS4); their own scores and trophies are not kept online.
 - **Trophies** are on: you earn them in the game and see them on the Trophies page. Your own PS4 trophy key
   (launcher: Extras > Menus and trophies > **Trophy key**) adds their names, descriptions and grades; the launcher
   says whether the key fits your game. It stays on your PC and is never in logs or reports.

@@ -51,11 +51,12 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   in-game menu (the one Insert or L3 + R3 opens) with every PC setting in it; close it with Circle or Esc and you are
   back in the pause menu. The game's own Settings screen is as the game has it. The same settings as the launcher (a
   change in one shows in the other).
-- **Create mode mouse** (off): point, click and scroll in Create mode with the mouse; offline for now. The free camera
-  works online too (its Pause stays off online). The mouse and teleport stay offline only: they move the cursor and
-  Sackboy on your PC only, which could put co-op out of step. For a co-op test of them, remove the `#` in front of
-  `LBPPC_MOUSE_ONLINE=1` in `beta.env` on both PCs. If co-op goes out of step with the free camera,
-  `LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1` makes it offline only again; please tell us.
+- **Create mode mouse** (off): point, click and scroll in Create mode with the mouse, offline and online. The free
+  camera works online too (its Pause stays off online). Online is new for the mouse: it moves the cursor on your PC,
+  which could put co-op out of step, so the launcher and the menu say "Online: new, tell us if co-op goes out of
+  step". If it does, `LBPPC_MOUSE_ONLINE=0` in `beta.env` makes the mouse offline only, and
+  `LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1` the free camera too; please tell us. Teleport stays offline only (it moves
+  Sackboy through the game on your PC only); `LBPPC_TELEPORT_ONLINE=1` on both PCs is a co-op test of it.
 - **Trophies** (on): earned in the game, shown in the corner and listed on the Trophies page. For names,
   descriptions and grades, paste your own PS4 trophy key under Extras > Menus and trophies > **Trophy key** and press
   Save (a shadPS4 `keys.json` beside `lbppc.ini` works too). The line beside it says what the key does: "Trophy
@@ -195,8 +196,10 @@ LBPPC, Blueprint and Plain.
 - [ ] Players page: with two controllers, choose which is player 1 and 2. Does it stick after a restart?
 - [ ] **Players on this PC** (launcher, Controls page; #45): set 2, start with two controllers. Does a second Sackboy
       join with the second controller? Does player 1 still have the keyboard and mouse? Unplug the second controller:
-      does player 2 leave cleanly? Set it back to 1: is everything as before? Online with 2 (both PCs on 0.2.0): what
-      happens? Send a report either way (the log's header says "Players on this PC: 2").
+      does player 2 leave cleanly? Set it back to 1: is everything as before? Online with 2 and both controllers
+      connected: does the game still sign in and connect (beta1 stopped at "signed out"; now players 2-4 play as
+      guests of player 1, named "you(2)")? Can you join a friend? Send a report either way (the log's header says
+      "Players on this PC: 2").
 - [ ] Keyboard player, "controllers work while the game is in the background", motion sensitivity.
 - [ ] Controls page, Button mapping: change a button, play, change it back.
 
@@ -204,9 +207,10 @@ LBPPC, Blueprint and Plain.
 - [ ] Controls page: turn on **Mouse in Create mode** (also on the launcher's Controls page). In Create mode, point at
       things, click, use the wheel, point at the Popit menus. What works, what doesn't?
 - [ ] Online co-op (both PCs on this beta): fly the free camera. Does play stay in step for both players?
-- [ ] Co-op test (only if you are up for it): `LBPPC_MOUSE_ONLINE=1` in `beta.env` on both PCs, then in Create use the
-      mouse to move the cursor and place things, and try teleport. Does the other player see the same (where things
-      land, your Popit cursor, where Sackboy is)? Any "out of step" message or a player dropped? Tell us either way.
+- [ ] Online co-op in Create: with Online ticked the switch stays usable (the note says "Online: new"). Use the mouse
+      to move the cursor and place things. Does the other player see the same (where things land, your Popit
+      cursor)? Any "out of step" message or a player dropped? Tell us either way. Up for more:
+      `LBPPC_TELEPORT_ONLINE=1` in `beta.env` on both PCs and try teleport: is Sackboy where you sent him for both?
 
 ### Recording, F12 report, Discord, save list (all off by default)
 - [ ] Recording page: turn on **Video recording (F9)**, press F9, play a bit, F9 again. Does the video play? Sound?
@@ -249,7 +253,7 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Two controllers: player choice sticks; Players on this PC = 2 adds a second Sackboy
 - [ ] Create mode: paint with the advanced colour selector, change the background, open the Popit on the moon (#104,
       #40, #74): no crash? Do outlines look closed?
-- [ ] Create mode mouse offline; the free camera online (mouse and teleport online: only as a co-op test)
+- [ ] Create mode mouse offline and online; the free camera online (tell us if co-op goes out of step)
 - [ ] Recording (F9), F12 report, Discord status, save list
 - [ ] Co-op at 60 (two PCs, the default), reports from both players
 - [ ] Anything worse than beta 4

@@ -66,9 +66,11 @@ struct Values {
     /// M-R17: LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1, the rule before 0.2.0: the Create mouse, the free camera and
     /// teleport off online (the free camera is on online by default since 0.2.0, Ethan).
     bool mouse_freecam_offline_only = false;
-    /// M-R17: LBPPC_MOUSE_ONLINE=1 (co-op test): the Create mouse and teleport online too. They write positions into
-    /// this PC's game only, which can put lockstep co-op out of step, so they are offline only by default.
-    bool mouse_online = false;
+    /// The Create mouse online too (0.2.0-beta1, Ethan; it writes the cursor into this PC's game only, so co-op could
+    /// go out of step: its rows say so online). LBPPC_MOUSE_ONLINE=0 makes it false.
+    bool mouse_online = true;
+    /// LBPPC_TELEPORT_ONLINE=1 (a co-op test): teleport online too (offline only by default).
+    bool teleport_online = false;
     bool trophies_forced_off = false;     ///< LBPPC_TROPHIES=0
     bool motion_sensors_off = false;      ///< LBPPC_MOTION_SENSORS=0
     bool recording_active = false;        ///< a video is being recorded

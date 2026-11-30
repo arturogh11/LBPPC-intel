@@ -3642,6 +3642,10 @@ class ControlsPage:
         self.ini = IniSwitches(launcher, self.pads_status)
         for index, (key, title, on) in enumerate(LO.CONTROLS):
             self.ini.switch(key, x + 20, cy0 + 44 + index * 38, t(title), on)
+        # The Create mouse online (0.2.0-beta1, Ethan): a short note beside it while Online is ticked (refresh).
+        mouse_row = cy0 + 44 + [key for key, _title, _on in LO.CONTROLS].index('mouse_create') * 38
+        self.mouse_online_hint = launcher.text(x + 215, mouse_row - 5, '', HINT_FONT, WARN, 'nw',
+                                               width=right - x - 230)
         # Players on this PC (#45): lbppc.ini local_players, LBPPC_LOCAL_PLAYERS at the game's start (run.py).
         py = cy0 + 44 + 2 * 38
         launcher.label('label:local_players', x + 20, py + 1, t('Players on this PC'))
@@ -3713,13 +3717,16 @@ class ControlsPage:
     # Mouse
 
     def refresh(self):
-        """The Create mode mouse is offline only for now (M-R17: it could put co-op out of step);
-        LBPPC_MOUSE_ONLINE=1 (beta.env, a co-op test) allows it online unless LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1."""
+        """The Create mode mouse works online too (0.2.0-beta1, Ethan; it writes the cursor into this PC's game, so
+        co-op could go out of step: a note says so while Online is ticked). LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 or
+        LBPPC_MOUSE_ONLINE=0 (beta.env) keep it offline only."""
         def switch(name):
             return os.environ.get(name) or beta_env().get(name)
-        allowed = switch('LBPPC_MOUSE_ONLINE') == '1' and switch('LBPPC_MOUSE_FREECAM_OFFLINE_ONLY') != '1'
-        online = hasattr(self.launcher, 'online') and self.launcher.online.get() and not allowed
-        self.ini.set_enabled('mouse_create', t('Offline for now') if online else None)
+        allowed = switch('LBPPC_MOUSE_ONLINE') != '0' and switch('LBPPC_MOUSE_FREECAM_OFFLINE_ONLY') != '1'
+        online = hasattr(self.launcher, 'online') and self.launcher.online.get()
+        self.ini.set_enabled('mouse_create', t('Offline only (beta.env)') if online and not allowed else None)
+        self.scene.itemconfigure(self.mouse_online_hint,
+                                 text=t('Online: new, tell us if co-op goes out of step') if online and allowed else '')
 
     def mouse_panel(self, x, y, w, mouse_h, half, right):
         launcher, scene = self.launcher, self.scene

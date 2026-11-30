@@ -1604,6 +1604,13 @@ commits only; no game launched (Ethan was playing), no game picture viewed; menu
   installs the hooks for the mouse online (logs "offline only for now"), menu rows grey Mouse in Create / Teleport
   ("Offline for now: online it could put co-op out of step."), launcher greys the mouse switch ("Offline for now").
   `LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1` still makes all three offline only.
+- **M-R18 (Ethan, testing 0.2.0-beta1: "the mouse mode toggle still does not let you enable it with online play"):**
+  the Create mouse is on online by default again, with a note in the launcher ("Online: new, tell us if co-op goes
+  out of step", amber, beside the switch while Online is ticked) and in the menu's Controls page / row strip.
+  `LBPPC_MOUSE_ONLINE=0` keeps it offline only; `LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1` stays the kill switch for all
+  three. Teleport stays offline only: it is not the mouse's mechanism (the mouse writes the Popit cursor point before
+  a step; teleport calls the game's TeleportSackthings from the host and moves a player's body), so it got its own
+  co-op test switch, `LBPPC_TELEPORT_ONLINE=1` (was `LBPPC_MOUSE_ONLINE=1` for both).
 - **Motion blur on Sackboy's idle (investigated, nothing changed):** likely causes, in order: (1) DLSS frame
   generation interpolating skinned animation: object motion vectors come from object matrices, not per-bone skinning,
   so a breathing / swaying Sackboy is blended along wrong vectors; (2) the 60 fps mode 23 interpolating bones between

@@ -1073,6 +1073,8 @@ void ControlsRows() {
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", status.text.c_str());
     } else if (status.state == MenuRows::State::Greyed) {
         ImGui::TextDisabled("%s", status.text.c_str());
+    } else if (menu_values.online) { // 0.2.0-beta1: on online too, with the row table's note
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", status.text.c_str());
     }
     RowCheckbox(MenuRows::MouseCreate, s.mouse_create);
     ImGui::BeginDisabled(!s.mouse_create);
@@ -2243,7 +2245,9 @@ MenuRows::Values MenuValues() {
     const char* offline_only = std::getenv("LBPPC_MOUSE_FREECAM_OFFLINE_ONLY");
     v.mouse_freecam_offline_only = offline_only && offline_only[0] == '1';
     const char* mouse_online = std::getenv("LBPPC_MOUSE_ONLINE");
-    v.mouse_online = mouse_online && mouse_online[0] == '1';
+    v.mouse_online = !(mouse_online && mouse_online[0] == '0'); // 0.2.0-beta1: on unless LBPPC_MOUSE_ONLINE=0
+    const char* teleport_online = std::getenv("LBPPC_TELEPORT_ONLINE");
+    v.teleport_online = teleport_online && teleport_online[0] == '1';
     v.trophies_forced_off = trophies && trophies[0] == '0';
     v.motion_sensors_off = sensors && sensors[0] == '0';
     v.recording_active = Lbp3Record::GetStatus().active;

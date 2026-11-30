@@ -159,18 +159,18 @@ class FrameRateEnvTest(unittest.TestCase):
         self.assertIn('Create mode mouse: on', frame_rate_env.session(env, ini))
         self.assertEqual(env['LBPPC_FREECAM'], '1')
         for online in ({'BB_SHADNET_NPID': 'player'}, {'BB_ONLINE': '1'}):
-            # M-R17: offline only by default (it could put co-op out of step); at 60 the free camera's hooks stay.
+            # 0.2.0-beta1 (Ethan): online too, at 60 and at 30.
             env = dict(online)
-            self.assertIn('Create mode mouse: offline only', frame_rate_env.session(env, ini))
-            self.assertNotIn('LBPPC_FREECAM', env)
-            env = dict(online)
-            frame_rate_env.session(env, self.ini('mouse_create=1\nframe_rate_limit=30\n'))
-            self.assertNotIn('LBPPC_FREECAM', env)  # at 30 the hooks are not installed for it
-            env = dict(online, LBPPC_MOUSE_ONLINE='1')  # a co-op test
             self.assertIn('Create mode mouse: on', frame_rate_env.session(env, ini))
             self.assertEqual(env['LBPPC_FREECAM'], '1')
+            env = dict(online)
+            frame_rate_env.session(env, self.ini('mouse_create=1\nframe_rate_limit=30\n'))
+            self.assertEqual(env['LBPPC_FREECAM'], '1')
+            env = dict(online, LBPPC_MOUSE_ONLINE='0')  # its own off switch
+            self.assertIn('Create mode mouse: offline only', frame_rate_env.session(env, ini))
+            self.assertNotIn('LBPPC_FREECAM', env)  # at 60 the free camera's hooks stay
             for limit in ('frame_rate_limit=60\n', 'frame_rate_limit=30\n'):
-                env = dict(online, LBPPC_MOUSE_FREECAM_OFFLINE_ONLY='1', LBPPC_MOUSE_ONLINE='1')  # the rule before
+                env = dict(online, LBPPC_MOUSE_FREECAM_OFFLINE_ONLY='1')  # the kill switch: the rule before 0.2.0
                 self.assertNotIn('Create mode mouse: on',
                                  frame_rate_env.session(env, self.ini('mouse_create=1\n' + limit)))
                 self.assertNotEqual(env.get('LBPPC_FREECAM'), '1')

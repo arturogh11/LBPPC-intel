@@ -584,7 +584,7 @@
  "Menus and trophies",
  "The look of the Insert menu and the counter.",
  "Frame generation is off",
- "Offline for now",
+ "Offline only (beta.env)",
  "Online is ticked: this game runs at 30.",
  "Beta. Offline only: online games stay at 30.",
  "Needs a frame rate above 30",
@@ -632,7 +632,7 @@
  "Was {name} before Slow PC settings.",
  "LittleBigPlanet 3 PC",
  "Plain",
- "Each further controller is another player (player 1 keeps the keyboard and mouse); Insert > Controls picks who has which. Not tested online yet. Used at the next start.",
+ "Each further controller is another player (player 1 keeps the keyboard and mouse); Insert > Controls picks who has which. Online they play as player 1's guests. Used at the next start.",
  "Mute in the background",
  "Controllers in the background",
  "Lower runs faster; wider than 16:9 shows more.",
@@ -641,5 +641,6 @@
  "The look of the Insert menu and the stats.",
  "Blueprint",
  "Dark",
- "Craft"
+ "Craft",
+ "Online: new, tell us if co-op goes out of step"
 ]

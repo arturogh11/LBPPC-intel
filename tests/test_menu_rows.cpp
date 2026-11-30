@@ -93,18 +93,29 @@ static void States() {
     assert(R::RestartNote(v) == "Mouse in Create mode: after a restart");
     v.create_hooks = true;
     assert(R::StatusOf(R::MouseCreate, v).state == R::State::Live && R::RestartNote(v).empty());
-    // M-R17: the free camera online too; the Create mouse and teleport offline only unless LBPPC_MOUSE_ONLINE=1;
-    // LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 greys all of them online, as before.
+    // 0.2.0-beta1 (Ethan): the free camera and the Create mouse online too, the mouse with a note; LBPPC_MOUSE_ONLINE=0
+    // greys the mouse online; teleport offline only unless LBPPC_TELEPORT_ONLINE=1; LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1
+    // greys all three.
     v.online = true;
     assert(R::StatusOf(R::FreeCamera, v).state == R::State::Live);
-    assert(R::StatusOf(R::MouseCreateSpeed, v).text == "Offline for now: online it could put co-op out of step.");
+    assert(R::StatusOf(R::MouseCreate, v).state == R::State::Live);
+    assert(R::StatusOf(R::MouseCreateSpeed, v).text == "Online: new, tell us if co-op goes out of step.");
     assert(R::StatusOf(R::Teleport, v).state == R::State::Greyed);
+    v.online = false;
+    assert(R::StatusOf(R::MouseCreate, v).text == "Applies at once.");
+    assert(R::StatusOf(R::Teleport, v).state == R::State::Live);
+    v.online = true;
+    v.mouse_online = false; // LBPPC_MOUSE_ONLINE=0
+    assert(R::StatusOf(R::MouseCreateSpeed, v).state == R::State::Greyed);
+    assert(R::StatusOf(R::FreeCamera, v).state == R::State::Live);
     v.create_hooks = false;
     assert(R::RestartNote(v).empty()); // offline only: nothing waits for a restart
     v.create_hooks = true;
     v.mouse_online = true;
+    v.teleport_online = true; // LBPPC_TELEPORT_ONLINE=1, a co-op test
     assert(R::StatusOf(R::MouseCreateSpeed, v).state == R::State::Live);
     assert(R::StatusOf(R::Teleport, v).state == R::State::Live);
+    assert(R::StatusOf(R::Teleport, v).text == "Online: new, tell us if co-op goes out of step.");
     v.mouse_freecam_offline_only = true;
     assert(R::StatusOf(R::FreeCamera, v).state == R::State::Greyed);
     assert(R::StatusOf(R::MouseCreateSpeed, v).state == R::State::Greyed);

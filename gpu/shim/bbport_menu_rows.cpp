@@ -88,19 +88,21 @@ Status MotionStatus(const Values& v) {
 bool OffOnline(const Values& v) {
     return v.online && v.mouse_freecam_offline_only;
 }
-// M-R17: the Create mouse and teleport write positions into this PC's game only (lockstep co-op can go out of step):
-// offline only unless LBPPC_MOUSE_ONLINE=1 (a co-op test).
+// The Create mouse writes the cursor into this PC's game only, which could put lockstep co-op out of step. Online too
+// since 0.2.0-beta1 (Ethan), with a note asking to tell us; LBPPC_MOUSE_ONLINE=0 or LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1
+// keep it offline only.
 bool MouseOffOnline(const Values& v) {
     return v.online && (v.mouse_freecam_offline_only || !v.mouse_online);
 }
+const char* const kMouseOnlineNote = "Online: new, tell us if co-op goes out of step.";
 Status MouseCreateStatus(const Values& v) {
     if (MouseOffOnline(v)) {
-        return {State::Greyed, "Offline for now: online it could put co-op out of step."};
+        return {State::Greyed, "Offline only (LBPPC_MOUSE_ONLINE=0 or LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1)."};
     }
     if (!v.create_hooks) {
         return {State::AfterRestart, "After a restart: the Create hooks go in when the game starts with it on."};
     }
-    return {State::Live, "Applies at once."};
+    return {State::Live, v.online ? kMouseOnlineNote : "Applies at once."};
 }
 Status CounterStatus(const Values&) {
     return {State::Live, "Applies at once; the stats show while this page is open."};
@@ -141,11 +143,17 @@ Status CameraStatus(const Values& v) {
     }
     return {State::Live, "Applies at once."};
 }
+// Teleport calls the game's TeleportSackthings on this PC only (not a cursor write like the mouse): offline only for
+// now, LBPPC_TELEPORT_ONLINE=1 for a co-op test (src/runtime_lbp3_60fps.c tp_online_blocked).
 Status TeleportStatus(const Values& v) {
-    if (MouseOffOnline(v)) {
+    if (v.online && (v.mouse_freecam_offline_only || !v.teleport_online)) {
         return {State::Greyed, "Offline for now: online it could put co-op out of step."};
     }
-    return CameraStatus(v);
+    Status status = CameraStatus(v);
+    if (status.state == State::Live && v.online) {
+        status.text = kMouseOnlineNote;
+    }
+    return status;
 }
 Status ReportStatus(const Values&) {
     return {State::Live, "The report is a file on this PC; nothing is sent."};

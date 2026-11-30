@@ -763,12 +763,17 @@ void lbp3_mouse_before_sim(unsigned char *image, uint64_t game) {
     if (off < 0) {
         const char *e = getenv("LBP3_MOUSE");
         off = e && *e == '0';
-        { /* lbppc (M-R17): the mouse writes the cursor into this PC's game only, which can put lockstep co-op out of
-           * step: offline only unless LBPPC_MOUSE_ONLINE=1 (a co-op test). */
-            const char *npid = getenv("BB_SHADNET_NPID"), *flag = getenv("BB_ONLINE"), *allow = getenv("LBPPC_MOUSE_ONLINE");
-            if (!off && ((npid && *npid) || (flag && flag[0] == '1')) && !(allow && allow[0] == '1')) {
+        { /* lbppc: the mouse writes the cursor into this PC's game only, which could put lockstep co-op out of step.
+           * Online too since 0.2.0-beta1 (Ethan); LBPPC_MOUSE_ONLINE=0 or LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 keep it
+           * offline only. */
+            const char *npid = getenv("BB_SHADNET_NPID"), *flag = getenv("BB_ONLINE"), *deny = getenv("LBPPC_MOUSE_ONLINE");
+            const char *offline_only = getenv("LBPPC_MOUSE_FREECAM_OFFLINE_ONLY");
+            const int session_online = (npid && *npid) || (flag && flag[0] == '1');
+            if (!off && session_online && ((deny && deny[0] == '0') || (offline_only && offline_only[0] == '1'))) {
                 off = 1;
-                printf("LBP3: MOUSE offline only (LBPPC_MOUSE_ONLINE=1 allows it online for a co-op test)\n");
+                printf("LBP3: MOUSE offline only (LBPPC_MOUSE_ONLINE=0 or LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1)\n");
+            } else if (!off && session_online) {
+                printf("LBP3: MOUSE online too (new: co-op could go out of step; LBPPC_MOUSE_ONLINE=0 turns it off)\n");
             }
         }
         e = getenv("LBP3_MOUSEDBG");

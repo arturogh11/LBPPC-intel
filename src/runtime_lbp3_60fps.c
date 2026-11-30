@@ -7134,14 +7134,16 @@ static int fc_session_online(void) {
     }
     return online;
 }
-/* lbppc (M-R17): teleport writes Sackboy's position into this PC's game only, which can put lockstep co-op out of
- * step: refused online unless LBPPC_MOUSE_ONLINE=1 (a co-op test; runtime_lbp3_mouse.c does the same for the mouse). */
+/* lbppc: teleport moves Sackboy on this PC only, but not the way the Create mouse moves the cursor: the mouse writes
+ * the Popit cursor point before a step (runtime_lbp3_mouse.c, online since 0.2.0-beta1, Ethan), teleport calls the
+ * game's own TeleportSackthings from the host, which changes a player's body, not a cursor. So it stays offline only
+ * (lockstep co-op could go out of step) unless LBPPC_TELEPORT_ONLINE=1 (a co-op test). */
 static int tp_online_blocked(void) {
     static int blocked = -1;
     if (blocked < 0) {
-        const char *allow = getenv("LBPPC_MOUSE_ONLINE");
-        blocked = fc_session_online() && !(allow && allow[0] == '1');
-        if (blocked) printf("Teleport: offline only (LBPPC_MOUSE_ONLINE=1 allows it online for a co-op test)\n");
+        const char *allow = getenv("LBPPC_TELEPORT_ONLINE"), *offline_only = getenv("LBPPC_MOUSE_FREECAM_OFFLINE_ONLY");
+        blocked = fc_session_online() && (!(allow && allow[0] == '1') || (offline_only && offline_only[0] == '1'));
+        if (blocked) printf("Teleport: offline only (LBPPC_TELEPORT_ONLINE=1 allows it online for a co-op test)\n");
     }
     return blocked;
 }
@@ -10935,8 +10937,10 @@ void runtime_lbp3_60fps_install(unsigned char *image, uint64_t size) {
     }
     /* lbppc (merge steps S1/X1, online guard): since 0.2.0 an online session (signed in to shadNet, or BB_ONLINE=1)
      * installs the 60 fps passes as offline (Ethan's co-op test at 60 fps: "works like a charm"). M-R17 (Ethan): the
-     * free camera runs online too (its Pause never does: lbp3_sim_step_hook); teleport and the Create mouse stay offline
-     * only unless LBPPC_MOUSE_ONLINE=1 (tp_online_blocked, runtime_lbp3_mouse.c); LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 makes run.py (scripts/frame_rate_env.py) set LBPPC_FREECAM=0 online, the rule
+     * free camera runs online too (its Pause never does: lbp3_sim_step_hook); the Create mouse too since 0.2.0-beta1
+     * (LBPPC_MOUSE_ONLINE=0: offline, runtime_lbp3_mouse.c); teleport offline unless LBPPC_TELEPORT_ONLINE=1
+     * (tp_online_blocked);
+     * LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 makes run.py (scripts/frame_rate_env.py) set LBPPC_FREECAM=0 online, the rule
      * before. LBPPC_60FPS_ONLINE=0 brings back the whole guard: nothing of this file online. */
     {
         const char *npid = getenv("BB_SHADNET_NPID"), *online = getenv("BB_ONLINE"), *opt_out = getenv("LBPPC_60FPS_ONLINE");
