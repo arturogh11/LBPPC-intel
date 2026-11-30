@@ -36,6 +36,10 @@ opening the saves folder are in the Save file list; the log file opens from the 
   and exclusive mode live. **Controls** has button mapping and the Create mode mouse. **Counter** has new items (GPU
   3D engine, driver video memory, upscaler, total RAM), its corner, size, opacity and layout, and the **menu look**
   (LBPPC's, or three looks from the other port).
+- **PC settings inside the game's own Settings screen** (from Emre_exe's PR #31): pause, **Settings**, then the
+  **PC** section at the bottom: frame generation, its multiplier, the frame rate, fit to display refresh, the
+  counter's main items and mute in the background, with a description of each line. The same settings as the
+  launcher and the Insert menu (a change in one shows in the others).
 - **Create mode mouse** (off): point, click and scroll in Create mode with the mouse.
 - **Trophies** (on): earned in the game, shown in the corner and listed on the Trophies page.
 - **Video recording** (off): F9 starts and stops; the video goes to the `videos` folder in your user folder.
@@ -120,6 +124,12 @@ with `Sync: DIFFERENCE` or `Sync: WATCH` are the interesting ones.
 - [ ] Display page: change display mode and window size while playing. Any crash?
 - [ ] Trophies page: does the list show your trophies with pictures? Earn one: does the notice show?
 
+### The PC section in the game's Settings screen
+- [ ] Pause, Settings, PC (at the bottom): open it with a controller and with the keyboard. Every line readable, its
+      description shown beside it?
+- [ ] Press Frame generation and Frame rate: does the launcher (next start) and the Insert menu show the same?
+- [ ] Anything in the game's own Settings screen that stopped working?
+
 ### Controllers and players
 - [ ] Players page: with two controllers, choose which is player 1 and 2. Does it stick after a restart?
 - [ ] Keyboard player, "controllers work while the game is in the background", motion sensitivity.
@@ -153,6 +163,7 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Frame generation on top of 60 / 120
 - [ ] Launcher pages (Game, Controls, Extras, Debug): every switch there matches the in-game menu
 - [ ] Every menu page opened; the four menu looks
+- [ ] The PC section of the game's Settings screen
 - [ ] Trophies list and notice
 - [ ] Two controllers: player choice sticks
 - [ ] Create mode mouse
