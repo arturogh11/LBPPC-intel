@@ -100,6 +100,9 @@ def apply(env: dict, ini: Path) -> str:
                     f'steps a second (under {SLOW_STEPS}; LBPPC_60FPS_SLOW_START)')
     env['LBPPC_FRAME_RATE_LIMIT'] = str(limit)
     env.setdefault('LBPPC_60FPS', DEFAULT_MODE)
-    env.setdefault('BB_VBLANK_HZ', '60')
-    env.setdefault('BB_FPS_LIMIT', '0')
+    # Assigned, not defaulted: the launcher always sets LBPPC's 30 FPS pacing (BB_VBLANK_HZ=0, BB_FPS_LIMIT=30 from
+    # its latency setting), which would hold every second flip of a pass. LBPPC_FRAME_RATE_PACING=keep leaves them.
+    if env.get('LBPPC_FRAME_RATE_PACING') != 'keep':
+        env['BB_VBLANK_HZ'] = '60'
+        env['BB_FPS_LIMIT'] = '0'
     return f'Frame rate: limit {limit}, extra frames on (mode {env["LBPPC_60FPS"]})'

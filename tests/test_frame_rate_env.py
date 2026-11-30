@@ -56,7 +56,8 @@ class FrameRateEnvTest(unittest.TestCase):
         self.assertEqual(env['LBPPC_60FPS'], frame_rate_env.DEFAULT_MODE)
 
     def test_session_override_and_tester_choices_win(self):
-        env = {'LBPPC_FRAME_RATE_LIMIT': '120', 'LBPPC_60FPS': '3', 'BB_VBLANK_HZ': '0'}
+        env = {'LBPPC_FRAME_RATE_LIMIT': '120', 'LBPPC_60FPS': '3', 'BB_VBLANK_HZ': '0',
+               'LBPPC_FRAME_RATE_PACING': 'keep'}
         frame_rate_env.apply(env, self.ini('frame_rate_limit=30\n'))
         self.assertEqual(env['LBPPC_FRAME_RATE_LIMIT'], '120')
         self.assertEqual(env['LBPPC_60FPS'], '3')
@@ -64,6 +65,14 @@ class FrameRateEnvTest(unittest.TestCase):
         env = {'LBPPC_60FPS': '0'}
         self.assertEqual(frame_rate_env.apply(env, self.ini('frame_rate_limit=60\n')), '')
         self.assertNotIn('BB_VBLANK_HZ', env)
+
+    def test_launcher_pacing_is_replaced(self):
+        # The launcher always sends LBPPC's 30 FPS pacing (its latency setting); 60 fps needs 60 Hz vblanks.
+        for latency in ({'BB_VBLANK_HZ': '0', 'BB_FPS_LIMIT': '30'}, {'BB_VBLANK_HZ': '60', 'BB_FPS_LIMIT': '-1'}):
+            env = dict(latency, BB_LOW_LATENCY='on')
+            self.assertIn('extra frames on', frame_rate_env.apply(env, self.ini('frame_rate_limit=60\n')))
+            self.assertEqual(env['BB_VBLANK_HZ'], '60')
+            self.assertEqual(env['BB_FPS_LIMIT'], '0')
 
     def history(self, ini, text):
         (ini.parent / frame_rate_env.HISTORY).write_text(text, encoding='utf-8')
