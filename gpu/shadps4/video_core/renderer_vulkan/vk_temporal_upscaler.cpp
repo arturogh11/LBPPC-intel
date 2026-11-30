@@ -277,8 +277,12 @@ void TemporalUpscaler::ResolveLbpChoice() {
     const bool int8_gpu = s.fsr4_supported.load();
     s.fsr4_supported = int8; // the menus' FSR 4 entries follow (greyed without the files)
     support.fsr4 = int8 || s.fsr411_supported.load() || fsr41;
-    support.fsr4_reason = int8_gpu && !int8_files ? "the FSR 4 model files are not installed"
-                                                                : "needs an AMD Radeon RX 9000 GPU";
+    // 0.2.0: players see the GPU requirement, the same reason as the in-game menu's (the INT8 model's files are not
+    // shipped, so "not installed" told them nothing they could act on); the files case goes to the log.
+    support.fsr4_reason = "needs an AMD Radeon RX 9000 GPU";
+    if (int8_gpu && !int8_files && !support.fsr4) {
+        std::printf("Upscalers: FSR 4 INT8 model files not found: FSR 4 not offered\n");
+    }
     support.dlss = s.dlss_supported.load();
     static std::string dlss_reason;
     const char* dlss_problem = s.dlss_problem.load();

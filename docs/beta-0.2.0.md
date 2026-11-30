@@ -10,16 +10,16 @@ This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and ke
 
 **60 fps is the new default, online too.** To go back to 30: the launcher's Game page, **Frame rate: 30 (original)**,
 or the in-game menu's **Frame rate** page (a 30 you choose stays 30). Every other new extra (recording, the F12 report
-key, Discord status from the game, the slow-PC rules, the temporal upscalers) is off until you turn it on in the
+key, Discord status from the game, the temporal upscalers) is off until you turn it on in the
 in-game menu (Insert on the keyboard, or L3 + R3 on a controller) or in the launcher. You never need to edit a file
 for them.
 
 **The launcher's pages:** **Game** (game folder; resolution, display mode, **Frame rate**, **Frame generation**, low
-latency, **Upscaler**, language, save file, and a small **Slow PC settings** link; Online with the Discord status),
+latency, **Upscaler**, language, save file; Online with the Discord status),
 **Controls** (controllers in the background, Create mode mouse, motion sensitivity, **Players on this PC**, the keys
 and buttons), **Extras** (the performance counter, video recording and the F12 report, trophies and the **Trophy key**,
-the save list with pictures, mute in the background, the in-game menu look) and **Debug** (logs, fixes and the slow-PC
-test rules). The same names as in the in-game menu; a change in one shows in the other, also a change you make in the
+the save list with pictures, mute in the background, the in-game menu look) and **Debug** (logs and fixes). The same
+names as in the in-game menu; a change in one shows in the other, also a change you make in the
 game while the launcher is open. **The launcher's new texts are in English for now** (translations come later).
 Importing a PS4 save and opening the saves folder are in the Save file list; the log file opens from the log window
 (Show log).
@@ -40,10 +40,8 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   the full size and only smooths the edges. FSR 3.1 runs on any GPU, DLSS on NVIDIA RTX, FSR 4 on AMD Radeon RX 9000:
   what your PC cannot run is named so in the list, with the reason. FSR 1 is the old sharpening of a lower resolution.
   Between FSR 3.1, FSR 4 and DLSS the menu switches at once; the others after a restart.
-- **Slow PC settings** (new): a small link on the launcher's Game page that sets Resolution 1280 x 720, Upscaler FSR 1,
-  Frame rate 30 and Frame generation Off in one click. Each list it changed says under it what it was before, so
-  going back is one choice. On integrated graphics (laptops, most Intel and AMD processors' own graphics) the launcher
-  offers it once by itself.
+- **New logo** (new): the stitched globe, on LBPPC.exe, the launcher's title bar and taskbar button, the game window
+  and the Linux AppImage.
 - **Players on this PC** (new, #45): the launcher's Controls page, 1 to 4. Each further controller is another player.
 - **New in-game menu look and seven pages**: LBPPC's own look (the launcher's night blue, lime stitching and
   cardboard tags) is the default, with seven pages: Frame rate, Display, Controls (with Players), Counter, Game,
@@ -65,8 +63,6 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   ask for it). Nothing is sent anywhere.
 - **Discord status from the game** (off): the game itself tells Discord where you are.
 - **Save list with pictures** (off): the game's save chooser with pictures.
-- **Slow PCs** (off, launcher Debug page, a test of two rules): "Next start at 30 if this PC was too slow" and "Go to
-  30 while playing if this PC is too slow", for PCs that cannot keep 60.
 - **Import from LittleBigPlanet 3 PC**: the launcher can take your settings and saves from an install of the other port
   (the launcher's save file list: "Import from LittleBigPlanet 3 PC...").
 - Fixes found while testing the merge: a crash (GPU device lost) a few seconds after the Trophies page was opened, and
@@ -123,8 +119,8 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
 - [ ] At 60, switch to 120 and back to 30 inside a level. Any crash or stutter?
 - [ ] At 60 and at 120, turn frame generation (FSR 3.1, DLSS) on and off. Smooth? Ghosting? The counter shows the
       frames per second with the generated ones.
-- [ ] Slower PCs (laptops, integrated graphics): at 60 the game itself can slow down. On the launcher's Debug page,
-      try "Next start at 30 if this PC was too slow" and "Go to 30 while playing if this PC is too slow". Do they help? Tell us your GPU.
+- [ ] Laptops and integrated graphics: does 60 keep up? If not, does Frame rate 30, a lower Resolution or an
+      Upscaler help? Tell us your GPU.
 
 ### Co-op at 60 fps (two PCs, F2)
 This needs two players on two PCs, both on this beta, both signed in. Online games now run at your frame rate (60 by
@@ -181,12 +177,9 @@ LittleBigPlanet 3 PC and Plain.
 - [ ] In the menu, switch between FSR 3.1, FSR 4 and DLSS while playing (live), and to Off or FSR 1 (after a
       restart). Does it do what the menu says?
 
-### Slow PC settings
-- [ ] On a laptop or integrated graphics: does the launcher offer **Slow PC settings** once when you open it? Take
-      it, play: better? Say your GPU (the log's header has it).
-- [ ] On the Game page, click **Slow PC settings**: the four lists change, and under each the old value is shown
-      ("Was ... before Slow PC settings"). Change one back: does its note go away? Does the game start with what the
-      lists say?
+### The new logo
+- [ ] The stitched globe on LBPPC.exe (Explorer), the launcher's title bar and taskbar button, a desktop shortcut and
+      the game window's title bar and taskbar button. Sharp at your Windows display scaling (100%, 125%, 150%, 200%)?
 
 ### Trophy key
 - [ ] With no key: Extras > Menus and trophies says "No key: trophies still unlock, without names". Earn a trophy:
@@ -214,12 +207,12 @@ LittleBigPlanet 3 PC and Plain.
       with Discord open. Does your status show the place you are in?
 - [ ] About page: **Save list with pictures**. Does the save chooser show your saves?
 
-### Intel graphics and slow PCs (#53, #66, #92, #86, #36)
+### Intel graphics and laptops (#53, #66, #92, #86, #36)
 - [ ] Intel HD / UHD / Iris Xe / Arc: does the game get past the intro and into the first level? Send a report either
       way. If it crashes: first with Frame generation **Off**, then also with the newest driver from Intel's site
       (Windows Update often has an old one), and say which driver version you have.
-- [ ] Slow PC: the **Slow PC settings** link (Frame rate 30, Frame generation Off, Resolution 1280 x 720, Upscaler
-      FSR 1). Playable? Turn on **Slow-frame profiler** (Debug page) for the report.
+- [ ] If it runs too slowly: lower the settings on the launcher's Game page (Frame rate 30, Frame generation Off, a
+      lower Resolution, an Upscaler). Playable? Turn on **Slow-frame profiler** (Debug page) for the report.
 
 ### Upgrading from 0.1.6
 - [ ] With a copy of your 0.1.6 `user` folder: are your settings (resolution, upscaler, frame generation, counter)
@@ -239,7 +232,7 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Frame generation on top of 60 / 120
 - [ ] A change in the game's menu shows in the launcher after the game closes
 - [ ] Upscaler: the list fits your GPU; DLSS / FSR 3.1 (/ FSR 4) at Quality look and run right
-- [ ] Slow PC settings: the link (and the offer on integrated graphics)
+- [ ] The new globe logo: sharp on LBPPC.exe, the launcher and the game window
 - [ ] Launcher pages (Game, Controls, Extras, Debug): every switch there matches the in-game menu
 - [ ] Every menu page opened; the new LBPPC look and the three looks
 - [ ] The PC settings button in the game's Settings screen opens the menu

@@ -77,27 +77,6 @@ LOCAL_PLAYERS_HINTS = {
           'picks who has which. Not tested online yet. Used at the next start.'),
 }
 
-# Slow PC settings (0.2.0, triage #53 #66 #86): the Game page's "Slow PC settings" link sets these four of its lists in
-# one click, and the launcher offers it once when the GPU the game uses is integrated graphics (scripts/vulkan_check.py).
-# Each changed list's hint then says what it was, so changing back is one choice. Defaults are not changed by this.
-SLOW_PC = [('resolution', '1280x720'), ('upscaling', 'fsr1'), ('frame_rate', '30'), ('frame_gen', 'off')]
-
-
-def slow_pc_changes(current):
-    """[(key, old value, new value)] for the Game page values in `current` (key -> value) that the slow PC settings
-    change, in SLOW_PC's order; [] when they are all set already."""
-    return [(key, current.get(key), value) for key, value in SLOW_PC if current.get(key) != value]
-
-
-def integrated_gpu(check):
-    """The name of the GPU the game uses when scripts/vulkan_check.py's answer (its JSON, as a dict) says it is
-    integrated graphics; '' for any other card; None when the check did not find the card (ask again next time)."""
-    device = (check or {}).get('device') if isinstance(check, dict) else None
-    if not isinstance(device, dict) or not device.get('type'):
-        return None
-    return (device.get('name') or 'GPU') if device['type'] == 'integrated' else ''
-
-
 # Discord, on the Online panel: one choice for the two ways (the launcher's status, or the game's own with the place;
 # never both, they would fight over the profile). discord_in_game is the game's lbppc.ini key.
 DISCORD = [(N_('Off'), 'off'), (N_('Playing LittleBigPlanet 3'), 'launcher'),

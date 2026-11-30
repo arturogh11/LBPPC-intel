@@ -64,32 +64,6 @@ class LauncherOptionsTest(unittest.TestCase):
             self.assertEqual(options[key], name)
             self.assertIn(f'"{name}"', OVERLAY)
 
-    def test_slow_pc_settings(self):
-        # 0.2.0: the Slow PC settings link changes only what differs, and each value is one of its list's values.
-        launcher = (ROOT / 'launcher' / 'lbppc_launcher.py').read_text(encoding='utf-8')
-        self.assertEqual(dict(LO.SLOW_PC), {'resolution': '1280x720', 'upscaling': 'fsr1', 'frame_rate': '30',
-                                            'frame_gen': 'off'})
-        for key, value in LO.SLOW_PC:
-            self.assertIn(f"'{value}'", launcher, key)
-        defaults = {'resolution': '1920x1080', 'upscaling': 'off', 'frame_rate': '60', 'frame_gen': 'dlss'}
-        self.assertEqual(LO.slow_pc_changes(defaults), [('resolution', '1920x1080', '1280x720'),
-                                                        ('upscaling', 'off', 'fsr1'), ('frame_rate', '60', '30'),
-                                                        ('frame_gen', 'dlss', 'off')])
-        self.assertEqual(LO.slow_pc_changes(dict(LO.SLOW_PC)), [])
-        self.assertEqual(LO.slow_pc_changes({**dict(LO.SLOW_PC), 'frame_rate': '120'}), [('frame_rate', '120', '30')])
-        # The launcher's defaults are not the slow PC ones (Ethan decides defaults; this is a choice).
-        self.assertIn("'resolution': '1920x1080'", launcher)
-        self.assertIn("FRAME_RATE_DEFAULT = '60'", launcher)
-
-    def test_integrated_gpu(self):
-        # scripts/vulkan_check.py's answer: the card the game uses.
-        card = {'ok': True, 'device': {'name': 'AMD Radeon(TM) Graphics', 'type': 'integrated', 'missing': []}}
-        self.assertEqual(LO.integrated_gpu(card), 'AMD Radeon(TM) Graphics')
-        self.assertEqual(LO.integrated_gpu({'device': {'name': 'NVIDIA GeForce RTX 4090', 'type': 'discrete'}}), '')
-        self.assertEqual(LO.integrated_gpu({'device': {'name': 'llvmpipe', 'type': 'cpu'}}), '')
-        for unknown in (None, {}, {'problem': 'loader', 'device': None}, [], 'x'):
-            self.assertIsNone(LO.integrated_gpu(unknown))
-
     def test_defaults_are_the_games(self):
         header = (ROOT / 'gpu' / 'shim' / 'bbport_settings.h').read_text(encoding='utf-8')
         members = dict(re.findall(r'\{"(\w+)", &Values::(\w+)\}', SETTINGS))

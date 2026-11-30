@@ -112,7 +112,7 @@ FRAME_RATE_CUSTOM = 'custom'
 # frame_rate_limit when lbppc.ini has no line (scripts/frame_rate_env.py DEFAULT_LIMIT, BbSettings::FrameRateDefault).
 FRAME_RATE_DEFAULT = '60'
 OPTIONS = [('resolution', N_('Resolution'), RESOLUTIONS,
-            N_('Lower runs faster on a slow PC; wider than 16:9 shows more.')),
+            N_('Lower runs faster; wider than 16:9 shows more.')),
            ('display', N_('Display mode'), DISPLAY_MODES,
             N_('Borderless suits most screens; a full-size window is shrunk.')),
            # merge M-R11: both hints follow the choices (Launcher.frame_rate_hint).
@@ -184,26 +184,19 @@ DIAGNOSTICS = [('frame_stats', 'BB_FRAME_STATS', N_('Frame log'), N_('Frame rate
                ('friends_log', 'LBPPC_FRIENDS_LOG', N_('Friends menu log'),
                 N_('What the game\'s Friends menu holds, every 5 seconds while online.'), False),
                ('async_shaders', 'BB_ASYNC_PIPELINES', N_('Background shader builds'),
-                N_('Builds new shaders without pausing. Off: no pop-in, but short freezes.'), True),
-               # merge M-R7: the 60 fps start-up rule for slow PCs (off; E8). Only acts with a frame rate above 30.
-               ('slow_start', 'LBPPC_60FPS_SLOW_START', N_('Next start at 30 if this PC was too slow'),
-                N_('If the last session above 30 ran too slowly.'), False),
-               # merge M-R10: the same rule while playing (off; E8): 15 s under 25 steps a second -> 30 for the session.
-               ('slow_pc', 'LBPPC_60FPS_SLOW_PC', N_('Go to 30 while playing if this PC is too slow'),
-                N_('After 15 seconds of running too slowly, for the rest of the session.'), False)]
-# merge M-R11 (design review): the Debug page's three panels, in this order; the lbppc.ini switches (LO.DEBUG) go with
-# the logs. The test rules only act above 30 (greyed at 30).
+                N_('Builds new shaders without pausing. Off: no pop-in, but short freezes.'), True)]
+# 0.2.0 (Ethan): the two 60 fps test rules (LBPPC_60FPS_SLOW_START, LBPPC_60FPS_SLOW_PC) are no longer on the Debug
+# page; they stay hidden developer switches, off unless set in the environment.
+# merge M-R11 (design review): the Debug page's panels, in this order; the lbppc.ini switches (LO.DEBUG) go with the
+# logs.
 DEBUG_PANELS = [(N_('Logs'), ('frame_stats', 'profile', 'positions', 'friends_log')),
-                (N_('Fixes'), ('async_shaders', 'no_readback', 'toggles')),
-                (N_('Test rules: frame rate above 30'), ('slow_start', 'slow_pc'))]
+                (N_('Fixes'), ('async_shaders', 'no_readback', 'toggles'))]
 # The counter, recording, reports, the Create mouse and the other lbppc.ini switches the in-game menu also changes:
 # launcher_options.py (Extras, Controls and Debug pages; merge M-R11).
 DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': 'dlss', 'latency': 'on',
             'upscaling': 'off', 'upscaling_quality': UC.DEFAULT_QUALITY, 'sharpening': 'medium', 'beta_notice_seen': False, 'frame_rate': FRAME_RATE_DEFAULT,
             # The default frame rate this launcher.json has seen (forget_written_frame_rate): '' before 0.2.0.
             'frame_rate_default': '',
-            # The one-time Slow PC settings offer (integrated graphics): '' not decided yet, 'offered', 'not needed'.
-            'slow_pc_offer': '',
             'online': False, 'online_name': '', 'password': '', 'lbppc_signin': None, 'discord_presence': True, 'save_file': save_files.MAIN, 'discord_app_id': '',
             'diagnostics': {key: on for key, _env, _title, _hint, on in DIAGNOSTICS},
             # Not shown: the LBPPC server unless launcher.json names another (a test server on this PC).
@@ -1379,60 +1372,6 @@ class UpdateNotice(BetaNotice):
         self.animate(0, opening=False)
 
 
-class SlowPcOffer(BetaNotice):
-    """Once (Launcher.offer_slow_pc): the GPU the game uses is integrated graphics, so the slow PC settings are offered.
-    Use them = the Game page's Slow PC settings link; either answer is final (the link stays there)."""
-
-    W = 560
-
-    def __init__(self, launcher, gpu):
-        self.launcher, self.closing, self.on_closed, self.gpu = launcher, False, None, gpu
-        card, buttons_y = self.draw()
-        scene = self.open_window(card)
-        self.use = Tab(scene, t('Use slow PC settings'), self.accept, self.W - 30, buttons_y, 'e', size=15)
-        self.keep = Tab(scene, t('Keep mine'), self.close, self.use.cx - self.use.width / 2 - 16, buttons_y, 'e',
-                        size=15, fill=theme.GREY)
-        self.window.bind('<Return>', lambda _e: self.accept())
-        self.present()
-
-    def draw(self):
-        w, pad = self.W, 30
-        title = theme.text_image(t('Integrated graphics'), 24, theme.hex_colour(theme.ORANGE), 'Bold',
-                                 outline=theme.CREAM)
-        title = theme.shadowed(title.rotate(1.5, resample=Image.BICUBIC, expand=True), 4, (0, 2))[0]
-        intro = theme.paragraph(t('The game will run on {gpu}. LBPPC\'s usual 60 fps at 1920 x 1080 can be too much '
-                                  'for integrated graphics. The slow PC settings are 1280 x 720 with FSR 1, 30 fps and frame '
-                                  'generation off.', gpu=self.gpu), 14, w - 2 * pad, TEXT, 'Regular')
-        later = theme.paragraph(t('You can change each one back on the Game page, and set them again there with '
-                                  'Slow PC settings.'), 13, w - 2 * pad, MUTED, 'Regular')
-        y = 44
-        parts = [(title, pad - 10, y - 14)]
-        y += title.height - 14
-        parts.append((intro, pad, y))
-        y += intro.height + 12
-        parts.append((later, pad, y))
-        y += later.height + 18
-        buttons_y = y + 18
-        card = theme.notice_card(w, buttons_y + 40, 'Slow PC')
-        for image, x, top in parts:
-            card.alpha_composite(image, (int(x), int(top)))
-        return card, buttons_y
-
-    def accept(self):
-        if not self.closing:
-            self.launcher.apply_slow_pc()
-        self.close()
-
-    def close(self):
-        if self.closing:
-            return
-        self.closing = True
-        for tab in (self.use, self.keep):
-            tab.forget()
-        self.window.grab_release()
-        self.animate(0, opening=False)
-
-
 def zipfile_errors():
     import zipfile
     return zipfile.BadZipFile
@@ -2015,7 +1954,6 @@ class Launcher(tk.Tk):
         gc.disable()
         self.after(5000, self.collect_garbage)
         self.after(600, self.first_start)
-        self.after(800, self.offer_slow_pc)  # 0.2.0: once, on integrated graphics (after any card first_start opens)
         if direct:
             self.direct_started = None
             self.after(900, self.direct_play)
@@ -2114,13 +2052,6 @@ class Launcher(tk.Tk):
         # Graphics: the choices in two columns
         y = self.GRAPHICS_Y
         scene.image('panel:graphics', theme.panel(w, 366, t('Settings')), x, y)
-        # 0.2.0: Slow PC settings on the panel's title row (LO.SLOW_PC; apply_slow_pc).
-        link = self.text(x + w - 22, y + 18, t('Slow PC settings'), ('Segoe UI Semibold', 10),
-                         theme.hex_colour((200, 225, 150)), 'e')
-        scene.tag_bind(link, '<Button-1>', lambda _e: self.apply_slow_pc())
-        scene.tag_bind(link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
-        scene.tag_bind(link, '<Leave>', lambda _e: scene.configure(cursor=''))
-        self.slow_pc_was = {}  # key -> the list's name before the slow PC settings (shown in its hint)
         self.choices = {}
         for index, (key, title, values, hint) in enumerate(OPTIONS):
             cx, cy = (x + 20, right)[index % 2], y + 44 + (index // 2) * 76
@@ -2455,7 +2386,6 @@ class Launcher(tk.Tk):
         read_ini_choices(self.settings)
         if not hasattr(self, 'choices'):
             return
-        self.forget_slow_pc_was()  # the game has run: what the lists were before is old news
         for key in ('frame_gen', 'frame_rate'):
             if key not in self.choices:
                 continue
@@ -2475,8 +2405,6 @@ class Launcher(tk.Tk):
             var.set(next((name for name, value in values if value == self.settings['upscaling']), values[0][0]))
             self.refresh_upscale_cell()
         self.frame_rate_hint()
-        if hasattr(self, 'debug'):
-            self.debug.rules_state()
         for page in (getattr(self, 'extras', None), getattr(self, 'controls', None)):
             if page is not None:
                 page.ini.reload()
@@ -2526,8 +2454,6 @@ class Launcher(tk.Tk):
                                      self.upscaler_availability())
         self.scene.itemconfigure(self.hint_items['upscaling'], text=self.fit(t(text, **fields), half),
                                  fill=WARN if warn else MUTED)
-        if hasattr(self, 'frame_rate_half'):
-            self.show_slow_pc_was()
 
     def upscaling_changed(self, key):
         """The Upscaler or its Quality chosen here: into lbppc.ini (the game and the in-game menu read it there)."""
@@ -2540,96 +2466,13 @@ class Launcher(tk.Tk):
             self.set_state(t('lbppc.ini could not be saved: {error}', error=error), ERROR)
         self.refresh_upscale_cell()
 
-    # 0.2.0: Slow PC settings (LO.SLOW_PC). One click sets the four lists; each one it changed says in its hint what it
-    # was, until that list is changed again (or the game has run), so going back is one choice per list.
-    def apply_slow_pc(self):
-        if not hasattr(self, 'choices'):
-            return
-        changes = LO.slow_pc_changes({key: self.chosen(key) for key, _value in LO.SLOW_PC})
-        if not changes:
-            self.set_state(t('The slow PC settings are already set.'), MUTED)
-            return
-        for key, old, new in changes:
-            var, values = self.choices[key]
-            self.slow_pc_was[key] = next((name for name, value in values if value == old), str(old))
-            var.set(next(name for name, value in values if value == new))
-        self.store()
-        was = dict(self.slow_pc_was)
-        for key, _old, _new in changes:
-            self.setting_changed(key)
-        self.slow_pc_was = was
-        self.show_slow_pc_was()
-        if self.process:
-            self.set_state(t('Slow PC settings: used the next time the game starts.'), MUTED)
-        else:
-            self.set_state(t('Slow PC settings: {count} changed', count=len(changes)), GOOD)
-
-    def show_slow_pc_was(self):
-        for key, name in getattr(self, 'slow_pc_was', {}).items():
-            self.scene.itemconfigure(self.hint_items[key], fill=GOOD,
-                                     text=self.fit(t('Was {name} before Slow PC settings.', name=name),
-                                                   self.frame_rate_half))
-
-    def forget_slow_pc_was(self, key=None):
-        """The slow PC note gone from one list's hint (all with key None), its own hint back."""
-        for k in [key] if key else list(self.slow_pc_was):
-            if self.slow_pc_was.pop(k, None) is not None and k == 'resolution':
-                hint = next(hint for name, _title, _values, hint in OPTIONS if name == 'resolution')
-                self.scene.itemconfigure(self.hint_items[k], text=self.fit(t(hint), self.frame_rate_half), fill=MUTED)
-
-    def offer_slow_pc(self):
-        """Once: when the GPU the game uses is integrated graphics (scripts/vulkan_check.py, in a process of its own: a
-        broken driver ends that one), a card offering the slow PC settings. Asked in the background at start."""
-        if self.direct or self.settings.get('slow_pc_offer'):
-            return
-        result = {}
-        env = dict(os.environ)
-        gpu_id = os.environ.get('BB_GPU_ID') or beta_env().get('BB_GPU_ID')
-        if gpu_id:
-            env['BB_GPU_ID'] = gpu_id
-
-        def work():
-            command = [sys.executable, '--script'] if FROZEN else [sys.executable]
-            try:
-                done = subprocess.run(command + [str(ROOT / 'scripts' / 'vulkan_check.py')], cwd=ROOT, env=env,
-                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
-                                      creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-                lines = done.stdout.decode('utf-8', 'replace').strip().splitlines()
-                result['gpu'] = LO.integrated_gpu(json.loads(lines[-1]) if lines else None)
-            except (OSError, ValueError, subprocess.SubprocessError):
-                result['gpu'] = None
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
-
-        def answered():
-            if not self.winfo_exists():
-                return
-            if thread.is_alive() or (result.get('gpu') and (self.card or self.process)):
-                self.after(1000, answered)
-                return
-            gpu = result.get('gpu')
-            if gpu is None:
-                return  # not known: asked again at the next start
-            if not gpu or not LO.slow_pc_changes({key: self.chosen(key) for key, _value in LO.SLOW_PC}):
-                self.settings['slow_pc_offer'] = 'not needed'
-                self.store()
-                return
-            self.settings['slow_pc_offer'] = 'offered'
-            self.store()
-            SlowPcOffer(self, gpu)
-        self.after(1000, answered)
-
     def setting_changed(self, key):
         """A Settings list changed (merge M-R11): its hints, and the state line while the game runs."""
-        if key != 'upscale_detail':  # FSR 1's sharpening changed: the Upscaler is still the slow PC one
-            self.forget_slow_pc_was(key)
         self.frame_rate_hint()
         if key in ('upscaling', 'upscale_detail'):
             self.upscaling_changed(key)
         elif key == 'resolution' and hasattr(self, 'upscale_detail'):
             self.refresh_upscale_cell()
-        if key == 'frame_rate' and hasattr(self, 'debug'):
-            self.debug.rules_state()
         if key == 'frame_gen' and hasattr(self, 'extras'):
             self.extras.refresh()
         if self.process and key != 'language':
@@ -2667,7 +2510,6 @@ class Launcher(tk.Tk):
                 if base > 0 else t('Adds frames between the game\'s own.')
             colour = MUTED
         self.scene.itemconfigure(self.hint_items['frame_gen'], text=self.fit(text, half), fill=colour)
-        self.show_slow_pc_was()
 
     @staticmethod
     def dlss_files():
@@ -2806,7 +2648,7 @@ class Launcher(tk.Tk):
         def quoted(word):  # the desktop entry spec's quoting
             return '"' + re.sub(r'(["`$\\])', r'\\\1', word) + '"'
         icon = theme.ASSETS / 'logo.png'
-        entry = ('[Desktop Entry]\nType=Application\nName=LBPPC (direct)\n'
+        entry =('[Desktop Entry]\nType=Application\nName=LBPPC (direct)\n'
                  'Comment=LittleBigPlanet 3 on PC, straight into the game\n'
                  f'Exec={" ".join(quoted(word) for word in command)}\n'
                  'Icon=lbppc\nTerminal=false\nCategories=Game;\n')
@@ -3342,12 +3184,11 @@ class DebugPage:
         self.items = []
         scene = self.scene
         before = set(scene.find_all())
-        # merge M-R11: diagnostics only (the counter is on the Extras page), in three panels (DEBUG_PANELS): Logs (with
-        # the lbppc.ini switches LO.DEBUG), Fixes (Clear shader cache on its title row), the test rules.
+        # merge M-R11: diagnostics only (the counter is on the Extras page), in panels (DEBUG_PANELS): Logs (with the
+        # lbppc.ini switches LO.DEBUG), Fixes (Clear shader cache on its title row).
         values = ini_values()
         self.overlay = {key: values.get(key, '1' if on else '0') == '1' for key, _title, on, _hint in LO.DEBUG}
         diagnostics = {key: (title, hint) for key, _variable, title, hint, _on in DIAGNOSTICS}
-        self.rule_items = []
         dy, row = y, 44
         for panel, (title, keys) in enumerate(DEBUG_PANELS):
             rows = len(keys) + (len(LO.DEBUG) if panel == 0 else 0)
@@ -3360,9 +3201,7 @@ class DebugPage:
                 name, hint = diagnostics[key]
                 self.switch(f'diag:{key}', x + 20, cy, t(name), launcher.settings['diagnostics'].get(key),
                             lambda k=key: self.toggle_diagnostic(k))
-                item = launcher.text(x + 52, cy + 22, launcher.fit(t(hint), w - 74), HINT_FONT, MUTED, 'nw')
-                if panel == 2:
-                    self.rule_items.append((key, item, t(hint)))
+                launcher.text(x + 52, cy + 22, launcher.fit(t(hint), w - 74), HINT_FONT, MUTED, 'nw')
             if panel == 0:
                 for index, (key, name, _on, hint) in enumerate(LO.DEBUG):
                     cy = dy + 44 + (len(keys) + index) * row
@@ -3381,15 +3220,6 @@ class DebugPage:
         scene.tag_bind(link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
         scene.tag_bind(link, '<Leave>', lambda _e: scene.configure(cursor=''))
         self.items = [item for item in scene.find_all() if item not in before]
-        self.rules_state()
-
-    def rules_state(self):
-        """The test rules only act above 30: their hints say so at 30 (merge M-R11)."""
-        rate = self.launcher.settings.get('frame_rate', '30')
-        for _key, item, hint in self.rule_items:
-            needs = rate == '30'
-            self.scene.itemconfigure(item, text=t('Needs a frame rate above 30') if needs else hint,
-                                     fill='#5c6680' if needs else MUTED)
 
     def switch(self, key, x, y, title, on, command):
         box = self.scene.image(f'{key}:box', theme.checkbox(on), x, y)
@@ -3446,10 +3276,6 @@ class DebugPage:
                                                           'press Play.'), fill=GOOD)
 
     def toggle_diagnostic(self, key):
-        if key in DEBUG_PANELS[2][1] and self.launcher.settings.get('frame_rate', '30') == '30' and \
-                not self.launcher.settings['diagnostics'].get(key):
-            self.scene.itemconfigure(self.diag_status, text=t('Needs a frame rate above 30'), fill=WARN)
-            return
         diagnostics = self.launcher.settings['diagnostics']
         diagnostics[key] = not diagnostics.get(key)
         x, y = self.box_position(f'diag:{key}')

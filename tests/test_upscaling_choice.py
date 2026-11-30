@@ -37,6 +37,16 @@ class UpscalingChoiceTest(unittest.TestCase):
         names = dict((value, name) for name, value in UC.choice_names(UC.availability(data, True)))
         self.assertEqual(names['dlss'], 'DLSS (not on this GPU)')
 
+    def test_fsr4_reason_is_the_gpu_requirement(self):
+        # 0.2.0: the launcher and the in-game menu give the same reason; an older upscalers.ini's files reason too.
+        data = self.folder()
+        (data / 'upscalers.ini').write_text('fsr4=the FSR 4 model files are not installed\n', encoding='utf-8')
+        self.assertEqual(UC.availability(data, True)['fsr4'], 'needs an AMD Radeon RX 9000 GPU')
+        source = (Path(__file__).resolve().parent.parent / 'gpu' / 'shadps4' / 'video_core' / 'renderer_vulkan' /
+                  'vk_temporal_upscaler.cpp').read_text(encoding='utf-8')
+        self.assertIn('support.fsr4_reason = "needs an AMD Radeon RX 9000 GPU";', source)
+        self.assertNotIn('model files are not installed"', source)
+
     def test_before_the_first_start_nothing_is_greyed_but_missing_dlss_files(self):
         self.assertEqual(UC.availability(self.folder(), dlss_installed=True), {})
 

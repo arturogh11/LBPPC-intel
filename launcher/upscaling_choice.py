@@ -22,6 +22,8 @@ CHOICES = [(N_('Off'), 'off'), (N_('FSR 1 (sharpens a lower resolution)'), 'fsr1
 UNAVAILABLE = {'fsr3': N_('FSR 3.1 (not on this GPU)'), 'fsr4': N_('FSR 4 (not on this GPU)'),
                'dlss': N_('DLSS (not on this GPU)')}
 DLSS_NOT_INSTALLED = N_('DLSS (not installed)')
+# FSR 4's reason, as the game writes it in upscalers.ini and its menu shows it (vk_temporal_upscaler.cpp).
+FSR4_NEEDS = 'needs an AMD Radeon RX 9000 GPU'
 QUALITIES = [(N_('Native AA'), 'native'), (N_('Quality'), 'quality'), (N_('Balanced'), 'balanced'),
              (N_('Performance'), 'performance')]
 DEFAULT_QUALITY = UE.DEFAULT_QUALITY
@@ -31,6 +33,8 @@ def availability(data_dir, dlss_installed):
     """choice -> None (runs here, or not known yet) or the one-line reason it can't (upscalers.ini from the game's
     last start; the DLSS files checked here, as the frame generation hint does)."""
     found = {key: reason for key, reason in UE.availability(data_dir).items()}
+    if 'model files' in (found.get('fsr4') or ''):  # an upscalers.ini from a build before 0.2.0-beta1's last fix
+        found['fsr4'] = FSR4_NEEDS
     if not dlss_installed:
         found['dlss'] = N_('the DLSS files are not installed')
     return found

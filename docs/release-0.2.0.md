@@ -65,10 +65,6 @@ The menu is in English for now.
   `LBPPC_60FPS_ONLINE=0` in `beta.env` keeps online games at 30.
 - **Your in-game choices stay:** a frame rate or frame generation you change in the game's menu is what the launcher
   shows and uses after the game closes.
-- **Slow PCs:** the launcher's Game page has a **Slow PC settings** link: one click sets 1280 x 720 with FSR 1, 30 fps
-  and frame generation off, and each changed setting says what it was, so you can change it back. On integrated
-  graphics the launcher offers it once. Two rules on the **Debug** page can also help: "Next start at 30 if this PC
-  was too slow" and "Go to 30 while playing if this PC is too slow". Both are off by default.
 
 ### Upscalers: DLSS, FSR 3.1 and FSR 4
 
@@ -193,13 +189,15 @@ launcher's save file list, choose **Import from LittleBigPlanet 3 PC...**.
   report are all off.
 - The in-game menu is bigger, has seven pages and a new look (see above). If you used the old default look you are
   moved to the new one once; Plain is the old one.
+- **A new logo:** a stitched globe, on LBPPC.exe, the launcher, the game window and the Linux AppImage.
 
 ## Known issues
 
 These are still open. Reports help:
 
-- **Slower PCs at 60** (laptops, built-in graphics) may not keep up. Choose 30 on the Frame rate page, or try the
-  slow-PC rules on the Debug page.
+- **Laptops and built-in graphics** may not keep up at 60. Lower your settings on the launcher's Game page: Frame
+  rate **30 (original)**, Frame generation **Off**, and a lower Resolution (an Upscaler brings the picture up to your
+  screen). A lower Resolution helps the most.
 - **Particles, smoke and gas in strong wind** (#43) can behave strangely.
 - **Climbing:** Sackboy can sometimes jump to another spot while climbing, and hop on some ground. The timing fix
   above may help; tell us if it still happens.
@@ -209,9 +207,6 @@ These are still open. Reports help:
   not tested yet.
 - **Ultrawide** (#98): the button prompts at the bottom of the screen are still stretched sideways on 21:9 and 32:9
   screens. The rest of the interface is laid out for the wide screen.
-- **Slow PC or built-in graphics?** On the launcher's Game page, click **Slow PC settings**: Frame rate **30
-  (original)**, Frame generation **Off**, Resolution **1280 x 720** with Upscaler **FSR 1** (the picture is scaled up
-  to your screen). Lower resolution helps the most.
 - **Upscalers** are new: ghosting behind fast movement and FSR 4 (only tested without an RX 9000 so far) need your
   reports.
 - **New launcher texts** are in English until they are translated.
