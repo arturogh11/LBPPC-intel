@@ -8,18 +8,21 @@ what you see, and send a report.
 
 This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and keep your normal LBPPC around.
 
-**Defaults are the same as 0.1.6.** The game still runs at 30 fps unless you choose more, and every new extra
-(recording, the F12 report key, Discord status from the game, the slow-PC rules, the other port's menu looks) is off
-until you turn it on in the in-game menu (Insert on the keyboard, or L3 + R3 on a controller) or in the launcher.
-You never need to edit a file for them.
+**60 fps is the new default, online too.** To go back to 30: the launcher's Game page, **Frame rate: 30 (original)**,
+or the in-game menu's **Frame rate** page (a 30 you choose stays 30). Every other new extra (recording, the F12 report
+key, Discord status from the game, the slow-PC rules, the temporal upscalers) is off until you turn it on in the
+in-game menu (Insert on the keyboard, or L3 + R3 on a controller) or in the launcher. You never need to edit a file
+for them.
 
 **The launcher's pages:** **Game** (game folder; resolution, display mode, **Frame rate**, **Frame generation**, low
-latency, upscaling (FSR 1), language, save file; Online with the Discord status), **Controls** (controllers in the
-background, Create mode mouse, motion sensitivity, the keys and buttons), **Extras** (the performance counter, video
-recording and the F12 report, trophies, the save list with pictures, mute in the background, the in-game menu look) and
-**Debug** (logs, fixes and the slow-PC test rules). The same names as in the in-game menu; a change in one shows in
-the other. **The launcher's new texts are in English for now** (translations come later). Importing a PS4 save and
-opening the saves folder are in the Save file list; the log file opens from the log window (Show log).
+latency, **Upscaler**, language, save file, and a small **Slow PC settings** link; Online with the Discord status),
+**Controls** (controllers in the background, Create mode mouse, motion sensitivity, **Players on this PC**, the keys
+and buttons), **Extras** (the performance counter, video recording and the F12 report, trophies and the **Trophy key**,
+the save list with pictures, mute in the background, the in-game menu look) and **Debug** (logs, fixes and the slow-PC
+test rules). The same names as in the in-game menu; a change in one shows in the other, also a change you make in the
+game while the launcher is open. **The launcher's new texts are in English for now** (translations come later).
+Importing a PS4 save and opening the saves folder are in the Save file list; the log file opens from the log window
+(Show log).
 
 **What's new in 0.2.0 beta 1** (from the merge):
 - **60 fps mode, now the default, online too**: launcher **Frame rate**, or the in-game menu's **Frame rate** page:
@@ -31,21 +34,32 @@ opening the saves folder are in the Save file list; the log file opens from the 
   restart button); between higher rates, and back to 30, it changes at once.
 - **Frame generation together with 60 fps**: frame generation (FSR 3.1 or DLSS) can now run on top of the game's own
   60 or 120: it adds its frames between the drawn ones (60 becomes 120 on a fast enough display).
-- **Bigger in-game menu**: new pages **Camera** (free camera, teleport), **Players** (which controller is which
-  player, keyboard player, controllers in the background, motion sensitivity), **Trophies** (your trophy list with
-  pictures; a notice in the corner when you earn one), **Recording** (video recording with F9, effect capture with
-  F10), **About** (bug report, Discord status, save list). **Display** changes the display mode, window size, monitor
-  and exclusive mode live. **Controls** has button mapping and the Create mode mouse. **Counter** has new items (GPU
-  3D engine, driver video memory, upscaler, total RAM), its corner, size, opacity and layout, and the **menu look**
-  (LBPPC's, or three looks from the other port).
+- **Upscalers: DLSS, FSR 3.1 and FSR 4** (new): the launcher's **Upscaler** list (Off, FSR 1, FSR 3.1, FSR 4, DLSS)
+  with **Quality** beside it (Native AA, Quality, Balanced, Performance), also in the in-game menu (Display page). The
+  game draws the level smaller and the upscaler brings it up to your Resolution, so it runs lighter; Native AA keeps
+  the full size and only smooths the edges. FSR 3.1 runs on any GPU, DLSS on NVIDIA RTX, FSR 4 on AMD Radeon RX 9000:
+  what your PC cannot run is named so in the list, with the reason. FSR 1 is the old sharpening of a lower resolution.
+  Between FSR 3.1, FSR 4 and DLSS the menu switches at once; the others after a restart.
+- **Slow PC settings** (new): a small link on the launcher's Game page that sets Resolution 1280 x 720, Upscaler FSR 1,
+  Frame rate 30 and Frame generation Off in one click. Each list it changed says under it what it was before, so
+  going back is one choice. On integrated graphics (laptops, most Intel and AMD processors' own graphics) the launcher
+  offers it once by itself.
+- **Players on this PC** (new, #45): the launcher's Controls page, 1 to 4. Each further controller is another player.
+- **New in-game menu look and seven pages**: LBPPC's own look (the launcher's night blue, lime stitching and
+  cardboard tags) is the default, with seven pages: Frame rate, Display, Controls (with Players), Counter, Game,
+  Capture and About. Free camera and teleport, per-player controllers, trophies with pictures, video recording, the
+  bug report and more are on them. **Display** changes the display mode, window size, monitor and exclusive mode
+  live. The other port's looks are still there (Game page, **Menu look**: LBPPC, LittleBigPlanet 3 PC, Plain).
 - **PC settings from the game's own Settings screen** (built on Emre_exe's PR #31): pause, **Settings**, then the
   **PC** section at the bottom has one button, **PC settings**. It opens LBPPC's own in-game menu (the one Insert or
   L3 + R3 opens) with every PC setting in it; close it with Circle or Esc and you are back in the game's Settings
   screen where you were. The same settings as the launcher (a change in one shows in the other).
 - **Create mode mouse** (off): point, click and scroll in Create mode with the mouse.
 - **Trophies** (on): earned in the game, shown in the corner and listed on the Trophies page. For names,
-  descriptions and grades, paste your own PS4 trophy key under Extras > Menus and trophies > Trophy key (a shadPS4
-  `keys.json` beside `lbppc.ini` works too). It stays on your PC and is never in logs or reports.
+  descriptions and grades, paste your own PS4 trophy key under Extras > Menus and trophies > **Trophy key** and press
+  Save (a shadPS4 `keys.json` beside `lbppc.ini` works too). The line beside it says what the key does: "Trophy
+  names: on", "No key: trophies still unlock, without names" or "This key doesn't open your game's trophy file". It
+  stays on your PC and is never in logs or reports.
 - **Video recording** (off): F9 starts and stops; the video goes to the `videos` folder in your user folder.
 - **F12 bug report** (off): saves one zip with what the game was doing (no logs, no passwords; a picture only if you
   ask for it). Nothing is sent anywhere.
@@ -99,6 +113,10 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
 ## 4. What to test
 
 ### 60 fps (offline)
+- [ ] A new install starts at 60 (the launcher's Frame rate says 60 (beta)). Smooth? Then try Frame rate 30
+      (original) in the launcher: back to 30 at the next start, and it stays 30?
+- [ ] Change the frame rate or frame generation in the game's menu, close the game: does the launcher show your new
+      choice, and does the next start keep it?
 - [ ] Menu, Frame rate page: try 60, 120 and "no limit" in the pod, a story level and Create mode. Smooth? Does the
       game run at the right speed (not faster, not slower)?
 - [ ] Start at 30, choose 60 in the menu: it should say "Restart the game to apply". Apply and restart: 60 now?
@@ -123,13 +141,13 @@ with `Sync: DIFFERENCE` or `Sync: WATCH` are the interesting ones.
 ### The in-game menu
 - [ ] Open every page (Insert, or L3 + R3). Anything that does not work, looks broken, or does not stay changed after
       a restart?
-- [ ] Counter page, **Menu look**: try all four. Readable? Anything cut off?
+- [ ] Game page, **Menu look**: try all three (LBPPC, LittleBigPlanet 3 PC, Plain). Readable? Anything cut off?
 - [ ] Display page: change display mode and window size while playing. Any crash?
-- [ ] Trophies page: does the list show your trophies with pictures? Earn one: does the notice show?
+- [ ] Trophies: does the list show your trophies with pictures? Earn one: does the notice show?
 
-### The menu's LBPPC look and seven pages (beta 2)
-From beta 2 the in-game menu has **LBPPC's own look** (the launcher's night blue, lime stitching and cardboard tags)
-and **seven pages**: Frame rate, Display (with the old Picture page), Controls (with Players), Counter, Game
+### The menu's LBPPC look and seven pages
+The in-game menu has **LBPPC's own look** (the launcher's night blue, lime stitching and cardboard tags) and **seven
+pages**: Frame rate, Display (with the old Picture page and the Upscaler), Controls (with Players), Counter, Game
 (Trophies, the save list, Discord, mute, the menu look), Capture (Recording, free camera, bug hunting) and About.
 If you were on the old default look you are moved to the new one once; **Game > Menu look** has LBPPC,
 LittleBigPlanet 3 PC and Plain.
@@ -151,13 +169,38 @@ LittleBigPlanet 3 PC and Plain.
 - [ ] Local co-op: open it with the second player's controller. Can that controller move through the menu?
 - [ ] Anything in the game's own Settings screen that stopped working?
 
+### Upscalers (DLSS, FSR 3.1, FSR 4)
+- [ ] Launcher Game page, **Upscaler**: is the list right for your GPU (DLSS only on NVIDIA RTX, FSR 4 only on AMD
+      Radeon RX 9000; the others named "not on this GPU" with the reason under the list)? The in-game menu's Display
+      page the same (greyed, with the reason)?
+- [ ] DLSS (NVIDIA) or FSR 3.1 (any GPU) at **Quality**, in the pod and a story level: sharper or softer than Off?
+      Ghosting or smearing behind moving things (Sackboy running, the pod's globe)? Shimmering? Frames per second
+      compared with Off (the counter's FPS)?
+- [ ] Try Native AA, Balanced and Performance too, and with frame generation on. Any crash or a black picture?
+- [ ] AMD Radeon RX 9000 only: FSR 4 at Quality. Does it start, and how does it look next to FSR 3.1?
+- [ ] In the menu, switch between FSR 3.1, FSR 4 and DLSS while playing (live), and to Off or FSR 1 (after a
+      restart). Does it do what the menu says?
+
+### Slow PC settings
+- [ ] On a laptop or integrated graphics: does the launcher offer **Slow PC settings** once when you open it? Take
+      it, play: better? Say your GPU (the log's header has it).
+- [ ] On the Game page, click **Slow PC settings**: the four lists change, and under each the old value is shown
+      ("Was ... before Slow PC settings"). Change one back: does its note go away? Does the game start with what the
+      lists say?
+
+### Trophy key
+- [ ] With no key: Extras > Menus and trophies says "No key: trophies still unlock, without names". Earn a trophy:
+      unlocked, without its name?
+- [ ] With your own PS4 trophy key (only yours; never post it): paste it, Save. "Trophy names: on"? Next start: do the
+      trophies have their names? Make a report: the key must not be in it (search the zip's text for it).
+
 ### Controllers and players
 - [ ] Players page: with two controllers, choose which is player 1 and 2. Does it stick after a restart?
-- [ ] Keyboard player, "controllers work while the game is in the background", motion sensitivity.
 - [ ] **Players on this PC** (launcher, Controls page; #45): set 2, start with two controllers. Does a second Sackboy
       join with the second controller? Does player 1 still have the keyboard and mouse? Unplug the second controller:
       does player 2 leave cleanly? Set it back to 1: is everything as before? Online with 2 (both PCs on 0.2.0): what
       happens? Send a report either way (the log's header says "Players on this PC: 2").
+- [ ] Keyboard player, "controllers work while the game is in the background", motion sensitivity.
 - [ ] Controls page, Button mapping: change a button, play, change it back.
 
 ### Create mode mouse
@@ -171,14 +214,14 @@ LittleBigPlanet 3 PC and Plain.
       with Discord open. Does your status show the place you are in?
 - [ ] About page: **Save list with pictures**. Does the save chooser show your saves?
 
-### Upgrading from 0.1.6
 ### Intel graphics and slow PCs (#53, #66, #92, #86, #36)
 - [ ] Intel HD / UHD / Iris Xe / Arc: does the game get past the intro and into the first level? Send a report either
       way. If it crashes: first with Frame generation **Off**, then also with the newest driver from Intel's site
       (Windows Update often has an old one), and say which driver version you have.
-- [ ] Slow PC: Frame rate 30, Frame generation Off, Resolution 1280 x 720, Upscaling FSR 1. Playable? Turn on
-      **Slow-frame profiler** (Debug page) for the report.
+- [ ] Slow PC: the **Slow PC settings** link (Frame rate 30, Frame generation Off, Resolution 1280 x 720, Upscaler
+      FSR 1). Playable? Turn on **Slow-frame profiler** (Debug page) for the report.
 
+### Upgrading from 0.1.6
 - [ ] With a copy of your 0.1.6 `user` folder: are your settings (resolution, upscaler, frame generation, counter)
       kept? Do your saves load?
 
@@ -191,12 +234,16 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 
 - [ ] Backed up `user`, installed in a new folder, title bar says 0.2.0-beta1
 - [ ] Settings and saves from 0.1.6 still there
+- [ ] Starts at 60; Frame rate 30 (original) in the launcher brings 30 back
 - [ ] 60 fps offline: smooth, right game speed, switching live works, 30 -> 60 asks for a restart
 - [ ] Frame generation on top of 60 / 120
+- [ ] A change in the game's menu shows in the launcher after the game closes
+- [ ] Upscaler: the list fits your GPU; DLSS / FSR 3.1 (/ FSR 4) at Quality look and run right
+- [ ] Slow PC settings: the link (and the offer on integrated graphics)
 - [ ] Launcher pages (Game, Controls, Extras, Debug): every switch there matches the in-game menu
-- [ ] Every menu page opened; the four menu looks
+- [ ] Every menu page opened; the new LBPPC look and the three looks
 - [ ] The PC settings button in the game's Settings screen opens the menu
-- [ ] Trophies list and notice
+- [ ] Trophies list and notice; the Trophy key status (with no key, and with your own)
 - [ ] Two controllers: player choice sticks; Players on this PC = 2 adds a second Sackboy
 - [ ] Create mode: paint with the advanced colour selector, change the background, open the Popit on the moon (#104,
       #40, #74): no crash? Do outlines look closed?

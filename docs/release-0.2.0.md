@@ -9,8 +9,9 @@ LBPPC 0.2.0 is a big one. Two LittleBigPlanet 3 PC ports are now one program: Li
 into LBPPC. You get its features, a much bigger in-game menu, and every fix from the 0.1.6 betas (0.1.6 was never
 released on its own, so all of it is here).
 
-Nothing changes unless you want it to. The game still runs at 30 fps, as on the PS4, and the new extras are off until
-you turn them on.
+The game now runs at **60 fps by default**, online too (30, as on the PS4, is one choice away: Frame rate **30
+(original)** in the launcher or the in-game menu). DLSS, FSR 3.1 and FSR 4 upscaling are new, and the other new
+extras are off until you turn them on.
 
 ## Before you play
 
@@ -62,8 +63,24 @@ The menu is in English for now.
   the menu.
 - **Online too:** co-op runs at your frame rate. If online play at 60 gives you trouble, the line
   `LBPPC_60FPS_ONLINE=0` in `beta.env` keeps online games at 30.
-- **Slow PCs:** if your PC can't keep up at 60, two rules on the launcher's **Debug** page can help: "Next start at 30
-  if this PC was too slow" and "Go to 30 while playing if this PC is too slow". Both are off by default.
+- **Your in-game choices stay:** a frame rate or frame generation you change in the game's menu is what the launcher
+  shows and uses after the game closes.
+- **Slow PCs:** the launcher's Game page has a **Slow PC settings** link: one click sets 1280 x 720 with FSR 1, 30 fps
+  and frame generation off, and each changed setting says what it was, so you can change it back. On integrated
+  graphics the launcher offers it once. Two rules on the **Debug** page can also help: "Next start at 30 if this PC
+  was too slow" and "Go to 30 while playing if this PC is too slow". Both are off by default.
+
+### Upscalers: DLSS, FSR 3.1 and FSR 4
+
+- One **Upscaler** choice in the launcher's Game page and the in-game menu's Display page: Off, FSR 1, FSR 3.1, FSR 4
+  or DLSS, with **Quality** beside it (Native AA, Quality, Balanced, Performance).
+- With FSR 3.1, FSR 4 or DLSS the game draws the level smaller and the upscaler brings it up to your Resolution, with
+  the game's menus and text drawn sharp at full size. It runs lighter, and it smooths edges. Native AA keeps the full
+  size and only smooths.
+- **FSR 3.1** runs on any GPU, **DLSS** on NVIDIA RTX, **FSR 4** on AMD Radeon RX 9000. What your PC can't run is
+  named so in the list, with the reason.
+- In the menu you can switch between FSR 3.1, FSR 4 and DLSS while you play; Off and FSR 1 apply after a restart.
+- It works together with frame generation and 60 / 120 fps. FSR 1 is still there, as before.
 
 ### Other new features
 
@@ -78,12 +95,13 @@ pages). You never need to edit a file.
   if you ask for one. Nothing is sent anywhere.
 - **Discord status from the game:** the game itself tells Discord where you are.
 - **Save list with pictures:** the game's save chooser shows your saves with pictures.
-- **Trophies** are on: you earn them in the game and see them on the Trophies page. Your own PS4 trophy key
-  (Extras > Trophy key) adds their names, descriptions and grades; it stays on your PC.
 - **Two to four players on one PC** (#45, new and still being tested): on the launcher's **Controls** page, set
   **Players on this PC** to 2, 3 or 4 before you start. Each further controller is another player; player 1 keeps the
   keyboard and mouse, and the in-game **Players** page chooses which controller is whose. Play together offline; with
   more than one player online is not tested yet.
+- **Trophies** are on: you earn them in the game and see them on the Trophies page. Your own PS4 trophy key
+  (launcher: Extras > Menus and trophies > **Trophy key**) adds their names, descriptions and grades; the launcher
+  says whether the key fits your game. It stays on your PC and is never in logs or reports.
 
 ### Coming from LittleBigPlanet 3 PC?
 
@@ -169,8 +187,10 @@ launcher's save file list, choose **Import from LittleBigPlanet 3 PC...**.
 
 ## Changes
 
-- The default frame rate is still 30. Frame generation keeps the setting you had. Dive In stays off, the game starts
-  with one local player, and Discord status from the game, recording and the F12 report are all off.
+- The default frame rate is now 60, online too. If you chose 30 yourself it stays 30 (a 30 that an earlier beta's
+  launcher wrote by itself becomes 60 once). Frame generation keeps the setting you had, the Upscaler starts Off,
+  Dive In stays off, the game starts with one local player, and Discord status from the game, recording and the F12
+  report are all off.
 - The in-game menu is bigger, has seven pages and a new look (see above). If you used the old default look you are
   moved to the new one once; Plain is the old one.
 
@@ -189,9 +209,11 @@ These are still open. Reports help:
   not tested yet.
 - **Ultrawide** (#98): the button prompts at the bottom of the screen are still stretched sideways on 21:9 and 32:9
   screens. The rest of the interface is laid out for the wide screen.
-- **Slow PC or built-in graphics?** On the launcher's Game page: Frame rate **30 (original)**, Frame generation
-  **Off**, Resolution **1280 x 720** with Upscaling **FSR 1** (the picture is scaled up to your screen). Lower
-  resolution helps the most.
+- **Slow PC or built-in graphics?** On the launcher's Game page, click **Slow PC settings**: Frame rate **30
+  (original)**, Frame generation **Off**, Resolution **1280 x 720** with Upscaler **FSR 1** (the picture is scaled up
+  to your screen). Lower resolution helps the most.
+- **Upscalers** are new: ghosting behind fast movement and FSR 4 (only tested without an RX 9000 so far) need your
+  reports.
 - **New launcher texts** are in English until they are translated.
 - **The save list with pictures** is new and has had little testing.
 
