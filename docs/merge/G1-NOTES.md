@@ -1332,6 +1332,128 @@ backed up and restored), LBPPC_TRANSLATE_TRACE=1, logs only, frame dumps deleted
 - Not checked in a launch (no pictures, and ImGui gets SDL events, not the scripted pad): the look itself, the strip,
   controller focus, Triangle; those are for Ethan and the beta2 checklist.
 
+## 60 fps by default, online too; the launcher keeps in-game frame rate changes (2026-11-30)
+
+- Ethan: "60 FPS should be default". No frame_rate_limit line now means 60: scripts/frame_rate_env.py DEFAULT_LIMIT,
+  BbSettings::FrameRateDefault (Values::frame_rate_limit{60}), launcher FRAME_RATE_DEFAULT. An explicit
+  frame_rate_limit=30 stays 30. The launcher never writes the default into a file without the line.
+- Written-by-default 30: the merge betas' launcher (0.1.7-beta1 from 92dac97, and 0.2.0-beta1) wrote
+  frame_rate_limit=30 on every save, chosen or not (0.1.7: even over another value while frame generation was on);
+  0.1.5 and older never wrote the key, and the game's Save writes it only when the menu changed it. So once per
+  launcher.json (marker frame_rate_default=60 in launcher.json), a frame_rate_limit=30 is dropped from lbppc.ini
+  (forget_written_frame_rate). A tester who chose 30 on purpose gets 60 once and picks 30 again; after that it stays.
+- Online at 60 by default (Ethan's co-op test: "works like a charm"): LBPPC_60FPS_ONLINE=0 brings back online at 30
+  (frame_rate_env.online_at_30, BbSettings::FrameRateOnline, runtime_lbp3_60fps.c's guard). Online the free camera's
+  hooks stay off (frame_rate_env sets LBPPC_FREECAM=0 online; the 60 fps hooks bring them with them, LBP3_FREECAM=0
+  skips them), so free camera, teleport and Create mouse stay offline-only. packaging/beta.env: the opt-out line,
+  commented. Not changed: the in-game menu texts shown only online with the opt-out (bbport_overlay.cpp "30 (online)",
+  "Online the game runs at 30 ... until co-op at 60 has been checked.") belong to the overlay redesign.
+- Slow-PC rules unchanged (LBPPC_60FPS_SLOW_START, LBPPC_60FPS_SLOW_PC off): a weak PC now starts at 60 and stays
+  there however slow (the game steps fewer than 30 times a second: slow motion, not dropped frames), until the
+  player picks 30 or turns a Debug-page rule on.
+- Design C1 (docs/merge/SETTINGS-OVERLAY-DESIGN.md step 1): _save_settings wrote frame_gen= and frame_rate_limit= from
+  the lists the launcher loaded at its start, so finished() -> refresh_game() -> store() undid in-game changes. Now
+  each key is written only when the launcher's value differs from what it last read from or wrote to lbppc.ini
+  (_INI_SYNCED); finished() re-reads both (reload_ini_choices: lists, the custom-limit entry, hints) and the Extras /
+  Controls checkboxes (IniSwitches.reload) before refresh_game(); Make a report reads without resyncing. Those two
+  keys are the only lbppc.ini lines save_settings writes; the other launcher controls write their line at the click
+  (latest wins). Left: the game's own Save writes frame_gen= from its memory, so a launcher change made while the
+  game runs is replaced if the game saves later (the game's is then the latest).
+- Tests: tests/test_frame_rate_env.py (default 60, online, opt-out, free camera online), tests/test_launcher_ini_sync.py
+  (game change kept, launcher change written, latest wins, custom kept, default not written, the one-time drop),
+  tests/test_settings_union.cpp and test_graphics_settings.cpp (default 60, FrameRateOnline opt-out).
+
+## Temporal upscalers (M-R12)
+
+Worker M-R13 (upscalers), 2026-11-30, branch `merge-lbp3pc-b4`. Ethan: "DLSS and FSR support too."
+
+### What happened before this step, per upscaler (LBP3)
+
+| Upscaler | Where offered | What ran | Inputs it got |
+|---|---|---|---|
+| FSR 1 | launcher "Upscaling (FSR 1)" | the presenter's EASU + RCAS on the finished picture (`BB_FSR1`) | the display image only; works |
+| FSR 3.1, FSR 4 / 4.1.x, TAA, DLSS | in-game menu, dev only (`LBPPC_UPSCALER_MENU`), and M-R6's menu-file commands | **nothing**: LBPPC's `TemporalUpscaler` runs only before Bloodborne's compute shader `0x9a9cf8a9` (`OnDispatch`) or on an RGBA16F scene colour (`OnSceneColor`); LBP3 has neither. Their profile hooks (`OnPixelShader`, F108 `OnDisplayPass`, F114 `SrDisplayDepth`, F51 RESOLVEDCOPY) were neutral stubs since G1 | none. M-R6's "switched live without crash" switched a setting nothing read |
+| DLSS FG / FSR 3.1 FG | launcher, menu | frame generation | depth, motion vectors and camera from LbpCamera at the scene-end marker; the picture before the UI at FinalComp's end: these work |
+
+Missing for the temporal upscalers: (1) a point where the colour before post / UI is handed over (Bloodborne's trigger
+never fires); (2) jitter: `OnFrameStart` made a Halton jitter (the lbppc.ini default `upscaler=fsr3` made `Active()`
+true), but a draw is jittered only when its depth is CameraMotion's scene depth, which LbpCamera names only at the
+scene's end, so no scene draw was ever jittered; (3) a scene below the output with the UI at the output:
+`LBPPC_RENDER_RES` sized every target including the display buffers; (4) camera-cut resets beyond LbpCamera's own
+"no matching draws" cut. Motion-vector scale and jitter sign were already right (camera_motion.comp: render pixels,
+previous minus current, jitter removed), as frame generation shows.
+
+Their path (sethlikepie's tree, 0b07b21): the scene profile names the scene colour / depth by vertex shader hash
+(8af210a5 main, ed24e101 pre-pass) so the jitter lands on the scene draws; native AA before the post composite
+(ps 33c89263) on the RGBA8 scene colour, written back with the scene alpha and copied to the SMAA target (F51
+RESOLVEDCOPY); super resolution (F108/F109) with display buffers at the output size (their "Output Resolution"
+eboot template), the upscale at the display pass, F114 output-size UI depth, F116 guided alpha, F90 cut reset.
+Their camera is the profile's world-to-clip constants (`camera_motion_vp.comp`) and their object motion.
+
+### Decision (PLAN row 3): combination
+
+- **Camera and motion vectors: ours** (LbpCamera + LBPPC's object motion, `camera_motion.comp`). Frame generation
+  has used exactly these since 0.1.6; one camera for both keeps FG's inputs unchanged and FG + upscaler consistent.
+- **Scene targets, trigger, jitter and the super-resolution structure: theirs**, the only LBP3 implementation, tuned
+  in their playtests (F64 small-draw jitter, B2-SMOKE depth-only draws, F108/F109/F114/F116, F90 cut reset). A new
+  switch `LBPPC_UPSCALE_PROFILE=lbp3` (`SceneProfile::UpscaleProfile`) turns on only these; their object motion
+  (`LBP3_UPSCALER_PROFILE`, `Lbp3()`) stays off. Their camera stays behind `LBPPC_LBP_CAMERA=0` +
+  `LBP3_UPSCALER_PROFILE=lbp3` for A7.
+- Cut reset: their thresholds (150 units and 6x the last step, or 6 degrees and 6x) on LbpCamera's frame step
+  (`CameraMotion::FrameStep`), plus LbpCamera's own cut.
+- Their F51 STABLEDEPTH and F61 OVERLAYAA (both off by default in their tree) not taken.
+
+### Built
+
+- `src/probe.c` `LBPPC_OUTPUT_RES`: display buffers above the render size (same aspect), the six display-size reads
+  of their template moved to the render-size immediates, GPU heap grown by their heap:320 rule; window at the output.
+- `vk_temporal_upscaler*.cpp`: native AA (Run on the RGBA8 scene colour, LDR merge, resolved copy) and F108 super
+  resolution (`vk_temporal_upscaler_lbp.cpp`, ported, GPL-2.0-or-later); FSR 3.1 context without HDR flags for LDR,
+  far plane from LbpCamera's projection; the choice resolved against the GPU at start (FSR 4: 4.1.2 driver / DX12
+  bridge, else INT8, else 4.1.1; unavailable FSR 4 or DLSS -> FSR 3.1); `upscalers.ini` written for the launcher.
+- `gpu/shim/lbppc_upscaling.h`: choices, quality modes (Native AA 1.0, Quality 1.5, Balanced 1.7, Performance 2.0 per
+  axis), render sizes, Halton jitter, cycle length 8 x (output / render)^2, availability, restart rules.
+- lbppc.ini `upscaling` / `upscaling_quality`; `scripts/upscaling_env.py` in run.py (start and menu restart). No line
+  = as before (nothing temporal; default unchanged: Ethan decides defaults).
+- Launcher Game page: one Upscaler list (Off, FSR 1, FSR 3.1, FSR 4, DLSS) with Quality (temporal) or Sharpening
+  (FSR 1) beside it only when it means something; entries this PC can't run are named so ("FSR 4 (not on this
+  GPU)", "DLSS (not installed)") with the reason in the hint. In-game menu (Picture): the same choice and Quality;
+  FSR 3.1 / FSR 4 / DLSS switch live at the same quality, the rest "Applies after a restart".
+- Purely GPU-side: the render size and display size patches change no game state (same aspect, the online aspect
+  rule unchanged).
+
+Licences: DLSS: NVIDIA's DLSS SDK licence lets an application redistribute the DLSS runtime DLLs with its notice;
+LBPPC's packaging is unchanged here (`import_dlss.py`, `build_dlss.sh`). FSR 3.1 / FSR 4: AMD FidelityFX SDK, MIT.
+No binaries added in this step.
+
+### Launches (RTX 4090, 240 Hz display; output 2560x1440 windowed; numbers only, dumps deleted unviewed)
+
+Program: a `git archive HEAD` snapshot built in out/m13-build (the worktree's menu was mid-redesign), run through its
+run.py with LBPPC_DATA_DIR = this worktree (prepared game), `LBPPC_UPSCALING` / `LBPPC_UPSCALE_QUALITY` as a
+tester's switches; launch.lock held per run; lbppc.ini restored after each. Sharpness = mean |Laplacian| of the shown
+frame (grey, 0..255); change = mean |difference| between consecutive dumps (1.5 s apart in the pod, 3.3 s while
+running in the airship level); "pod distance" = the route's match to the pod reference (64x36 grey, 0..255).
+
+| Run | Scene -> output | FPS (game) | Val. errors | Sharpness | Change | Pod distance | Notes |
+|---|---|---|---|---|---|---|---|
+| m13-pod-off (30) | 2560x1440 native | 30.0 | - | 4.68 | 2.44 | 0.5 | the game's SMAA only |
+| m13-pod-dlssq (30) | 1706x960 -> 2560x1440 | 30.0 | - | 2.86 | 2.15 | 0.5 | F108 run, display pass redirected |
+| m13-pod-dlssn (30) | 2560x1440 (DLAA) | 30.0 | - | 3.41 | 1.99 | 0.5 | |
+| m13-pod-fsr3q (30) | 1706x960 -> 2560x1440 | 30.0 | - | 3.35 | 1.58 | 0.9 | |
+| m13-pod-fsr3n (30) | 2560x1440 (native AA) | 30.0 | - | 4.41 | 1.84 | 0.8 | |
+| m13-pod-fsr4p (30) | 1280x720 -> 2560x1440 | 30.0 | - | 2.98 | 1.40 | 0.9 | INT8 files missing -> FSR 3.1 at the first frame: fixed (a059156) |
+| m13-pod-val (60) | DLSS Quality | 58.0 | **0** | 3.01 | 1.78 | 0.5 | validation layer 1.4.363 |
+| m13-pod-valf (60) | FSR 3.1 Native AA | 57.8 | **0** | 4.54 | 1.89 | 0.9 | validation layer 1.4.363 |
+| m13-air-off (60) | native | 59.2 | - | 4.45 | 11.98 | 0.5 | airship level, running |
+| m13-air-dlssq (60) | DLSS Quality | 59.1 | - | 2.61 | 11.51 | 0.4 | 7,200 SR runs, 9 cut resets (the game's own cuts) |
+| m13-air-fsr3q-fg (60) | FSR 3.1 Quality + FSR 3.1 FG | 59.0 | - | 2.81 | 11.17 | 1.0 | 120.0 presents/s |
+| m13-air-dlssq-dfg120 (120) | DLSS Quality + DLSS FG | 106.0 | - | 2.61 | 12.87 | 0.4 | 213.6 presents/s, 14,400 SR runs |
+
+No exit, fault or device loss in any run. Lower sharpness with upscaling is expected (fewer rendered pixels, and the
+anti-aliasing removes stair-step edges the Laplacian counts); the still pod's frame-to-frame change is lower with
+every temporal upscaler than without (1.4-2.15 vs 2.44: less shimmer). The upscaler's camera cut resets fall on the
+60 fps code's own cuts (same frames). Not run here: FSR 4 on a Radeon RX 9000 (none on this PC), a real ghosting
+measure (needs motion-compensated comparison; Ethan's eyes, A7), FSR 1 (unchanged code).
 
 ## Triage fixes (M-R14, 2026-11-30)
 
@@ -1380,34 +1502,3 @@ junction, so the other workers' unfinished edits were not in it); -j4, free memo
    version and GPU name (the log header has them); whether it dies at the title, the intro or the first level; for a
    device lost, the "Compiling at the fault" lines and the last "Frame stats" line before it; Windows Event Viewer >
    System, a Display "4101" (driver stopped responding) entry at that time.
-
-## 60 fps by default, online too; the launcher keeps in-game frame rate changes (2026-11-30)
-
-- Ethan: "60 FPS should be default". No frame_rate_limit line now means 60: scripts/frame_rate_env.py DEFAULT_LIMIT,
-  BbSettings::FrameRateDefault (Values::frame_rate_limit{60}), launcher FRAME_RATE_DEFAULT. An explicit
-  frame_rate_limit=30 stays 30. The launcher never writes the default into a file without the line.
-- Written-by-default 30: the merge betas' launcher (0.1.7-beta1 from 92dac97, and 0.2.0-beta1) wrote
-  frame_rate_limit=30 on every save, chosen or not (0.1.7: even over another value while frame generation was on);
-  0.1.5 and older never wrote the key, and the game's Save writes it only when the menu changed it. So once per
-  launcher.json (marker frame_rate_default=60 in launcher.json), a frame_rate_limit=30 is dropped from lbppc.ini
-  (forget_written_frame_rate). A tester who chose 30 on purpose gets 60 once and picks 30 again; after that it stays.
-- Online at 60 by default (Ethan's co-op test: "works like a charm"): LBPPC_60FPS_ONLINE=0 brings back online at 30
-  (frame_rate_env.online_at_30, BbSettings::FrameRateOnline, runtime_lbp3_60fps.c's guard). Online the free camera's
-  hooks stay off (frame_rate_env sets LBPPC_FREECAM=0 online; the 60 fps hooks bring them with them, LBP3_FREECAM=0
-  skips them), so free camera, teleport and Create mouse stay offline-only. packaging/beta.env: the opt-out line,
-  commented. Not changed: the in-game menu texts shown only online with the opt-out (bbport_overlay.cpp "30 (online)",
-  "Online the game runs at 30 ... until co-op at 60 has been checked.") belong to the overlay redesign.
-- Slow-PC rules unchanged (LBPPC_60FPS_SLOW_START, LBPPC_60FPS_SLOW_PC off): a weak PC now starts at 60 and stays
-  there however slow (the game steps fewer than 30 times a second: slow motion, not dropped frames), until the
-  player picks 30 or turns a Debug-page rule on.
-- Design C1 (docs/merge/SETTINGS-OVERLAY-DESIGN.md step 1): _save_settings wrote frame_gen= and frame_rate_limit= from
-  the lists the launcher loaded at its start, so finished() -> refresh_game() -> store() undid in-game changes. Now
-  each key is written only when the launcher's value differs from what it last read from or wrote to lbppc.ini
-  (_INI_SYNCED); finished() re-reads both (reload_ini_choices: lists, the custom-limit entry, hints) and the Extras /
-  Controls checkboxes (IniSwitches.reload) before refresh_game(); Make a report reads without resyncing. Those two
-  keys are the only lbppc.ini lines save_settings writes; the other launcher controls write their line at the click
-  (latest wins). Left: the game's own Save writes frame_gen= from its memory, so a launcher change made while the
-  game runs is replaced if the game saves later (the game's is then the latest).
-- Tests: tests/test_frame_rate_env.py (default 60, online, opt-out, free camera online), tests/test_launcher_ini_sync.py
-  (game change kept, launcher change written, latest wins, custom kept, default not written, the one-time drop),
-  tests/test_settings_union.cpp and test_graphics_settings.cpp (default 60, FrameRateOnline opt-out).
