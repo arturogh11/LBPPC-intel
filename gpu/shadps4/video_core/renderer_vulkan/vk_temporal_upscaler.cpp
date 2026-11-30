@@ -960,7 +960,15 @@ void TemporalUpscaler::ExtraSharpen(vk::CommandBuffer cmdbuf, vk::Image target, 
                                     u32 h, vk::ImageView supplied_view) {
     const auto& settings = BbSettings::Get();
     // fsr4vk has no internal RCAS. Its full sharpening range is applied here.
-    const bool host_sharpen = BbSettings::UsesHostSharpen(settings.upscaler, UseFsr4());
+    // lbppc (smear report, 0.2.0-beta1): DLSS has ignored its InSharpness since DLSS 2.5.1, so the menu's Sharpness
+    // (0.30 by default, RCAS in FSR 3.1) did nothing with DLSS: DLSS was the only unsharpened upscaler.
+    // LBPPC_DLSS_SHARPEN=1 gives DLSS the full range here as FSR 4 has (off by default: not judged by eye yet).
+    static const bool dlss_sharpen = [] {
+        const char* v = std::getenv("LBPPC_DLSS_SHARPEN");
+        return v && v[0] == '1';
+    }();
+    const bool host_sharpen =
+        BbSettings::UsesHostSharpen(settings.upscaler, UseFsr4()) || (dlss_sharpen && UseDlss());
     const float extra = std::clamp(settings.sharpness.load(), 0.0f, 2.0f) - (host_sharpen ? 0.0f : 1.0f);
     if (!settings.sharpen || extra <= 0.0f) {
         return;
@@ -1226,8 +1234,9 @@ bool TemporalUpscaler::RecordReactive(vk::ImageView color_view) {
 
 void TemporalUpscaler::Run() {
     if (auto* profiler = GpuProfiler::Get()) {
-        const char* label = BbSettings::Get().upscaler == BbSettings::UpscalerTaa
-            ? "upscaler Run (TAA)" : "upscaler Run (FSR)";
+        const char* label = BbSettings::Get().upscaler == BbSettings::UpscalerTaa ? "upscaler Run (TAA)"
+                            : UseDlss()                                         ? "upscaler Run (DLSS)"
+                                                                                : "upscaler Run (FSR)";
         profiler->Mark(0xF5A0'0000ull ^ std::hash<std::string_view>{}(label),
                        [label] { return std::string{label}; });
     }
@@ -1414,7 +1423,27 @@ void TemporalUpscaler::Run() {
             dispatched = true;
         }
     }
+    if (auto* profiler = GpuProfiler::Get()) {
+        // lbppc (smear fix): the upscaler's own GPU time ends here (DLSS K vs M cost, LBP3_GPU_PROFILE=1).
+        profiler->Mark(0xF5A0'0001ull, [] { return std::string{"after the upscaler"}; });
+    }
     if (dispatched) {
+        // lbppc (smear fix): BB_DUMP_TRIGGER=<file>: the upscaler's inputs and output of the next BB_DUMP_FRAMES
+        // frames (numbers only; tools read them), with this frame's jitter and camera step in the log.
+        if (const int dump = DumpFrame(); dump >= 0) {
+            float move = -1.0f, turn = -1.0f;
+            camera_motion.FrameStep(move, turn);
+            std::printf("Upscaler dump %d: %s %ux%u -> %ux%u, jitter %.4f %.4f, reset %d, camera step %.3f %.4f deg, "
+                        "jitter sign %d\n",
+                        dump, UseDlss() ? "dlss" : UseFsr4() ? "fsr4" : "fsr3", w, h, ow, oh, jitter[0], jitter[1],
+                        int(reset), move, turn, BbToggle::Disabled(1u << 26) ? -1 : 1);
+            DumpImages(instance, scheduler, cmdbuf, dump,
+                       {{input_color, w, h, 4, "input", "rgba"},
+                        {vk::Image(motion_image), w, h, 4, "motion", "rg16f"},
+                        {produced.image, ow, oh, 8, "output", "rgba16f"}});
+            DumpImages(instance, scheduler, cmdbuf, dump,
+                       {{input_depth, w, h, 4, "depth", "f32", vk::ImageAspectFlagBits::eDepth}});
+        }
         reset = false;
         dispatched_last_frame = true;
         if (BbSettings::Get().upscaler != BbSettings::UpscalerTaa) {
@@ -2489,8 +2518,9 @@ bool TemporalUpscaler::RecordDlss(vk::CommandBuffer cmdbuf, const Dlss::Resource
                                   float frame_ms, bool hdr) {
     Dlss* dlss = Dlss::Get();
     // lbp3 F113 (merge G3): the DLSS model, lbppc.ini dlss_model; LBPPC_F113_DLSS_MODEL (LBP3_F113_DLSS_MODEL)
-    // overrides it: a number or E/F/J/K/L/M. 0 = the driver's choice (the default, as before). A change makes a new
-    // feature (FeatureDesc differs), as a size change does.
+    // overrides it: a number or E/F/J/K/L/M. 0 = DLSS 4.5 (M; L at Ultra Performance), 1 = NVIDIA's own choice (K
+    // at DLAA / Quality / Balanced): LbpUpscaling::DlssPreset. A change makes a new feature (FeatureDesc differs), as
+    // a size change does.
     static const int env_model = [] {
         const char* e = std::getenv("LBPPC_F113_DLSS_MODEL");
         if (!e || !e[0]) return -1;
@@ -2499,8 +2529,8 @@ bool TemporalUpscaler::RecordDlss(vk::CommandBuffer cmdbuf, const Dlss::Resource
         return std::atoi(e);
     }();
     const int model = env_model >= 0 ? env_model : BbSettings::Get().dlss_model.load();
-    const Dlss::FeatureDesc desc{w, h, ow, oh, Dlss::QualityForScale(float(ow) / float(w)), hdr,
-                                 u32(std::clamp(model, 0, 15))};
+    const int quality = Dlss::QualityForScale(float(ow) / float(w));
+    const Dlss::FeatureDesc desc{w, h, ow, oh, quality, hdr, LbpUpscaling::DlssPreset(model, quality)};
     bool ok = true;
     if (!dlss->HasFeature(desc)) {
         // The previous feature may still be in use by submitted work; `cmdbuf` stays open.
@@ -2508,6 +2538,11 @@ bool TemporalUpscaler::RecordDlss(vk::CommandBuffer cmdbuf, const Dlss::Resource
         dlss->ReleaseFeature();
         ok = dlss->CreateFeature(cmdbuf, desc);
         reset = true;
+        // NGX has no way to read the preset back (nvngx_dlss.dll 310.9.1 has only the Hint keys): this is what was
+        // asked; the GPU time (LBP3_GPU_PROFILE=1, "upscaler Run (DLSS)") tells K from M.
+        std::printf("DLSS: model asked: %s (dlss_model %d, %s)\n", LbpUpscaling::DlssPresetName(desc.preset), model,
+                    std::array{"DLAA", "Quality", "Balanced", "Performance", "Ultra Performance"}[std::clamp(
+                        quality, 0, 4)]);
     }
     if (ok) {
         // The jitter and motion vectors FSR 3 gets: render pixels, current to previous.

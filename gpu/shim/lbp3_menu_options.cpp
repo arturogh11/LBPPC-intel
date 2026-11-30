@@ -232,12 +232,15 @@ std::vector<Option> RenderOptions(int upscaler, Size out, Size custom, bool rend
 // ---- DLSS model (F113: labels exactly as they are) ----
 
 const char* const DlssModelHelp =
-    "Which version of DLSS to use. Default lets NVIDIA choose. CNN is the older model: faster, but softer and with "
-    "more ghosting in motion. L and M are made for Performance and Ultra Performance.";
-const int DlssModelValues[DlssModelCount] = {0, 5, 6, 10, 11, 12, 13};
+    "Which version of DLSS to use. The default is DLSS 4.5 (preset M; L at Ultra Performance): sharpest, but it costs "
+    "more GPU time than DLSS 4 (K, NVIDIA's own choice). CNN is the older model: faster, but softer and with more "
+    "ghosting in motion.";
+// lbppc_upscaling.h DlssPreset: 0 = DLSS 4.5 (M / L), 1 = NVIDIA's choice (K), else the preset itself.
+const int DlssModelValues[DlssModelCount] = {0, 1, 5, 6, 10, 11, 12, 13};
 const char* const DlssModelLabels[DlssModelCount] = {
-    "Default (NVIDIA's: transformer K)", "CNN, preset E (faster)", "CNN, preset F (faster)", "Transformer, preset J",
-    "Transformer, preset K",             "Transformer 2, preset L", "Transformer 2, preset M"};
+    "Default (DLSS 4.5: M, L at Ultra Performance)", "NVIDIA's choice (DLSS 4: K)", "CNN, preset E (faster)",
+    "CNN, preset F (faster)", "Transformer, preset J", "Transformer, preset K", "Transformer 2, preset L",
+    "Transformer 2, preset M"};
 
 // ---- Display scaling ----
 

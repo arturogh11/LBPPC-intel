@@ -143,7 +143,7 @@ std::string PlanText(const Plan& plan, Size window);
 // ---- DLSS model (lbp3.ini dlss_model; labels exactly as F113) -------------------------------------------------------
 inline constexpr const char* DlssModelName = "DLSS model";
 extern const char* const DlssModelHelp;
-inline constexpr int DlssModelCount = 7;
+inline constexpr int DlssModelCount = 8;
 extern const int DlssModelValues[DlssModelCount];
 extern const char* const DlssModelLabels[DlssModelCount];
 

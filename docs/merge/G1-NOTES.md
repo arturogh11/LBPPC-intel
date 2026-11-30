@@ -1622,3 +1622,62 @@ commits only; no game launched (Ethan was playing), no game picture viewed; menu
 - **Tests:** C++ 29 of the CI list pass (incl. menu-rows-test, game-menu-test, menu-preview, perf-overlay-test);
   Python all but test_launcher_input "mouse settings" (known). Game exe built (out/gpu, 0 warnings in touched files).
   Not run: WSL build, fg401 / fsr-driver / shared-graphics-overlay tests, any launch.
+
+## DLSS smear report and DLSS 4.5 (0.2.0-beta1 tester, RTX 5070 Ti, 4K; 2026-11-30)
+
+Report: DLSS Quality and DLAA "really smeary": Sackboy clear, textured surfaces (cloth tiles, grass, mesh basket)
+smear into themselves. Owner: also a slight blur on Sackboy's idle (upscaling off: see M-R17's list). Tester log
+(out/tester-reports/b1-monstertrex/x/last_run.log): DLSS Quality 2560x1440 -> 3840x2160, F108 super resolution, 60 fps
+extra frames on (mode 23), 30 passes/s = 60 SR runs/s (run 3600 and run 7200 about 60 s apart: the real AND the extra
+frame of each pass go through DLSS), 2 camera-cut resets, LOD bias -0.58 (= log2(1/1.5), as meant).
+
+**Cause: not found by numbers yet. No launch was possible:** the owner's LBPPC launcher (out/m-r18-pkgcheck) stayed
+open from 18:00 to past 20:15 (the rule: no launch while any LBPPC process runs), and free memory was 5.8-6.7 GB (7 days
+up, the zombie leak; reboot first). What the code shows (all inputs are the ones FSR 3.1 gets too, so a wrong shared
+input would smear FSR 3.1 the same way; the tester did not try FSR 3.1):
+- Jitter: Halton(2,3) in render pixels, put on the scene draws as a viewport shift of +j (content moves +j, x right,
+  y down; vk_rasterizer.cpp). FSR 3.1's shaders read jitter that way (ffx_fsr3upscaler_accumulate.h
+  `fLrUvJittered = fHrUv + Jitter() / RenderSize()`), so sign +1 is right for FSR; DLSS gets the same value. NVIDIA's
+  Streamline docs only say "pixel space" (no sign); not proven for DLSS.
+- Camera vectors (camera_motion.comp): previous minus current, render pixels, both positions unjittered: no jitter in
+  the vectors. Object vectors (emit_spirv_special.cpp): clip positions from the vertex shader (unjittered), previous
+  minus current, viewport scale: right. LbpCamera reads the camera from the drawn WVPs, so 60 fps extra frames
+  (interpolated camera) get their own camera.
+- DLSS flags: MVLowRes, MV scale 1 (pixels), depth not inverted (LBP3: 0 near, 1 sky), LDR (no auto exposure): right.
+- **Found, proven by code: DLSS was the only upscaler with no sharpening.** DLSS has ignored InSharpness since 2.5.1;
+  ExtraSharpen only adds sharpness above 1.0 for anything but FSR 4, so the menu's Sharpness (0.30 default: RCAS in
+  FSR 3.1) did nothing with DLSS. M-R13's pod numbers fit: mean |Laplacian| off 4.68, FSR 3.1 native AA 4.41, DLAA 3.41;
+  FSR 3.1 Quality 3.35, DLSS Quality 2.86. Softness, not smear: it does not explain "smears into themselves".
+- Still open hypotheses, in order: scene draws that miss the jitter (only draws into CameraMotion's scene depth get it;
+  texture detail drawn by an unjittered pass blurs on static pixels while moving ones such as Sackboy stay sharp:
+  exactly the report), DLSS's jitter sign (FSR's is right), wrong vectors on the 60 fps extra frames.
+
+**Built (commit below):**
+- DLSS 4.5 by default (owner): lbppc.ini `dlss_model` 0 now = DLSS 4.5, preset M at DLAA / Quality / Balanced /
+  Performance and L at Ultra Performance (lbppc_upscaling.h `DlssPreset`); `dlss_model=1` = NVIDIA's own choice
+  (preset 0: K at DLAA / Quality / Balanced, the old default); 5/6/10..13 = E/F/J/K/L/M as before;
+  `LBPPC_F113_DLSS_MODEL` still overrides (letters too). The bridge (lbppc_dlss.dll) puts the asked value on every
+  quality's hint key and the feature is made for one quality, so this needs no bridge rebuild. nvngx_dlss.dll is
+  310.9.1 (has the 4.5 models). NGX cannot report the preset in use: the DLL has only the `DLSS.Hint.Render.Preset.*`
+  keys (no Get key); the log says what was asked ("DLSS: model asked: M (transformer 2, DLSS 4.5) (dlss_model 0,
+  Quality)") and `LBP3_GPU_PROFILE=1` now has an "upscaler Run (DLSS)" label ending at the upscaler, so K vs M shows as
+  GPU time. The in-game menu has no DLSS model row (the option table in lbp3_menu_options is updated, 8 entries).
+  Not built here: no MSVC / DLSS SDK on this PC (packaging/windows/build_dlss.sh needs both).
+- `LBPPC_DLSS_SHARPEN=1` (off by default, not judged by eye): DLSS gets the menu's Sharpness through the host
+  sharpener (the full 0..2 range, as FSR 4).
+- Diagnostics: `BB_DUMP_TRIGGER=<file>` (+ `BB_DUMP_FRAMES`) now also dumps the LBP3 profile's upscaler inputs (input,
+  motion, output, depth of consecutive frames) with an "Upscaler dump N: ... jitter x y, reset, camera step, jitter
+  sign" log line.
+- Test: lbp-upscaling-test (DlssPreset per quality, dlss_model 1 kept, unknowns -> 0): passes. Game exe built
+  (out/gpu, -j2, 0 errors, no warnings in the touched files), copied to out/.
+
+**Launch kit (ready, not run):** out/tools/smeardrive.py (takes out/launch.lock, mdrive's precheck, the Pod, then per
+state a toggle mask + menu lines and an 8-frame upscaler dump) with out/runs/smear.states (DLSS M, DLSS K, DLSS M with
+the jitter sign flipped (toggle 1<<26), DLSS without jitter (1<<25), FSR 3.1, FSR 3.1 flipped), and
+out/tools/smearstats.py (Windows python with numpy): per pair of frames the measured sub-pixel shift of the input
+against the told jitter (slope +1 = the draws really carry the told jitter; ~0 = they do not), the warp error with the
+vectors as given / jitter flipped / no vectors, output sharpness and change. Run (PC idle, no LBPPC open, >= 6 GB free):
+`python out/tools/smeardrive.py smear1 out/runs/smear.states LBPPC_UPSCALING=dlss LBPPC_UPSCALE_QUALITY=quality
+LBPPC_RENDER_RES=1920x1080 LBP3_GPU_PROFILE=1`, then `python out/tools/smearstats.py out/runs/smear1 out/runs/smear1.log`;
+then the same with `LBPPC_UPSCALE_QUALITY=native`. A slope near 0 points at unjittered draws (next: `LBP3_B5CULL_TRACE`
+lists each scene draw's jitter); -1 at the sign; a high warp error with vectors at the vectors.

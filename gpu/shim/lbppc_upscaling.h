@@ -93,6 +93,23 @@ inline std::uint32_t JitterPhases(std::uint32_t render_width, std::uint32_t outp
     return std::uint32_t(std::clamp(std::ceil(8.0 * ratio * ratio), 8.0, 256.0));
 }
 
+/// lbppc.ini dlss_model (lbp3 F113): 0 = DLSS 4.5, the second-generation transformer (the default: preset M, L at
+/// Ultra Performance); 1 = NVIDIA's own choice (preset 0: K, DLSS 4, at DLAA / Quality / Balanced); 5 / 6 = CNN E / F,
+/// 10..13 = J / K / L / M. `quality` is Dlss::QualityForScale's 0 DLAA .. 4 Ultra Performance. Returns the
+/// NVSDK_NGX_DLSS_Hint_Render_Preset value (0 = NVIDIA's default, 12 = L, 13 = M).
+inline constexpr int DlssModel45 = 0, DlssModelNvidia = 1;
+inline std::uint32_t DlssPreset(int model, int quality) {
+    if (model == DlssModel45) return quality >= 4 ? 12u : 13u;
+    if (model == DlssModelNvidia) return 0u;
+    return std::uint32_t(std::clamp(model, 0, 15));
+}
+inline const char* DlssPresetName(std::uint32_t preset) {
+    constexpr std::array<const char*, 16> names{
+        "NVIDIA's default", "A", "B", "C", "D", "E (CNN)", "F (CNN)", "G", "H", "I", "J (transformer)",
+        "K (transformer, DLSS 4)", "L (transformer 2, DLSS 4.5)", "M (transformer 2, DLSS 4.5)", "N", "O"};
+    return names[std::min<std::uint32_t>(preset, 15)];
+}
+
 /// What this PC can run (the GPU layer fills it at start and writes upscalers.ini for the launcher).
 struct Support {
     bool fsr3 = true;            ///< FSR 3.1's Vulkan prerequisites

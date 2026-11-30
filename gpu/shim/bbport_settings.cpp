@@ -163,8 +163,8 @@ bool Set(Values& v, const std::string& key, const std::string& value) {
         }
     } else if (key == "frame_gen_multiplier") {
         v.frame_gen_multiplier = std::clamp(i, 2, 4);
-    } else if (key == "dlss_model") { // lbp3 F113 (merge G3): 0 = the driver's choice, else a preset E/F/J/K/L/M
-        v.dlss_model = (i == 5 || i == 6 || (i >= 10 && i <= 13)) ? i : 0;
+    } else if (key == "dlss_model") { // lbp3 F113: 0 = DLSS 4.5 (M / L), 1 = NVIDIA's choice (K), else E/F/J/K/L/M
+        v.dlss_model = (i == 1 || i == 5 || i == 6 || (i >= 10 && i <= 13)) ? i : 0;
     } else if (key == "frame_gen_fit_display") {
         v.frame_gen_fit_display = i != 0;
     } else if (key == "preset") {

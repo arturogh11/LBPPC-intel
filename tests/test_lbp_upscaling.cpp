@@ -147,6 +147,22 @@ int main() {
     BbSettings::Load();
     assert(v.upscaling == U::Fsr4 && v.startup_upscaling == U::Fsr3);
     SetEnv("LBPPC_UPSCALING", "");
+
+    // DLSS model (lbppc.ini dlss_model): 0 = DLSS 4.5 (M at DLAA .. Performance, L at Ultra Performance), 1 = NVIDIA's
+    // own choice (0: K at DLAA / Quality / Balanced), else the preset itself; the file keeps 1 and drops unknowns.
+    for (int quality = 0; quality <= 3; ++quality) {
+        assert(U::DlssPreset(U::DlssModel45, quality) == 13u);
+        assert(U::DlssPreset(U::DlssModelNvidia, quality) == 0u);
+    }
+    assert(U::DlssPreset(U::DlssModel45, 4) == 12u);
+    assert(U::DlssPreset(11, 0) == 11u && U::DlssPreset(13, 4) == 13u && U::DlssPreset(5, 1) == 5u);
+    assert(std::string(U::DlssPresetName(13)).find("DLSS 4.5") != std::string::npos);
+    std::ofstream(path) << "dlss_model=1\n";
+    BbSettings::Load();
+    assert(v.dlss_model == 1);
+    std::ofstream(path) << "dlss_model=3\n";
+    BbSettings::Load();
+    assert(v.dlss_model == 0);
     std::remove(path);
     std::printf("lbp-upscaling-test: all passed\n");
     return 0;

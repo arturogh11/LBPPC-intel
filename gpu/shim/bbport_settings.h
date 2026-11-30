@@ -141,7 +141,8 @@ struct Values {
     }
     std::atomic<int> frame_gen_multiplier{2};
     /// lbp3 F113 (merge G3): DLSS model, NVSDK_NGX_DLSS_Hint_Render_Preset (5 E, 6 F, 10 J, 11 K, 12 L, 13 M);
-    /// 0 = the driver's choice (as before). lbppc.ini dlss_model; LBPPC_F113_DLSS_MODEL (a number or letter) overrides.
+    /// 0 = DLSS 4.5 (M, L at Ultra Performance; the default since 0.2.0-beta2), 1 = NVIDIA's choice (K, as before).
+    /// lbppc_upscaling.h DlssPreset. lbppc.ini dlss_model; LBPPC_F113_DLSS_MODEL (a number or letter) overrides.
     std::atomic<int> dlss_model{0};
     /// At most the frames the display shows between two of the game's (an uncapped game then
     /// gets fewer generated frames); off: the multiplier as chosen.
