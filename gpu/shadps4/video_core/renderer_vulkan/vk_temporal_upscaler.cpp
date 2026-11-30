@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 #include <vk_mem_alloc.h>
@@ -266,8 +267,18 @@ void TemporalUpscaler::ResolveLbpChoice() {
     support.fsr3_reason = "your GPU driver lacks what FSR 3.1 needs: update the driver";
     const bool fsr41 = s.FsrMethodSupported(BbSettings::UpscalerFsr412, BbSettings::Fsr411Vulkan) ||
                        s.FsrMethodSupported(BbSettings::UpscalerFsr412, BbSettings::Fsr411Dx12);
-    support.fsr4 = s.fsr4_supported.load() || s.fsr411_supported.load() || fsr41;
-    support.fsr4_reason = "needs an AMD Radeon RX 9000 GPU";
+    // The INT8 model also needs its files (vk_fsr4.cpp's folder, BB_FSR4_DIR or fsr4_shaders): without them it would
+    // only fail on the first frame and fall back (seen on an RTX 4090, M-R13).
+    const char* fsr4_dir = std::getenv("BB_FSR4_DIR");
+    std::error_code ec;
+    const std::filesystem::path int8_dir = fsr4_dir && fsr4_dir[0] ? fsr4_dir : "fsr4_shaders";
+    const bool int8_files = std::filesystem::is_directory(int8_dir, ec) && !std::filesystem::is_empty(int8_dir, ec);
+    const bool int8 = s.fsr4_supported.load() && int8_files;
+    const bool int8_gpu = s.fsr4_supported.load();
+    s.fsr4_supported = int8; // the menus' FSR 4 entries follow (greyed without the files)
+    support.fsr4 = int8 || s.fsr411_supported.load() || fsr41;
+    support.fsr4_reason = int8_gpu && !int8_files ? "the FSR 4 model files are not installed"
+                                                                : "needs an AMD Radeon RX 9000 GPU";
     support.dlss = s.dlss_supported.load();
     static std::string dlss_reason;
     const char* dlss_problem = s.dlss_problem.load();
@@ -302,8 +313,8 @@ void TemporalUpscaler::ResolveLbpChoice() {
     case LbpUpscaling::Fsr4:
         // The FSR 4 that runs here: 4.1.2 (AMD driver or DX12 bridge), the INT8 model, 4.1.1 (Vulkan model).
         upscaler = fsr41 ? BbSettings::UpscalerFsr412
-                   : s.fsr4_supported ? BbSettings::UpscalerFsr4
-                                      : BbSettings::UpscalerFsr411;
+                   : int8 ? BbSettings::UpscalerFsr4
+                          : BbSettings::UpscalerFsr411;
         if (upscaler == BbSettings::UpscalerFsr412) {
             s.fsr411_backend = s.FsrMethodSupported(BbSettings::UpscalerFsr412, BbSettings::Fsr411Vulkan)
                                    ? BbSettings::Fsr411Vulkan
