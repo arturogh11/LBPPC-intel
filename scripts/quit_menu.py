@@ -416,8 +416,13 @@ def prepare(game, out):
     except Exception as error:  # noqa: BLE001 (the voices stay as they are, the rest goes on)
         voices = []
         print(f'Voices: map hashes left as they are ({type(error).__name__}: {error})')
+    # merge M-R12: LBPPC_GAME_SETTINGS=0 leaves the Settings screen as the game has it (no PC section).
+    import os
+    settings = os.environ.get('LBPPC_GAME_SETTINGS', '1') != '0'
+    if not settings:
+        print('PC settings: not added (LBPPC_GAME_SETTINGS=0)')
     try:
-        farc_edit, map_patches = script_edits(game, guid_map)
+        farc_edit, map_patches = script_edits(game, guid_map, settings)
     except Exception as error:  # noqa: BLE001 (the game starts without the buttons rather than not at all)
         farc_edit, map_patches = None, []
         print(f'Quit Game and PC settings: not added ({type(error).__name__}: {error})')

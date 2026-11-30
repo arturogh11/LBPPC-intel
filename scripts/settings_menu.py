@@ -41,7 +41,8 @@ DESCRIBE = 'DoSettingsDescription__Q5Gooeyb'
 TITLE, LABEL, ACTION, DESCRIPTION, CHECKED = 0x4C425053, 0x4C424C00, 0x4C424100, 0x4C424400, 0x4C424300
 # Line n's kind, in order: 'button' (a value that steps on each press) or 'check' (on/off). The buttons
 # come first, the check boxes after them in one frame (as the Display section has its own).
-LINES = ['button', 'button'] + ['check'] * 12
+# merge M-R12: frame generation, its multiplier, the frame rate limit; 13 check boxes (bbport_game_menu.cpp).
+LINES = ['button'] * 3 + ['check'] * 13
 PANE = 1000  # InfoPane values of the lines (PANE + n) and the heading (PANE + len(LINES)): the game's end at 60
 FIRST_ID = 4000  # Gooey node IDs of the heading and the lines: unused by the game's own Settings screen
 

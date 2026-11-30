@@ -55,11 +55,10 @@ OURS_RUNTIME = [
     (0xe4aff1, 18, 'custom_server_install: reply key', 'LBPPC_SERVER'),
     (0x2a0706, 7, 'language_install: edition check', 'always'),
     (0x17081fc, 10, 'spu_nan_guard_install (spu.prx)', 'LBPPC_SPU_NAN_GUARD=1 or LBPPC_SIM_DIVIDE'),
-    (0xe7d3cc, 4, 'anim_step_install', 'LBPPC_SIM_DIVIDE'),
-    (0x3e19d2, 4, 'anim_step_install', 'LBPPC_SIM_DIVIDE'),
-    (0x3e2a8f, 4, 'anim_step_install', 'LBPPC_SIM_DIVIDE'),
+    # anim_step_install (0xe7d3cc, 0x3e19d2, 0x3e2a8f) was removed with LBPPC_SIM_DIVIDE in merge step X1.
     (0xb2aa, 5, 'sim_divide_install: world update call', 'LBPPC_SIM_DIVIDE'),
     (0x839ac3, 5, 'quit_menu_install: menu text lookup call', 'always'),
+    (0x82304b, 5, 'pc_settings_checked_install: section heading lookup call (PR #31)', 'always'),
     (0x822bcb, 5, 'lbp2_log_install: HasLBP2 call', 'always'),
     (0x3add96, 5, 'net_log_install: message check call', 'online + LBPPC_POS_LOG=1'),
     (0x3addec, 5, 'net_log_install: message header call', 'online + LBPPC_POS_LOG=1'),
