@@ -341,6 +341,9 @@ if (WIN32)
     set_target_properties(atrac9 PROPERTIES C_STANDARD 99 INTERPROCEDURAL_OPTIMIZATION OFF)
     add_executable(LBPPC-Game ../src/probe.c ${BB_RUNTIME} ../src/compat_win.c ../src/vulkan_smoke.c
         ../packaging/windows/LBPPC-Game.rc)
+    # The .rc names the icon file; without this a new lbppc.ico left the old icon in the exe (M-R17 package check).
+    set_source_files_properties(../packaging/windows/LBPPC-Game.rc PROPERTIES
+        OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../launcher/assets/lbppc.ico)
     # The overlay's GPU usage comes from Windows' GPU Engine counters (pdh), the CPU name from the
     # registry (advapi32).
     target_link_libraries(bbgpu INTERFACE pdh advapi32)
