@@ -43,7 +43,7 @@ static bool Has(const std::string& text, const std::string& line) {
 
 constexpr int32_t Title = 0x4C425053, Label = 0x4C424C00, Action = 0x4C424100, Description = 0x4C424400,
                   Checked = 0x4C424300;
-constexpr int Lines = 16, Buttons = 3;
+constexpr int Lines = 14, Buttons = 3;
 
 static std::string Text(int32_t key) {
     const uint16_t* t = bbgpu_settings_menu_text(key);
@@ -69,9 +69,9 @@ int main() {
     assert(Text(Title) == "PC");
     assert(Text(Label + 0) == "Frame generation: Off");
     assert(Text(Label + 1) == "Multiplier: 2x");
-    assert(Text(Label + 2) == "Frame rate limit: 30 (original)");
+    assert(Text(Label + 2) == "Frame rate: 30 (original)");
     assert(Text(Label + 3) == "Fit to display refresh" && Text(Label + 4) == "FPS");
-    assert(Text(Label + 15) == "Mute when the game is in the background");
+    assert(Text(Label + 13) == "Mute when the game is in the background");
     for (int n = 0; n <= Lines; ++n) {
         assert(!Text(Description + n).empty()); // each line's pane, then the heading's
     }
@@ -99,9 +99,8 @@ int main() {
         {5, "show_frame_times", &S::Values::show_frame_times}, {6, "show_latency", &S::Values::show_latency},
         {7, "show_vram", &S::Values::show_vram}, {8, "show_gpu", &S::Values::show_gpu},
         {9, "show_cpu", &S::Values::show_cpu}, {10, "show_ram", &S::Values::show_ram},
-        {11, "show_fps_graph", &S::Values::show_fps_graph}, {12, "graph_game_frames", &S::Values::graph_game_frames},
-        {13, "show_upscaling", &S::Values::show_upscaler}, {14, "counter_colors", &S::Values::counter_colors},
-        {15, "mute_unfocused", &S::Values::mute_unfocused},
+        {11, "show_fps_graph", &S::Values::show_fps_graph}, {12, "show_upscaling", &S::Values::show_upscaler},
+        {13, "mute_unfocused", &S::Values::mute_unfocused},
     };
     static_assert(sizeof(checks) / sizeof(*checks) == Lines - Buttons);
     for (const Check& c : checks) {
@@ -147,7 +146,7 @@ int main() {
     S::Load();
     Text(Action + 2);
     assert(v.frame_rate_limit == 60 && S::FrameRateNeedsRestart() && forget_slow_start == 1);
-    assert(Text(Label + 2) == "Frame rate limit: 60 (after a restart)");
+    assert(Text(Label + 2) == "Frame rate: 60 (after a restart)");
     assert(Has(Read(path), "frame_rate_limit=60"));
     const int after[] = {120, S::FrameRateMatchDisplay, S::FrameRateUnlimited, S::FrameRateOriginal, 60};
     const char* const shown[] = {"120", "Match display", "Unlimited", "30 (original)", "60 (after a restart)"};
@@ -155,20 +154,27 @@ int main() {
         S::Load(); // the file has what the press chose (a new session started with it: live from here on)
         Text(Action + 2);
         assert(v.frame_rate_limit == after[i]);
-        assert(Text(Label + 2) == std::string("Frame rate limit: ") + shown[i]);
+        assert(Text(Label + 2) == std::string("Frame rate: ") + shown[i]);
     }
     S::Load();
     assert(v.frame_rate_limit == 60);
+    // The whole cycle in one session: back at 30 is saved as 30 (the file kept the last other value before M-R12).
+    std::ofstream(path) << "frame_rate_limit=30\n";
+    S::Load();
+    for (int i = 0; i < 5; ++i) {
+        Text(Action + 2);
+    }
+    assert(v.frame_rate_limit == 30 && !S::FrameRateNeedsRestart() && Has(Read(path), "frame_rate_limit=30"));
     // A custom limit (the overlay's Custom..., or lbppc.ini): shown as is, the next press goes to the next rate above.
     std::ofstream(path) << "frame_rate_limit=72\n";
     S::Load();
-    assert(Text(Label + 2) == "Frame rate limit: 72");
+    assert(Text(Label + 2) == "Frame rate: 72");
     Text(Action + 2);
     assert(v.frame_rate_limit == 120);
 
     // Online: 30 shown, a press changes nothing.
     SetEnv("BB_ONLINE", "1");
-    assert(Text(Label + 2) == "Frame rate limit: 30 (online)");
+    assert(Text(Label + 2) == "Frame rate: 30 (online)");
     const int forgets = forget_slow_start;
     Text(Action + 2);
     assert(v.frame_rate_limit == 120 && forget_slow_start == forgets);

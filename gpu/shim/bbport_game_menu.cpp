@@ -51,7 +51,7 @@ const Line lines[] = {
      "How many pictures frame generation shows for each of the game's frames. DLSS on a GeForce RTX 50 can "
      "show up to 4; FSR 3.1 and the RTX 40 show 2.",
      nullptr},
-    {"Frame rate limit",
+    {"Frame rate",
      "Above 30 the game draws its own extra frames: 30 (original), 60, 120, your display's rate or no limit. "
      "The game itself still runs 30 steps a second. Changing it from 30 applies after a restart. Online games "
      "stay at 30.",
@@ -73,18 +73,14 @@ const Line lines[] = {
     {"RAM usage", "Adds the system memory in use.", &Values::show_ram},
     {"Frame time graph", "Adds a graph of the last frames' times, where stutter shows as spikes.",
      &Values::show_fps_graph},
-    {"Graph the game's own frames",
-     "The graph shows the game's own frames, not the generated ones, which can hide the game's stutter.",
-     &Values::graph_game_frames},
     {"Upscaler", "Adds the upscaler in use and the resolution it draws at.", &Values::show_upscaler},
-    {"Colour-coded values",
-     "The counter's values in green, amber or red by how they stand. Off: all in plain grey.",
-     &Values::counter_colors},
     {"Mute when the game is in the background", "Silences the game while its window isn't the one in use.",
      &Values::mute_unfocused},
 };
 constexpr int Lines = int(sizeof(lines) / sizeof(*lines));
-static_assert(Lines == 16, "settings_menu.py LINES has 3 buttons and 13 check boxes");
+// merge M-R12 (design review): player-facing lines only. The counter's finer switches (colour-coded values, graph the
+// game's own frames, total RAM, driver VRAM, GPU 3D engine) stay on the overlay's Counter page.
+static_assert(Lines == 14, "settings_menu.py LINES has 3 buttons and 11 check boxes");
 constexpr const char* SectionDescription =
     "Settings of the PC version: frame generation, the frame rate, the performance counter and sound. The "
     "launcher has the rest (resolution, display mode, low latency, upscaling).";
@@ -213,9 +209,15 @@ const uint16_t* Returned(int slot, std::u16string text) {
 
 extern "C" const uint16_t* bbgpu_settings_menu_text(int32_t key) {
     static const char16_t title[] = u"PC", empty[] = u"";
+    // Every LAMS.Translate of the game comes here first (probe.c): keys that are not ours go back without the lock.
+    const bool ours = key == Title || (key >= Label && key < Label + Lines) || (key >= Action && key < Action + Lines) ||
+                      (key >= Description && key <= Description + Lines);
+    if (!ours) return nullptr;
     std::scoped_lock lock{mutex};
     if (key == Title) {
-        if (!logged_section) { // once a session: the section is drawn (the script edit reached the game)
+        // Once a session: the section is drawn, so the script edit reached the game. (The screen asks for its texts
+        // when it lays itself out after a change, not every frame: openings cannot be counted from here.)
+        if (!logged_section) {
             logged_section = true;
             std::printf("PC settings (game menu): section shown in the Settings screen\n");
             std::fflush(stdout);

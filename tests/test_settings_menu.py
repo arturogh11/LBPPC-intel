@@ -151,7 +151,7 @@ class SettingsMenuTest(unittest.TestCase):
         calls = section_calls(section, call_names)
         buttons = sm.LINES.count('button')
         checks = sm.LINES.count('check')
-        self.assertEqual((buttons, checks), (3, 13))
+        self.assertEqual((buttons, checks), (3, 11))
         self.assertEqual(calls.count(NEED[5]), buttons)          # DoSpaceButtonNamed
         self.assertEqual(calls.count(NEED[12]), checks)          # DoCheckBoxLine
         self.assertEqual(calls.count(NEED[11]), checks)          # IsSectionHeadingToggled

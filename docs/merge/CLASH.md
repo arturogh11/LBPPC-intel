@@ -66,6 +66,22 @@ patch of ours, in the eboot or (after rebasing, below) in spu.prx.
    pass; our run-time installers run before theirs would (their `runtime_lbp3_60fps_install` is called after loading,
    `probe.c:679` on their side), and none of our run-time patches touches a byte they check.
 
+## PR #31 hook (M-R12, 2026-11-29, US copy)
+
+`pc_settings_checked_install` retargets the rel32 call at `0x82304b` (5 bytes, inside Profile.IsSectionHeadingToggled
+`0x823040`) to a stub that answers the PC section's keys and passes every other key to the original callee
+`0x7d6d20` (one argument, the key in edi, a byte back: checked on the disassembly, the stub's signature matches).
+- `clash_check.py` (their tree `research/littlebigplanet3-pc`, our linked image): the same three hits as above, none at
+  the new site.
+- Ours against ours (scratch check, merged tree): 0 overlaps of `0x82304b+5`, `0x7d6d20` or `0x823040+32` with the 730
+  red-zone sites, the 3,373 exact-math sites and the run-time ranges; nearest red-zone site 311,771 bytes away,
+  nearest exact-math site 252,173; no image literal of the merged tree's code (their 60 fps and other ported files)
+  within [-4, +9) of them; the call is a rel32 call to `0x7d6d20` in both the eboot and the linked image.
+- Online: the exact-math install byte-checks only its own sites (none near); the stub returns the game's own answer
+  for every key that is not the section's, so nothing the simulation reads changes.
+- EU copy: not on this PC, not checked (the install's own check, a call to `0x7d6d20` at the site, leaves it off and
+  logs "PC settings: check boxes not added" where it differs).
+
 ## Not covered
 
 - **The European copy (CUSA00063)** is not on this PC, so its eboot was not compared. Our tables assume the same code

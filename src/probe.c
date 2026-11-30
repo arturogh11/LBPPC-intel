@@ -1590,15 +1590,56 @@ static DWORD WINAPI quit_menu_thread(void *unused) {
     bbgpu_request_quit();
     return 0;
 }
+/* merge M-R12 (diagnostics, LBPPC_TRANSLATE_TRACE=1): which texts the menus show, without pictures. Per half second, the
+ * number of distinct LAMS.Translate keys asked and an order-free signature of them; a line when that changes (a screen
+ * opened or closed, the cursor moved onto a line with its own text). Keys and counts only. */
+static int translate_trace=-1;
+static SRWLOCK translate_trace_lock=SRWLOCK_INIT;
+static void translate_trace_note(int32_t key, LONG64 now) {
+    static uint32_t seen[512];
+    static LONG64 window;
+    static unsigned count, last_count;
+    static uint32_t signature, last_signature;
+    AcquireSRWLockExclusive(&translate_trace_lock);
+    if (now/500!=window) {
+        if (window && (count!=last_count || signature!=last_signature)) {
+            printf("Translate trace: %u keys, set %08x\n",count,signature);
+            fflush(stdout);
+        }
+        last_count=count; last_signature=signature;
+        count=0; signature=0; window=now/500;
+        memset(seen,0,sizeof(seen));
+    }
+    const uint32_t k=(uint32_t)key|1u; /* 0 marks an empty slot */
+    for (uint32_t i=(k*2654435761u)>>23, probes=0; probes<512; i=(i+1)&511, ++probes) {
+        if (seen[i]==k) break;
+        if (!seen[i]) { seen[i]=k; ++count; signature^=k*2654435761u; break; }
+    }
+    ReleaseSRWLockExclusive(&translate_trace_lock);
+}
 static ABI const uint16_t *quit_menu_translate(int32_t key) {
     static const uint16_t label[]=u"Quit Game", confirm[]=u"Press again to quit", empty[]=u"";
+    const LONG64 now=(LONG64)GetTickCount64();
+    if (translate_trace) {
+        if (translate_trace<0) { const char *t=getenv("LBPPC_TRANSLATE_TRACE"); translate_trace=t && t[0]=='1'; }
+        if (translate_trace) translate_trace_note(key,now);
+    }
     /* The PC section of the Settings screen (scripts/settings_menu.py) asks through the same lookup. */
     const uint16_t *pc_settings=bbgpu_settings_menu_text(key);
     if (pc_settings) return pc_settings;
-    const LONG64 now=(LONG64)GetTickCount64();
-    if (key==QUIT_LABEL) return quit_armed_until>now ? confirm : label;
+    if (key==QUIT_LABEL) {
+        /* merge M-R12: once a session, so a log shows the pause menu with the edited script was drawn (the menu asks
+         * for its texts when it lays itself out, not every frame: openings cannot be counted from here). */
+        static volatile LONG shown;
+        if (!InterlockedExchange(&shown,1)) { puts("Quit Game: shown in the pause menu"); fflush(stdout); }
+        return quit_armed_until>now ? confirm : label;
+    }
     if (key!=QUIT_ACTION) return quit_menu_lookup(key);
-    if (quit_armed_until<=now) quit_armed_until=now+3000;
+    if (quit_armed_until<=now) {
+        quit_armed_until=now+3000;
+        puts("Quit Game: pressed once (a second press within 3 s quits)");
+        fflush(stdout);
+    }
     else if (!InterlockedExchange(&quit_started,1)) CloseHandle(CreateThread(NULL,0,quit_menu_thread,NULL,0,NULL));
     return empty;
 }
