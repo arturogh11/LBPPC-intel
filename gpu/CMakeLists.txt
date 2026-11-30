@@ -526,9 +526,10 @@ add_executable(settings-union-test EXCLUDE_FROM_ALL ../tests/test_settings_union
     shim/bbport_settings.cpp shim/lbp3_menu_options.cpp shim/lbp3_window_fit.cpp)
 target_include_directories(settings-union-test PRIVATE shim)
 target_compile_options(settings-union-test PRIVATE -UNDEBUG)
-# lbppc (merge M-R12, PR #31): the PC section of LBP3's own Settings screen: ninja -C out/gpu game-menu-test.
+# lbppc (M-R13): the PC settings button of LBP3's own Settings screen and the menu's open request:
+# ninja -C out/gpu game-menu-test.
 add_executable(game-menu-test EXCLUDE_FROM_ALL ../tests/test_game_menu.cpp shim/bbport_game_menu.cpp
-    shim/bbport_settings.cpp shim/lbp3_menu_options.cpp shim/lbp3_window_fit.cpp)
+    shim/bbport_menu_request.cpp)
 target_include_directories(game-menu-test PRIVATE shim)
 target_compile_options(game-menu-test PRIVATE -UNDEBUG)
 

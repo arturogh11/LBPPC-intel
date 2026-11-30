@@ -36,10 +36,10 @@ opening the saves folder are in the Save file list; the log file opens from the 
   and exclusive mode live. **Controls** has button mapping and the Create mode mouse. **Counter** has new items (GPU
   3D engine, driver video memory, upscaler, total RAM), its corner, size, opacity and layout, and the **menu look**
   (LBPPC's, or three looks from the other port).
-- **PC settings inside the game's own Settings screen** (from Emre_exe's PR #31): pause, **Settings**, then the
-  **PC** section at the bottom: frame generation, its multiplier, the frame rate, fit to display refresh, the
-  counter's main items and mute in the background, with a description of each line. The same settings as the
-  launcher and the Insert menu (a change in one shows in the others).
+- **PC settings from the game's own Settings screen** (built on Emre_exe's PR #31): pause, **Settings**, then the
+  **PC** section at the bottom has one button, **PC settings**. It opens LBPPC's own in-game menu (the one Insert or
+  L3 + R3 opens) with every PC setting in it; close it with Circle or Esc and you are back in the game's Settings
+  screen where you were. The same settings as the launcher (a change in one shows in the other).
 - **Create mode mouse** (off): point, click and scroll in Create mode with the mouse.
 - **Trophies** (on): earned in the game, shown in the corner and listed on the Trophies page. For names,
   descriptions and grades, paste your own PS4 trophy key under Extras > Menus and trophies > Trophy key (a shadPS4
@@ -126,10 +126,13 @@ with `Sync: DIFFERENCE` or `Sync: WATCH` are the interesting ones.
 - [ ] Display page: change display mode and window size while playing. Any crash?
 - [ ] Trophies page: does the list show your trophies with pictures? Earn one: does the notice show?
 
-### The PC section in the game's Settings screen
-- [ ] Pause, Settings, PC (at the bottom): open it with a controller and with the keyboard. Every line readable, its
-      description shown beside it?
-- [ ] Press Frame generation and Frame rate: does the launcher (next start) and the Insert menu show the same?
+### The PC settings button in the game's Settings screen
+- [ ] Pause, Settings, PC (at the bottom), **PC settings**: does LBPPC's menu open, with a controller and with the
+      keyboard? Its description shown beside the button?
+- [ ] Close the menu with Circle (or Esc): are you back in the game's Settings screen, on the same button, and did
+      the press not also close the Settings screen?
+- [ ] Online: open it from the Settings screen in an online game. Does the game keep running normally underneath?
+- [ ] Local co-op: open it with the second player's controller. Can that controller move through the menu?
 - [ ] Anything in the game's own Settings screen that stopped working?
 
 ### Controllers and players
@@ -165,7 +168,7 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Frame generation on top of 60 / 120
 - [ ] Launcher pages (Game, Controls, Extras, Debug): every switch there matches the in-game menu
 - [ ] Every menu page opened; the four menu looks
-- [ ] The PC section of the game's Settings screen
+- [ ] The PC settings button in the game's Settings screen opens the menu
 - [ ] Trophies list and notice
 - [ ] Two controllers: player choice sticks
 - [ ] Create mode mouse

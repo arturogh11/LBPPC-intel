@@ -68,6 +68,11 @@ patch of ours, in the eboot or (after rebasing, below) in spu.prx.
 
 ## PR #31 hook (M-R12, 2026-11-29, US copy)
 
+**Removed in M-R13 (2026-11-30).** The Settings screen's PC section is now one "PC settings" button that opens the
+in-game menu (docs/merge/SETTINGS-OVERLAY-DESIGN.md); with the check boxes gone the hook below is no longer installed
+and `0x82304b` is out of `clash_check.py`'s OURS_RUNTIME. One patch site fewer; the Translate hook
+(`quit_menu_install`, `0x839ac3`) stays (Quit Game and the button use it). The notes below are kept as the record.
+
 `pc_settings_checked_install` retargets the rel32 call at `0x82304b` (5 bytes, inside Profile.IsSectionHeadingToggled
 `0x823040`) to a stub that answers the PC section's keys and passes every other key to the original callee
 `0x7d6d20` (one argument, the key in edi, a byte back: checked on the disassembly, the stub's signature matches).

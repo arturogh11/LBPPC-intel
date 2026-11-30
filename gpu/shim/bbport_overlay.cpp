@@ -31,6 +31,7 @@
 #include <vector>
 #include <SDL3/SDL.h>
 #include "bbport_input_map.h" // lbp3 (merge M-R7): Button mapping, Players, Trophies, Recording, About pages
+#include "bbport_menu_request.h" // lbppc (M-R13): opening the menu from another thread (the game's Settings screen)
 #include "lbp3_png.h"
 #include "lbp3_record.h"
 #include "lbp3_runtime.h"
@@ -367,10 +368,17 @@ std::atomic<int> wanted_page{-1};
 std::chrono::steady_clock::time_point last_present{};
 float frame_ms_avg = 0.0f, last_present_ms = 0.0f;
 
-void SetOpen(bool value) {
+// imgui_mutex held (it touches ImGui's IO). `why`: who opened it, for the log (M-R13: "Menu: opened (game menu)").
+void SetOpen(bool value, const char* why = nullptr) {
     if (menu_open.exchange(value) == value) {
         return;
     }
+    if (value) {
+        std::printf("Menu: opened (%s)\n", why ? why : "key");
+    } else {
+        std::printf("Menu: closed\n");
+    }
+    std::fflush(stdout);
     ImGui::GetIO().MouseDrawCursor = value;
     if (value && wanted_page < 0) {
         wanted_page = std::clamp(BbSettings::Get().menu_tab.load(), 0, 9); // lbp3 (merge M-R6): the last page
@@ -3444,6 +3452,8 @@ void Init(const Vulkan::Instance& instance, vk::Format format, u32 image_count) 
     }
     initialized = true;
     std::printf("Overlay: menu ready (%s)\n", MenuOpeners().c_str());
+    // M-R13: requests from other threads are taken from here on; the Settings screen's text names the openers.
+    BbMenuRequest::SetReady(MenuKey() == SDLK_UNKNOWN && MenuPadCombo() == MenuPad::Off ? "" : MenuOpeners());
 }
 
 void UpdateTextInput(SDL_Window* window) {
@@ -3480,7 +3490,7 @@ bool HandleEvent(const SDL_Event& event) {
         const bool down = event.type == SDL_EVENT_KEY_DOWN;
         const bool menu_key = MenuKey() != SDLK_UNKNOWN && event.key.key == MenuKey();
         if (down && !event.key.repeat && (menu_key || (is_open && event.key.key == SDLK_ESCAPE))) {
-            SetOpen(menu_key ? !is_open : false);
+            SetOpen(menu_key ? !is_open : false, "keyboard");
             return true;
         }
         if (!is_open) {
@@ -3510,7 +3520,7 @@ bool HandleEvent(const SDL_Event& event) {
         const MenuPad pad = MenuPadCombo();
         if (down && ((pad == MenuPad::L3R3 && l3_down && r3_down) ||
                      (pad == MenuPad::BackStart && back_down && start_down))) {
-            SetOpen(!is_open);
+            SetOpen(!is_open, "controller");
             return true;
         }
         if (!is_open) {
@@ -3572,7 +3582,8 @@ bool ReadoutsOn() {
 }
 
 bool Visible() {
-    return initialized && (menu_open || text_entry_active || BbInvite::BoxShown() || WarningActive() ||
+    return initialized && (menu_open || BbMenuRequest::Waiting() || text_entry_active || BbInvite::BoxShown() ||
+                           WarningActive() ||
                            ReadoutsOn() || trophy_pending || Lbp3Record::Active() || choice_active ||
                            BbBugReport::ToastActive());
 }
@@ -3635,10 +3646,8 @@ bool CapturesInput() {
 }
 
 void SetMenuOpen(int open) {
-    if (!initialized) {
-        return;
-    }
-    SetOpen(open < 0 ? !menu_open.load() : open != 0);
+    // M-R13: the present thread opens it on its next frame, under imgui_mutex (SetOpen touches ImGui's IO).
+    BbMenuRequest::Request(open, "menu file");
 }
 
 bool ShowTab(const std::string& name) {
@@ -3759,6 +3768,11 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
         base_scale = scale;
     }
 
+    // M-R13: a request from another thread (the game's Settings screen, the menu file) opens or closes the menu here.
+    const char* asked_by = nullptr;
+    if (const int wanted = BbMenuRequest::Take(menu_open, &asked_by); wanted != BbMenuRequest::None) {
+        SetOpen(wanted == 1, asked_by);
+    }
     UpdateStyle();              // lbp3 (merge M-R8): the menu's look
     UpdateTrophyListTextures(); // lbp3 (merge M-R7)
     UpdateChoiceTextures();     // lbp3 (merge M-R8)

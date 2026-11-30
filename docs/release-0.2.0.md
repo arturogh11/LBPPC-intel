@@ -24,7 +24,9 @@ you turn them on.
 
 ### The in-game menu
 
-Open it with **Insert** on the keyboard, or **L3 + R3** on a controller. New pages:
+Open it with **Insert** on the keyboard, or **L3 + R3** on a controller, or from the game's own pause menu: **Settings**,
+then **PC settings** in the PC section at the bottom (Circle or Esc brings you back to the game's Settings screen).
+New pages:
 
 - **Frame rate:** 30 (the original game, the default), 60, 120, match your display, or no limit. See "Higher frame
   rates" below.

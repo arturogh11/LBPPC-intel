@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""A PC section in LBP3's own Settings screen (CUSA00473 1.28), drawn by the game itself.
+"""A PC settings button in LBP3's own Settings screen (CUSA00473 1.28), drawn by the game itself.
 
 The Settings screen is a script, ModalOverlayStateSettings (patch_001.farc). Each of its sections
 (Display, Audio...) is a function that draws a heading (DoSectionHeading: the title comes from
 LAMS.Translate, the section opens and closes like the game's own) and then one line per option.
 Here the Display section's function gets a PC section in front of it, built from the calls the
-Display section makes for its own lines: buttons (Gooey.DoSpaceButtonNamed) for the settings with
-more than two values, then one frame of check boxes (Gooey.DoCheckBoxLine) for the on/off ones.
+Display section makes for its own lines: one button (Gooey.DoSpaceButtonNamed), "PC settings",
+which opens LBPPC's own in-game menu.
+
+M-R13 (settings overlay design, step 3): PR #31's fourteen lines (three buttons, eleven check boxes)
+became this one button; every PC setting now lives in the in-game menu, described there. Two shapes:
+SHAPE_HEADING (1, the default): the "PC" heading with the button inside it, as PR #31's section ran;
+SHAPE_BUTTON (2, LBPPC_GAME_SETTINGS=2, to be tried in a launch): the button alone, no heading.
 
 Every text and every press goes through LAMS.Translate with keys of LBPPC's own, which the runtime
 answers (probe.c, quit_menu_translate, and bbgpu_settings_menu_text in the graphics layer):
-TITLE is the section's name, LABEL + n line n's text, ACTION + n a press of line n (the setting
-changes and is saved; the screen redraws), DESCRIPTION + n the text the description pane shows for
-line n (DESCRIPTION + LINE_COUNT for the heading). A check box's state comes from
-Profile.IsSectionHeadingToggled, asked for CHECKED + n, which the runtime answers too (probe.c,
-pc_settings_checked_install). The lines are listed in gpu/shim/bbport_game_menu.cpp; LINES here
-must match it, line for line.
+TITLE is the section's name, LABEL + n line n's text, ACTION + n a press of line n (the runtime asks
+the menu to open; the screen redraws), DESCRIPTION + n the text the description pane shows for
+line n (DESCRIPTION + LINE_COUNT for the heading). The lines are listed in
+gpu/shim/bbport_game_menu.cpp; LINES here must match it, line for line.
 
 The description pane: a line under the cursor sets the screen's InfoPane to PANE + n, as the game's
 own lines set theirs. HasSettingsDescription and DoSettingsDescription (which pick the pane's text
@@ -37,12 +40,11 @@ SCRIPT_PATH = b'gamedata/scripts/modaloverlaystatesettings.ff'
 FUNCTION = 'DoDisplaySettings__Q5Gooeyi'
 HAS_DESCRIPTION = 'HasSettingsDescription__'
 DESCRIBE = 'DoSettingsDescription__Q5Gooeyb'
-# The runtime's keys: 'LBPS', 'LBL' + n, 'LBA' + n, 'LBD' + n, 'LBC' + n.
-TITLE, LABEL, ACTION, DESCRIPTION, CHECKED = 0x4C425053, 0x4C424C00, 0x4C424100, 0x4C424400, 0x4C424300
-# Line n's kind, in order: 'button' (a value that steps on each press) or 'check' (on/off). The buttons
-# come first, the check boxes after them in one frame (as the Display section has its own).
-# merge M-R12: frame generation, its multiplier, the frame rate; 11 check boxes (bbport_game_menu.cpp).
-LINES = ['button'] * 3 + ['check'] * 11
+# The runtime's keys: 'LBPS', 'LBL' + n, 'LBA' + n, 'LBD' + n.
+TITLE, LABEL, ACTION, DESCRIPTION = 0x4C425053, 0x4C424C00, 0x4C424100, 0x4C424400
+# Line n's kind, in order. M-R13: one button, PC settings (bbport_game_menu.cpp).
+LINES = ['button']
+SHAPE_HEADING, SHAPE_BUTTON = 1, 2  # the "PC" heading with the button in it; the button alone
 PANE = 1000  # InfoPane values of the lines (PANE + n) and the heading (PANE + len(LINES)): the game's end at 60
 FIRST_ID = 4000  # Gooey node IDs of the heading and the lines: unused by the game's own Settings screen
 
@@ -119,20 +121,22 @@ class Code:
         return self.code
 
 
-def pc_section(calls, set_pane):
-    """The PC section's code: a heading, the lines, the section's end. Registers as the Display section
-    uses them. set_pane: the Display section's own `InfoPane = r148`. Falls through to what follows."""
-    need = ['ModalOverlayStateSettings.DoSectionHeading__Q5GooeyiiQ35ModalOverlayStateSettings.EInfoPanei',
-            'Gooey.StartFrame__', 'Gooey.SetFrameSizing__ff', 'Gooey.SetFrameLayout__ii', 'LAMS.Translate__i',
-            'Gooey.DoSpaceButtonNamed__iQ6StringQ21Gooey.EGooeyTextStyleQ23Gooey.EGooeyButtonStateif',
-            'Gooey.EndFrame__', 'ModalOverlayStateSettings.SetNeedsUpdate__', 'ModalOverlayStateSettings.DoSectionEnd__Q5Gooey',
-            'Gooey.SetFrameBorders__ff', 'Gooey.SetFrameHighlightStyle__i', 'Profile.IsSectionHeadingToggled__i',
-            'Gooey.DoCheckBoxLine__iQ6StringQ21Gooey.EGooeyTextStylefbi']
-    missing = [n for n in need if n not in calls]
+NEED = ['ModalOverlayStateSettings.DoSectionHeading__Q5GooeyiiQ35ModalOverlayStateSettings.EInfoPanei',
+        'Gooey.StartFrame__', 'Gooey.SetFrameSizing__ff', 'Gooey.SetFrameLayout__ii', 'LAMS.Translate__i',
+        'Gooey.DoSpaceButtonNamed__iQ6StringQ21Gooey.EGooeyTextStyleQ23Gooey.EGooeyButtonStateif',
+        'Gooey.EndFrame__', 'ModalOverlayStateSettings.SetNeedsUpdate__', 'ModalOverlayStateSettings.DoSectionEnd__Q5Gooey']
+
+
+def pc_section(calls, set_pane, shape=SHAPE_HEADING):
+    """The PC section's code: a heading, the button, the section's end (SHAPE_BUTTON: the button alone).
+    Registers as the Display section uses them. set_pane: the Display section's own `InfoPane = r148`.
+    Falls through to what follows."""
+    missing = [n for n in NEED if n not in calls]
     if missing:
         raise ValueError(f'calls not found: {", ".join(missing)}')
-    (heading, start, sizing, layout, translate, button, end_frame, update, section_end, borders, highlight,
-     toggled, check_box) = (calls[n] for n in need)
+    if shape not in (SHAPE_HEADING, SHAPE_BUTTON):
+        raise ValueError(f'no shape {shape}')
+    heading, start, sizing, layout, translate, button, end_frame, update, section_end = (calls[n] for n in NEED)
     c = Code()
 
     def pressed_and_hovered(n, result):
@@ -147,15 +151,14 @@ def pc_section(calls, set_pane):
         c.emit(lci(148, PANE + n), set_pane)
         c.label(f'line_end{n}')
 
-    # Heading: DoSectionHeading(this, gooey, id, TITLE, its pane, r8); closed: to the end.
-    c.emit(lci(32, FIRST_ID), lci(36, TITLE), lci(40, PANE + len(LINES)),
-           arg(0, 0, T_OBJECT), arg(4, 4, T_OBJECT), arg(8, 32, T_INT), arg(12, 36, T_INT), arg(16, 40, T_INT),
-           arg(20, 8, T_INT), with_dest(heading, 244))
-    c.jump(BEZ, 244, 'end')
-    buttons = [n for n, kind in enumerate(LINES) if kind == 'button']
-    checks = [n for n, kind in enumerate(LINES) if kind == 'check']
-    assert buttons + checks == list(range(len(LINES))), 'buttons first, then the check boxes'
-    for n in buttons:
+    if shape == SHAPE_HEADING:
+        # Heading: DoSectionHeading(this, gooey, id, TITLE, its pane, r8); closed: to the end.
+        c.emit(lci(32, FIRST_ID), lci(36, TITLE), lci(40, PANE + len(LINES)),
+               arg(0, 0, T_OBJECT), arg(4, 4, T_OBJECT), arg(8, 32, T_INT), arg(12, 36, T_INT), arg(16, 40, T_INT),
+               arg(20, 8, T_INT), with_dest(heading, 244))
+        c.jump(BEZ, 244, 'end')
+    assert all(kind == 'button' for kind in LINES), 'buttons only (M-R13)'
+    for n in range(len(LINES)):
         # A frame as the Display section's buttons have (StartFrame false: not drawn now, skip it).
         c.emit(arg(0, 4, T_OBJECT), with_dest(start, 246))
         c.jump(BEZ, 246, f'next{n}')
@@ -169,25 +172,9 @@ def pc_section(calls, set_pane):
         pressed_and_hovered(n, 108)
         c.emit(arg(0, 4, T_OBJECT), end_frame)
         c.label(f'next{n}')
-    if checks:
-        # The check boxes' frame, as the Display section's (sizing -1, 0; borders 32, 0; highlight style 16).
-        c.emit(arg(0, 4, T_OBJECT), with_dest(start, 253))
-        c.jump(BEZ, 253, 'checks_end')
-        c.emit(lcf(76, -1.0), lcf(80, 0.0), arg(0, 4, T_OBJECT), arg(4, 76, T_FLOAT), arg(8, 80, T_FLOAT), sizing,
-               lcf(52, 32.0), arg(0, 4, T_OBJECT), arg(4, 52, T_FLOAT), arg(8, 80, T_FLOAT), borders,
-               lci(200, 16), arg(0, 4, T_OBJECT), arg(4, 200, T_INT), highlight)
-        for n in checks:
-            # DoCheckBoxLine(gooey, id, Translate(LABEL + n), style 4, 64f, IsSectionHeadingToggled(CHECKED + n), r8).
-            c.emit(lci(88, LABEL + n), arg(0, 88, T_INT), with_dest(translate, 92),
-                   lci(124, CHECKED + n), arg(0, 124, T_INT), with_dest(toggled, 249),
-                   lci(96, FIRST_ID + 1 + n), lci(100, 4), lcf(236, 64.0),
-                   arg(0, 4, T_OBJECT), arg(4, 96, T_INT), arg(8, 92, T_OBJECT), arg(12, 100, T_INT),
-                   arg(16, 236, T_FLOAT), arg(20, 249, T_BOOL), arg(24, 8, T_INT), with_dest(check_box, 108))
-            pressed_and_hovered(n, 108)
-        c.emit(arg(0, 4, T_OBJECT), end_frame)
-        c.label('checks_end')
-    c.label('end')
-    c.emit(arg(0, 0, T_OBJECT), arg(4, 4, T_OBJECT), with_dest(section_end, -1))
+    if shape == SHAPE_HEADING:
+        c.label('end')
+        c.emit(arg(0, 0, T_OBJECT), arg(4, 4, T_OBJECT), with_dest(section_end, -1))
     return c.done()
 
 
@@ -233,8 +220,9 @@ def relocate(s, function, prologue):
     return function['ranges_at'], (new_begin, len(prologue) + count), (new_line_begin, len(prologue) + count)
 
 
-def edit(body, uleb, code_of_full):
-    """The Settings script with the PC section, or None when it isn't the script this was made for.
+def edit(body, uleb, code_of_full, shape=SHAPE_HEADING):
+    """The Settings script with the PC section (shape: SHAPE_HEADING or SHAPE_BUTTON), or None when it isn't
+    the script this was made for.
     code_of_full(body) -> dict: code, code range, line numbers (range, values), function names and
     each function's ranges and their position in body, function reference names."""
     s = code_of_full(body)
@@ -249,7 +237,7 @@ def edit(body, uleb, code_of_full):
             op(display[82]) != SET_OBJ_MEMBER or (display[82] >> 16) & 0xffff != 148:
         return None
     calls = calls_by_name(s['code'], 0, len(s['code']), s['call_names'])
-    section = pc_section(calls, display[82])
+    section = pc_section(calls, display[82], shape)
     has = has_description(code_of(HAS_DESCRIPTION))
     text = describe(code_of(DESCRIBE), calls)
     if has is None or text is None:

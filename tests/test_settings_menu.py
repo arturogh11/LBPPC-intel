@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""scripts/settings_menu.py and its half of scripts/quit_menu.py (merge M-R12, PR #31): the PC section added to
-LBP3's Settings script, on a synthetic script built here in the same layout (no game data). Checks the section's
-code (its lines, keys and branches), the two description functions' tests, that the original code is kept and each
-changed function points at its new copy, the shape checks that refuse another script, the line list against
-gpu/shim/bbport_game_menu.cpp, and the .farc / map edit that applies the two script edits each on its own."""
+"""scripts/settings_menu.py and its half of scripts/quit_menu.py (merge M-R12, PR #31; M-R13: one PC settings
+button): the PC section added to LBP3's Settings script, on a synthetic script built here in the same layout (no game
+data). Checks the section's code (the one button, its keys and branches) in both shapes (under the "PC" heading, and
+alone), the two description functions' tests, that the original code is kept and each changed function points at its
+new copy, the shape checks that refuse another script, the line list against gpu/shim/bbport_game_menu.cpp, the
+LBPPC_GAME_SETTINGS switch (0 leaves the script alone) and the .farc / map edit that applies the two script edits each
+on its own."""
 import hashlib
-import re
 import struct
 import sys
 import tempfile
@@ -22,9 +23,8 @@ uleb = quit_menu.uleb
 NEED = ['ModalOverlayStateSettings.DoSectionHeading__Q5GooeyiiQ35ModalOverlayStateSettings.EInfoPanei',
         'Gooey.StartFrame__', 'Gooey.SetFrameSizing__ff', 'Gooey.SetFrameLayout__ii', 'LAMS.Translate__i',
         'Gooey.DoSpaceButtonNamed__iQ6StringQ21Gooey.EGooeyTextStyleQ23Gooey.EGooeyButtonStateif',
-        'Gooey.EndFrame__', 'ModalOverlayStateSettings.SetNeedsUpdate__', 'ModalOverlayStateSettings.DoSectionEnd__Q5Gooey',
-        'Gooey.SetFrameBorders__ff', 'Gooey.SetFrameHighlightStyle__i', 'Profile.IsSectionHeadingToggled__i',
-        'Gooey.DoCheckBoxLine__iQ6StringQ21Gooey.EGooeyTextStylefbi']
+        'Gooey.EndFrame__', 'ModalOverlayStateSettings.SetNeedsUpdate__', 'ModalOverlayStateSettings.DoSectionEnd__Q5Gooey']
+CHECK_BOX = 'Gooey.DoCheckBoxLine__iQ6StringQ21Gooey.EGooeyTextStylefbi'  # PR #31's check boxes: no longer used
 GET, SET, LCb, LCi, EQi = sm.GET_OBJ_MEMBER, sm.SET_OBJ_MEMBER, sm.LCb, sm.LCi, sm.EQi
 NOP = sm.lci(500, 7)  # filler: a constant load into a register nothing reads
 RET_TYPE = 3 << 48     # a return-type field above the function index, kept by with_dest
@@ -62,7 +62,7 @@ def describe_code():
     return c
 
 
-def script(display=None, has=None, describe=None, need=NEED, filler=0):
+def script(display=None, has=None, describe=None, need=NEED + [CHECK_BOX], filler=0):
     """A synthetic script body in the layout quit_menu.script_of reads, and the code of its functions."""
     names, types, refs = [], [], []
 
@@ -115,70 +115,87 @@ def section_calls(code, call_names):
 
 
 class SettingsMenuTest(unittest.TestCase):
-    def edited(self, **kw):
+    def edited(self, shape=sm.SHAPE_HEADING, **kw):
         body, code = script(**kw)
-        out = sm.edit(body, uleb, quit_menu.script_of)
+        out = sm.edit(body, uleb, quit_menu.script_of, shape)
         self.assertIsNotNone(out)
         return body, code, out, quit_menu.script_of(body), quit_menu.script_of(out)
 
     def test_the_section_is_added_and_the_original_code_kept(self):
-        body, code, out, before, after = self.edited()
-        self.assertTrue(out.endswith(b'TAIL'))
-        self.assertEqual(after['code'][:len(code)], code)  # nothing before moves
-        self.assertEqual(len(after['lines']), len(after['code']))
-        old = {f['name']: f for f in before['functions']}
-        for f in after['functions']:
-            begin, count = f['ranges'][1]
-            o_begin, o_count = old[f['name']]['ranges'][1]
-            if f['name'] in (sm.FUNCTION, sm.HAS_DESCRIPTION, sm.DESCRIBE):
-                self.assertGreaterEqual(begin, len(code))
-                self.assertEqual(f['ranges'][2][1], count)  # one line number per instruction
-                # the copy of its own code ends the new code
-                self.assertEqual(after['code'][begin + count - o_count:begin + count], code[o_begin:o_begin + o_count])
-            else:
-                self.assertEqual((begin, count), (o_begin, o_count))
+        for shape in (sm.SHAPE_HEADING, sm.SHAPE_BUTTON):
+            body, code, out, before, after = self.edited(shape)
+            self.assertTrue(out.endswith(b'TAIL'))
+            self.assertEqual(after['code'][:len(code)], code)  # nothing before moves
+            self.assertEqual(len(after['lines']), len(after['code']))
+            old = {f['name']: f for f in before['functions']}
+            for f in after['functions']:
+                begin, count = f['ranges'][1]
+                o_begin, o_count = old[f['name']]['ranges'][1]
+                if f['name'] in (sm.FUNCTION, sm.HAS_DESCRIPTION, sm.DESCRIBE):
+                    self.assertGreaterEqual(begin, len(code))
+                    self.assertEqual(f['ranges'][2][1], count)  # one line number per instruction
+                    # the copy of its own code ends the new code
+                    self.assertEqual(after['code'][begin + count - o_count:begin + count],
+                                     code[o_begin:o_begin + o_count])
+                else:
+                    self.assertEqual((begin, count), (o_begin, o_count))
 
-    def section(self):
-        _, code, _, before, after = self.edited()
+    def section(self, shape=sm.SHAPE_HEADING):
+        _, code, _, before, after = self.edited(shape)
         f = {x['name']: x for x in after['functions']}[sm.FUNCTION]
         begin, count = f['ranges'][1]
         section = after['code'][begin:begin + count - 276]
         return section, after['code'][begin + count - 276:begin + count], before['call_names']
 
-    def test_lines_keys_and_calls(self):
-        section, display, call_names = self.section()
+    def check_button(self, section, display, call_names):
         self.assertEqual(display, display_code())
         calls = section_calls(section, call_names)
-        buttons = sm.LINES.count('button')
-        checks = sm.LINES.count('check')
-        self.assertEqual((buttons, checks), (3, 11))
-        self.assertEqual(calls.count(NEED[5]), buttons)          # DoSpaceButtonNamed
-        self.assertEqual(calls.count(NEED[12]), checks)          # DoCheckBoxLine
-        self.assertEqual(calls.count(NEED[11]), checks)          # IsSectionHeadingToggled
-        self.assertEqual(calls[0], NEED[0])                      # the heading first
-        self.assertEqual(calls[-1], NEED[8])                     # DoSectionEnd last, then the Display section
+        self.assertEqual(sm.LINES, ['button'])                    # M-R13: one button, PC settings
+        self.assertEqual(calls.count(NEED[5]), 1)                 # DoSpaceButtonNamed
+        self.assertNotIn(CHECK_BOX, calls)                        # PR #31's check boxes are gone
+        self.assertNotIn('Profile.IsSectionHeadingToggled__i', calls)
         consts = [(c >> 32) & 0xffffffff for c in section if sm.op(c) == LCi]
-        for n, kind in enumerate(sm.LINES):
-            self.assertIn(sm.LABEL + n, consts)
-            self.assertIn(sm.ACTION + n, consts)
-            self.assertIn(sm.PANE + n, consts)
-            self.assertEqual(sm.CHECKED + n in consts, kind == 'check')
-            self.assertIn(sm.FIRST_ID + 1 + n, consts)
-        self.assertIn(sm.TITLE, consts)
-        self.assertIn(sm.PANE + len(sm.LINES), consts)
-        self.assertLess(sm.FIRST_ID + len(sm.LINES), 0x10000)
+        self.assertIn(sm.LABEL, consts)
+        self.assertIn(sm.ACTION, consts)
+        self.assertIn(sm.PANE, consts)
+        self.assertIn(sm.FIRST_ID + 1, consts)
+        self.assertFalse(any(0x4C424300 <= k < 0x4C424300 + 16 for k in consts))  # no 'LBC' key is asked
         # calls keep their function reference and return type; only the result register changes
         for c in section:
             if sm.op(c) == sm.CALL:
                 self.assertEqual(c >> 48, 3)
-        # every branch stays inside the section or lands on its end (the DoSectionEnd call's arguments)
+        # the description pane: the button under the cursor sets InfoPane with the Display section's own instruction
+        self.assertEqual(sum(1 for c in section if c == display_code()[82]), 1)
+        return calls, consts
+
+    def branches_land_inside(self, section, end):
         for at, c in enumerate(section):
             if sm.op(c) in (sm.B, sm.BEZ):
                 target = at + struct.unpack('<i', struct.pack('<I', (c >> 32) & 0xffffffff))[0]
                 self.assertGreater(target, at)
-                self.assertLess(target, len(section))
-        # the description pane: each line under the cursor sets InfoPane with the Display section's own instruction
-        self.assertEqual(sum(1 for c in section if c == display_code()[82]), len(sm.LINES))
+                self.assertLessEqual(target, end)
+
+    def test_button_under_its_heading(self):
+        section, display, call_names = self.section(sm.SHAPE_HEADING)
+        calls, consts = self.check_button(section, display, call_names)
+        self.assertEqual(calls[0], NEED[0])                       # the heading first
+        self.assertEqual(calls[-1], NEED[8])                      # DoSectionEnd last, then the Display section
+        self.assertIn(sm.TITLE, consts)
+        self.assertIn(sm.PANE + len(sm.LINES), consts)
+        # every branch stays inside the section or lands on its end (the DoSectionEnd call's arguments)
+        self.branches_land_inside(section, len(section) - 1)
+
+    def test_button_alone(self):
+        section, display, call_names = self.section(sm.SHAPE_BUTTON)
+        calls, consts = self.check_button(section, display, call_names)
+        self.assertNotIn(NEED[0], calls)                          # no heading
+        self.assertNotIn(NEED[8], calls)                          # and no section end
+        self.assertEqual(calls[0], NEED[1])                       # the button's frame first
+        self.assertNotIn(sm.TITLE, consts)
+        # a branch may land on the section's end: the Display section's first instruction
+        self.branches_land_inside(section, len(section))
+        with self.assertRaises(ValueError):
+            sm.edit(script()[0], uleb, quit_menu.script_of, 3)
 
     def test_description_functions(self):
         _, code, _, before, after = self.edited()
@@ -213,17 +230,20 @@ class SettingsMenuTest(unittest.TestCase):
         self.assertIsNone(sm.edit(body, uleb, quit_menu.script_of))
         self.assertIsInstance(quit_menu.settings_edit(script(display=display_code()[:-1])[0]), str)
         self.assertIsInstance(quit_menu.settings_edit(script()[0]), bytes)
+        self.assertIsInstance(quit_menu.settings_edit(script()[0], 2), bytes)
 
     def test_lines_match_the_runtime(self):
         cpp = (ROOT / 'gpu/shim/bbport_game_menu.cpp').read_text(encoding='utf-8')
-        table = cpp[cpp.index('const Line lines[] = {'):cpp.index('};', cpp.index('const Line lines[] = {'))]
-        kinds = ['check' if '&Values::' in entry else 'button'
-                 for entry in re.findall(r'\{"[^"]+",.*?(?:nullptr|&Values::\w+)\}', table, re.S)]
-        self.assertEqual(kinds, sm.LINES)
-        for name, value in (('Title', sm.TITLE), ('Label', sm.LABEL), ('Action', sm.ACTION),
-                            ('Description', sm.DESCRIPTION), ('Checked', sm.CHECKED)):
-            self.assertRegex(cpp, rf'constexpr int32_t {name} = 0x{value:08X};')
+        self.assertIn(f'constexpr int Lines = {len(sm.LINES)};', cpp)
         self.assertIn(f'static_assert(Lines == {len(sm.LINES)}', cpp)
+        self.assertIn('constexpr const char* ButtonLabel = "PC settings";', cpp)
+        for name, value in (('Title', sm.TITLE), ('Label', sm.LABEL), ('Action', sm.ACTION),
+                            ('Description', sm.DESCRIPTION)):
+            self.assertRegex(cpp, rf'constexpr int32_t {name} = 0x{value:08X};')
+        self.assertNotIn('Checked', cpp)  # PR #31's check-box key is gone with its hook (probe.c)
+        probe = (ROOT / 'src/probe.c').read_text(encoding='utf-8')
+        self.assertNotIn('pc_settings_checked', probe)
+        self.assertNotIn('0x82304b', probe)
 
 
 def resource(body):
@@ -330,6 +350,11 @@ class ScriptEditsTest(unittest.TestCase):
         game, files = self.game()
         farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), settings=False)
         self.assertEqual((farc_edit, patches), (None, []))  # the synthetic pause menu is not the 1.28 one
+        farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), settings=0)
+        self.assertEqual((farc_edit, patches), (None, []))  # LBPPC_GAME_SETTINGS=0: the Settings script untouched
+        # 2: the button without its heading
+        farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), settings=2)
+        self.check(game, files, farc_edit, patches, [sm.edit(script()[0], uleb, quit_menu.script_of, sm.SHAPE_BUTTON)])
 
 
 if __name__ == '__main__':

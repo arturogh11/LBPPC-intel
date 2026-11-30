@@ -417,8 +417,10 @@ def prepare(game, out):
         voices = []
         print(f'Voices: map hashes left as they are ({type(error).__name__}: {error})')
     # merge M-R12: LBPPC_GAME_SETTINGS=0 leaves the Settings screen as the game has it (no PC section).
+    # M-R13: 2 adds the PC settings button without its "PC" heading (settings_menu.SHAPE_BUTTON).
     import os
-    settings = os.environ.get('LBPPC_GAME_SETTINGS', '1') != '0'
+    switch = os.environ.get('LBPPC_GAME_SETTINGS', '1').strip()
+    settings = 0 if switch == '0' else 2 if switch == '2' else 1
     if not settings:
         print('PC settings: not added (LBPPC_GAME_SETTINGS=0)')
     try:
@@ -515,23 +517,25 @@ def quit_edit(body):
     return body[:start] + uleb(len(code)) + b''.join(uleb(c) for c in code) + body[end:]
 
 
-def settings_edit(body):
-    """The PC section in the Settings screen (settings_menu.py), or a str why not."""
+def settings_edit(body, shape=1):
+    """The PC settings button in the Settings screen (settings_menu.py; shape 1 with its heading, 2 without),
+    or a str why not."""
     import settings_menu
-    new = settings_menu.edit(body, uleb, script_of)
+    new = settings_menu.edit(body, uleb, script_of, shape)
     return new if new else f'{settings_menu.FUNCTION} is not the one this was made for'
 
 
-def script_edits(game, guid_map, settings=True):
-    """Quit Game in the pause menu and the PC section in Settings (settings=False: Quit Game only): each script
-    changed on its own (one that doesn't apply, or fails, leaves the other). Returns the patch_001.farc edit (its
-    data with the new scripts and a table that has them) and the map patches (each script's size and hash), or
-    (None, [])."""
+def script_edits(game, guid_map, settings=1):
+    """Quit Game in the pause menu and the PC settings button in Settings (settings: 0 / False Quit Game only,
+    1 / True the button under its heading, 2 the button alone): each script changed on its own (one that doesn't
+    apply, or fails, leaves the other). Returns the patch_001.farc edit (its data with the new scripts and a table
+    that has them) and the map patches (each script's size and hash), or (None, [])."""
     farc_size, table_start, entries = farc_table(game / FARC)
     edits = []  # (where the map lists the script's size and hash, the new resource)
     jobs = [('Quit Game', SCRIPT_PATH, SCRIPT_SHA1, quit_edit)]
     if settings:
-        jobs.append(('PC settings', SETTINGS_PATH, None, settings_edit))
+        shape = 2 if settings == 2 else 1
+        jobs.append(('PC settings', SETTINGS_PATH, None, lambda body: settings_edit(body, shape)))
     for name, path, sha1, change in jobs:
         try:
             loaded = load_script(game, guid_map, entries, path, sha1)
@@ -544,7 +548,8 @@ def script_edits(game, guid_map, settings=True):
         fields, resource, _ = loaded
         new = repack(resource, body)
         edits.append((fields, new))
-        where = 'the pause menu' if path == SCRIPT_PATH else 'the Settings screen'
+        where = 'the pause menu' if path == SCRIPT_PATH else \
+            'the Settings screen' + (' (button without heading)' if settings == 2 else '')
         print(f'{name}: added to {where} (script {hashlib.sha1(new).hexdigest()[:12]}, {len(new):,} bytes)')
     if not edits:
         return None, []

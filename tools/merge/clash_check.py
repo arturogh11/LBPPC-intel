@@ -58,7 +58,7 @@ OURS_RUNTIME = [
     # anim_step_install (0xe7d3cc, 0x3e19d2, 0x3e2a8f) was removed with LBPPC_SIM_DIVIDE in merge step X1.
     (0xb2aa, 5, 'sim_divide_install: world update call', 'LBPPC_SIM_DIVIDE'),
     (0x839ac3, 5, 'quit_menu_install: menu text lookup call', 'always'),
-    (0x82304b, 5, 'pc_settings_checked_install: section heading lookup call (PR #31)', 'always'),
+    # pc_settings_checked_install (0x82304b, PR #31's check boxes) was removed in M-R13: one PC settings button now.
     (0x822bcb, 5, 'lbp2_log_install: HasLBP2 call', 'always'),
     (0x3add96, 5, 'net_log_install: message check call', 'online + LBPPC_POS_LOG=1'),
     (0x3addec, 5, 'net_log_install: message header call', 'online + LBPPC_POS_LOG=1'),

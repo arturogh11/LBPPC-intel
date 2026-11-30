@@ -1238,3 +1238,33 @@ frame-rate save bug above is not his, but his section showed it. For Ethan: labe
   ignored beta.env lines that look like a key (before: the value was printed, then only caught if scrubbed).
 - Tests: tests/test_trophy_key.py (synthetic TRP and key; in CI), tests/test_bug_report.cpp (keys.json beside
   lbppc.ini stays out). 11 new launcher texts, English only for now.
+
+## Settings overlay (M-R13)
+
+Worker M-R13, branch `merge-lbp3pc-b4` (shared worktree), built in its own `out/gpu-overlay`. Design:
+docs/merge/SETTINGS-OVERLAY-DESIGN.md; Ethan's decisions (team agreed): Emre's 14 lines removed for one "PC settings"
+button; look-0 players moved to the new look once; the Look list trimmed to three; seven pages for every look; steps
+2-3 first (beta1 rebuild can be cut there), the rest as beta2 work in separate commits. Step 1 (launcher C1) is
+another worker's. No game launched for steps 2-3; no picture viewed.
+
+### Steps 2-3 (beta1 cut): the PC settings button and the open request
+- `gpu/shim/bbport_menu_request.h/.cpp` (new, no ImGui): `Request(open, source)` from any thread (1 open, 0 close,
+  -1 toggle; last one wins, two toggles cancel), `Take(open_now)` on the present thread, dropped (logged once) before
+  the overlay's Init calls `SetReady(openers)`. `Openers()`: the overlay's names once ready, else from
+  BB_MENU_KEY / BB_MENU_PAD (empty when only the launcher opens it).
+- Overlay: `Render` takes the request under `imgui_mutex` before NewFrame and calls `SetOpen`; `Visible()` counts a
+  waiting request; `SetMenuOpen` (menu file, window thread) now requests instead of calling `SetOpen` without the
+  lock (the small race the design names). Log lines "Menu: opened (game menu | keyboard | controller | menu file)" and
+  "Menu: closed".
+- `bbport_game_menu.cpp`: one line, "PC settings"; description "Frame rate, frame generation, the window,
+  controllers, the performance counter and more. Opens LBPPC's own menu; it also opens at any time with <openers>."
+  (the clause is left out when no key opens it); press = `Request(1, "game menu")` (open, never toggle). Logs
+  "PC settings (game menu): button shown" (once), "... pressed, menu asked to open", "cursor on ...".
+- `settings_menu.py`: `LINES = ['button']`, the check-box frame and CHECKED gone; two shapes: 1 (default) the "PC"
+  heading with the button inside (the shape M-R12 ran), 2 the button alone (`LBPPC_GAME_SETTINGS=2`, untried: needs
+  the launch). `quit_menu.py` reads the switch (0 off, 2 alone, else 1). `probe.c`: `pc_settings_checked_install`
+  (`0x82304b`) and its call removed; `bbgpu.h` loses `bbgpu_settings_menu_checked`; clash_check.py and CLASH.md
+  updated.
+- Tests: game-menu-test rewritten (request rules, label, description with and without openers, press asks once,
+  old keys not ours); test_settings_menu.py 9 tests (both shapes, no check box / LBC key, shape 3 refused, switch 0
+  and 2 through script_edits, runtime and probe.c match).
