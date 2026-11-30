@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <functional>
+#include <vector>
 #include <fmt/format.h>
 #include "common/elf_info.h"
 #include "common/logging/log.h"
@@ -12,6 +14,7 @@
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"
 #include "core/libraries/np/np_error.h"
+#include "core/libraries/np/np_guest.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_manager.h"
 #include "core/libraries/np/np_matching2/np_matching2_internal.h"
@@ -684,7 +687,15 @@ void NpHandler::TellOverdueSignedOut() {
     }
 }
 
+// lbppc (0.2.0-beta1): a local player 2-4 plays as a guest of player 1 (np_guest.h): its host's user id, else 0.
+static s32 GuestHost(s32 user_id) {
+    const User* u = UserManagement.GetUserByID(user_id);
+    return u ? u->guest_of : 0;
+}
+
 bool NpHandler::IsPsnSignedIn(s32 user_id) const {
+    if (const s32 host = GuestHost(user_id))
+        return IsPsnSignedIn(host); // signed in while player 1 is
     if (LocalMode())
         return user_id > 0;
     std::lock_guard lock(m_mutex_clients);
@@ -703,6 +714,10 @@ bool NpHandler::IsAnySignedIn() const {
 }
 
 OrbisNpId NpHandler::GetNpId(s32 user_id) const {
+    if (const s32 host = GuestHost(user_id)) {
+        const OrbisNpId host_id = GetNpId(host);
+        return host_id.handle.data[0] ? Guest::NpId(host_id, user_id) : OrbisNpId{};
+    }
     if (LocalMode())
         return LocalNpId();
     std::lock_guard lock(m_mutex_clients);
@@ -715,12 +730,16 @@ OrbisNpOnlineId NpHandler::GetOnlineId(s32 user_id) const {
 }
 
 std::string NpHandler::GetAvatarUrl(s32 user_id) const {
+    if (const s32 host = GuestHost(user_id))
+        user_id = host;
     std::lock_guard lock(m_mutex_clients);
     auto it = m_clients.find(user_id);
     return it != m_clients.end() ? it->second->GetAvatarUrl() : std::string{};
 }
 
 OrbisNpAccountId NpHandler::GetAccountId(s32 user_id) const {
+    if (const s32 host = GuestHost(user_id))
+        return Guest::AccountId(GetAccountId(host), user_id);
     if (LocalMode())
         return LocalAccountId();
     std::lock_guard lock(m_mutex_clients);
@@ -729,37 +748,68 @@ OrbisNpAccountId NpHandler::GetAccountId(s32 user_id) const {
 }
 
 std::string NpHandler::GetBearerToken(s32 user_id) const {
+    if (const s32 host = GuestHost(user_id))
+        user_id = host; // a guest's web requests go as player 1's
     std::lock_guard lock(m_mutex_clients);
     auto it = m_clients.find(user_id);
     return it != m_clients.end() ? it->second->GetBearerToken() : std::string{};
 }
 
 u32 NpHandler::GetLocalIpAddr(s32 user_id) const {
+    if (const s32 host = GuestHost(user_id))
+        user_id = host;
     std::lock_guard lock(m_mutex_clients);
     auto it = m_clients.find(user_id);
     return it != m_clients.end() ? it->second->GetAddrLocal() : 0;
 }
 
-s32 NpHandler::GetUserIdByAccountId(u64 account_id) const {
-    if (LocalMode())
-        return account_id == static_cast<u64>(LocalAccountId()) ? 1 : -1;
-    std::lock_guard lock(m_mutex_clients);
-    for (auto& [uid, client] : m_clients) {
-        if (static_cast<u64>(client->GetUserId()) == account_id)
+// lbppc (0.2.0-beta1): the local guest (2-4) whose made-up account / online id this is, else -1.
+static s32 GuestUserId(const std::function<bool(s32 user_id, s32 host)>& matches) {
+    for (s32 uid = UserManager::RuntimeUserId + 1; uid <= UserManager::MaxUsers; ++uid) {
+        if (const s32 host = GuestHost(uid); host && matches(uid, host))
             return uid;
     }
     return -1;
 }
 
-s32 NpHandler::GetUserIdByOnlineId(const OrbisNpOnlineId& online_id) const {
-    if (LocalMode())
-        return strncmp(LocalNpId().handle.data, online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH) == 0 ? 1 : -1;
-    std::lock_guard lock(m_mutex_clients);
-    for (auto& [uid, np_id] : m_np_ids) {
-        if (strncmp(np_id.handle.data, online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH) == 0)
-            return uid;
+s32 NpHandler::GetUserIdByAccountId(u64 account_id) const {
+    s32 found = -1;
+    if (LocalMode()) {
+        found = account_id == static_cast<u64>(LocalAccountId()) ? 1 : -1;
+    } else {
+        std::lock_guard lock(m_mutex_clients);
+        for (auto& [uid, client] : m_clients) {
+            if (static_cast<u64>(client->GetUserId()) == account_id) {
+                found = uid;
+                break;
+            }
+        }
     }
-    return -1;
+    if (found != -1 || account_id == 0)
+        return found;
+    return GuestUserId(
+        [&](s32 uid, s32) { return static_cast<u64>(GetAccountId(uid)) == account_id; });
+}
+
+s32 NpHandler::GetUserIdByOnlineId(const OrbisNpOnlineId& online_id) const {
+    s32 found = -1;
+    if (LocalMode()) {
+        found = strncmp(LocalNpId().handle.data, online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH) == 0 ? 1 : -1;
+    } else {
+        std::lock_guard lock(m_mutex_clients);
+        for (auto& [uid, np_id] : m_np_ids) {
+            if (strncmp(np_id.handle.data, online_id.data, ORBIS_NP_ONLINEID_MAX_LENGTH) == 0) {
+                found = uid;
+                break;
+            }
+        }
+    }
+    if (found != -1)
+        return found;
+    return GuestUserId([&](s32 uid, s32 host) {
+        const OrbisNpId host_id = GetNpId(host);
+        return host_id.handle.data[0] && Guest::IsNpId(host_id, uid, online_id);
+    });
 }
 
 std::vector<s32> NpHandler::GetConnectedUsers() const {
@@ -788,10 +838,18 @@ void NpHandler::UnregisterStateCallback(s32 handle) {
 }
 
 void NpHandler::FireStateCallback(s32 user_id, NpManager::OrbisNpState state) {
+    // lbppc (0.2.0-beta1): player 1's guests (local players 2-4, np_guest.h) sign in and out with player 1.
+    std::vector<s32> users{user_id};
+    for (s32 uid = UserManager::RuntimeUserId + 1; uid <= UserManager::MaxUsers; ++uid) {
+        if (GuestHost(uid) == user_id)
+            users.push_back(uid);
+    }
     std::lock_guard lock(m_mutex_cbs);
-    for (const auto& e : m_state_cbs) {
-        if (e.cb)
-            e.cb(user_id, state);
+    for (const s32 uid : users) {
+        for (const auto& e : m_state_cbs) {
+            if (e.cb)
+                e.cb(uid, state);
+        }
     }
 }
 

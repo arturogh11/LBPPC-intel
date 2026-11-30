@@ -75,7 +75,7 @@ LOCAL_PLAYERS = ['1', '2', '3', '4']
 LOCAL_PLAYERS_HINTS = {
     1: N_('Each player\'s controller and the button details: in the game, Insert > Controls.'),
     2: N_('Each further controller is another player (player 1 keeps the keyboard and mouse); Insert > Controls '
-          'picks who has which. Not tested online yet. Used at the next start.'),
+          'picks who has which. Online they play as player 1\'s guests. Used at the next start.'),
 }
 
 # Discord, on the Online panel: one choice for the two ways (the launcher's status, or the game's own with the place;
