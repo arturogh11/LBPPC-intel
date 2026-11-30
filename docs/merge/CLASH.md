@@ -73,6 +73,14 @@ in-game menu (docs/merge/SETTINGS-OVERLAY-DESIGN.md); with the check boxes gone 
 and `0x82304b` is out of `clash_check.py`'s OURS_RUNTIME. One patch site fewer; the Translate hook
 (`quit_menu_install`, `0x839ac3`) stays (Quit Game and the button use it). The notes below are kept as the record.
 
+**M-R17 (2026-11-30): the button moved to the pause menu.** PC Settings is now a second button after Quit Game in
+`ModalOverlayStateMainMenu` (scripts/quit_menu.py `pause_edit`: DoGriefReportButton runs a copy of its own 45
+instructions twice, Quit Game then PC Settings with Gooey node 4100 and the keys `0x4C42504D` / `0x4C42504E`), and the
+Settings screen is the game's own again (`LBPPC_GAME_SETTINGS=settings` brings the M-R13 button back there; `=0` adds
+no button). Script data only, through the same file layer: no new patch site, no change to clash_check.py's
+OURS_RUNTIME (the Translate hook `0x839ac3` answers the new keys too). The pause menu script's hash check (1.28) is
+the one Quit Game already had.
+
 `pc_settings_checked_install` retargets the rel32 call at `0x82304b` (5 bytes, inside Profile.IsSectionHeadingToggled
 `0x823040`) to a stub that answers the PC section's keys and passes every other key to the original callee
 `0x7d6d20` (one argument, the key in edi, a byte back: checked on the disassembly, the stub's signature matches).

@@ -182,6 +182,69 @@ def edit(code, begin, end):
     return True
 
 
+# M-R17 (Ethan: "the PC settings button should be in the pause menu"): a second button, PC Settings, right after Quit
+# Game in the same pause menu. It is a copy of the 1.28 Good Grief! button's code with its own Gooey node ID, label key
+# and press key; the runtime (gpu/shim/bbport_game_menu.cpp) answers the keys and a press opens LBPPC's own menu.
+PC_LABEL, PC_ACTION = 0x4C42504D, 0x4C42504E  # 'LBPM', 'LBPN': bbport_game_menu.cpp's PauseLabel / PauseAction
+PC_NODE = 4100  # the copy's Gooey node ID (the game's pause menu uses small ones: Good Grief! is 110)
+GRIEF_NODE = 110
+
+
+def button_copy(code, label, action, node):
+    """DoGriefReportButton's 45 instructions (as in the 1.28 script) as a button of ours: label Translate(label), a press
+    Translate(action), enabled offline, Gooey node `node`, its last instruction (the RETURN) a branch to the next one,
+    so the code after it runs. None when the code is not the one this was made for."""
+    c = list(code)
+    s32 = lambda bits: struct.unpack('<i', struct.pack('<I', bits >> 32))[0]
+    if len(c) != 45 or c[8] & 0xff != LCi or s32(c[8]) != GRIEF_NODE or not edit(c, 0, 45):
+        return None
+    c[8] = high(c[8], node)
+    c[0] = high(c[0], label)
+    c[23] = high(c[0], action)
+    c[44] = high(c[6], 1)  # B +1: on into what follows (every branch that ended the function lands here)
+    return c
+
+
+def pause_edit(body, pc_settings=True):
+    """Quit Game (and, pc_settings, PC Settings after it): the pause menu's body, or a str why not. Without PC Settings
+    the code is changed in place, as before; with it, DoGriefReportButton runs new code after the script's own:
+    Quit Game's button, then the PC Settings button, then the RETURN."""
+    if not pc_settings:
+        return quit_edit(body)
+    s = script_of(body)
+    function = next((f for f in s['functions'] if f['name'] == FUNCTION), None)
+    if function is None:
+        return f'{FUNCTION} is not in the script'
+    begin, count = function['ranges'][1]
+    original = s['code'][begin:begin + count]
+    quit_code = list(original)
+    if not edit(quit_code, 0, len(quit_code)):
+        return f'{FUNCTION} is not the one this was made for'
+    pc = button_copy(original, PC_LABEL, PC_ACTION, PC_NODE)
+    if pc is None:
+        return f'{FUNCTION} is not the one this was made for'
+    quit_code[44] = high(quit_code[6], 1)  # Quit Game's RETURN: on into PC Settings
+    pc[44] = original[44]                  # PC Settings ends the function with the original RETURN
+    new = quit_code + pc
+    new_begin = len(s['code'])
+    if new_begin + len(new) >= 0x10000:
+        return 'the script has no room for the button'
+    line_begin, line_count = function['ranges'][2]
+    lines = s['lines'][line_begin:line_begin + line_count]
+    first = lines[0] if lines else b'\0\0'
+    lines = (lines + [first] * (count - len(lines)))[:count]
+    code = s['code'] + new
+    all_lines = s['lines'] + lines + lines
+    out = bytearray(body[:s['code_start']])
+    out += uleb(len(code)) + b''.join(uleb(c) for c in code)
+    out += uleb(len(all_lines)) + b''.join(all_lines)
+    out += body[s['lines_end']:]
+    at = function['ranges_at']  # the ranges sit before the code: same offset in the new body
+    out[at + 4:at + 8] = struct.pack('>HH', new_begin, len(new))
+    out[at + 8:at + 12] = struct.pack('>HH', len(s['lines']), len(new))
+    return bytes(out)
+
+
 def chunks(body):
     """The resource's zlib chunks (32 KiB of script each) and their sizes."""
     parts = [body[i:i + 0x8000] for i in range(0, len(body), 0x8000)]
@@ -416,11 +479,12 @@ def prepare(game, out):
     except Exception as error:  # noqa: BLE001 (the voices stay as they are, the rest goes on)
         voices = []
         print(f'Voices: map hashes left as they are ({type(error).__name__}: {error})')
-    # merge M-R12: LBPPC_GAME_SETTINGS=0 leaves the Settings screen as the game has it (no PC section).
-    # M-R13: 2 adds the PC settings button without its "PC" heading (settings_menu.SHAPE_BUTTON).
+    # M-R17 (Ethan): PC Settings is a button of the pause menu, after Quit Game; the Settings screen is the game's own.
+    # LBPPC_GAME_SETTINGS=0: no PC Settings button anywhere; =settings: the M-R13 button in the Settings screen instead
+    # (under its "PC" heading; =2 without it), a way back if the pause menu's button misbehaves.
     import os
-    switch = os.environ.get('LBPPC_GAME_SETTINGS', '1').strip()
-    settings = 0 if switch == '0' else 2 if switch == '2' else 1
+    switch = os.environ.get('LBPPC_GAME_SETTINGS', '1').strip().lower()
+    settings = {'0': None, 'settings': 'settings', '2': 'settings-button'}.get(switch, 'pause')
     if not settings:
         print('PC settings: not added (LBPPC_GAME_SETTINGS=0)')
     try:
@@ -525,16 +589,19 @@ def settings_edit(body, shape=1):
     return new if new else f'{settings_menu.FUNCTION} is not the one this was made for'
 
 
-def script_edits(game, guid_map, settings=1):
-    """Quit Game in the pause menu and the PC settings button in Settings (settings: 0 / False Quit Game only,
-    1 / True the button under its heading, 2 the button alone): each script changed on its own (one that doesn't
-    apply, or fails, leaves the other). Returns the patch_001.farc edit (its data with the new scripts and a table
-    that has them) and the map patches (each script's size and hash), or (None, [])."""
+def script_edits(game, guid_map, settings='pause'):
+    """Quit Game in the pause menu and the PC Settings button (settings: 'pause' after Quit Game in the pause menu, the
+    default; 'settings' in the Settings screen under its "PC" heading, 'settings-button' there without it; None / ''
+    Quit Game only): each script changed on its own (one that doesn't apply, or fails, leaves the other). Returns the
+    patch_001.farc edit (its data with the new scripts and a table that has them) and the map patches (each script's
+    size and hash), or (None, [])."""
     farc_size, table_start, entries = farc_table(game / FARC)
     edits = []  # (where the map lists the script's size and hash, the new resource)
-    jobs = [('Quit Game', SCRIPT_PATH, SCRIPT_SHA1, quit_edit)]
-    if settings:
-        shape = 2 if settings == 2 else 1
+    pause = settings == 'pause'
+    jobs = [('Quit Game and PC Settings' if pause else 'Quit Game', SCRIPT_PATH, SCRIPT_SHA1,
+             lambda body: pause_edit(body, pause))]
+    if settings in ('settings', 'settings-button'):
+        shape = 2 if settings == 'settings-button' else 1
         jobs.append(('PC settings', SETTINGS_PATH, None, lambda body: settings_edit(body, shape)))
     for name, path, sha1, change in jobs:
         try:
@@ -549,7 +616,7 @@ def script_edits(game, guid_map, settings=1):
         new = repack(resource, body)
         edits.append((fields, new))
         where = 'the pause menu' if path == SCRIPT_PATH else \
-            'the Settings screen' + (' (button without heading)' if settings == 2 else '')
+            'the Settings screen' + (' (button without heading)' if settings == 'settings-button' else '')
         print(f'{name}: added to {where} (script {hashlib.sha1(new).hexdigest()[:12]}, {len(new):,} bytes)')
     if not edits:
         return None, []

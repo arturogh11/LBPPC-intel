@@ -25,6 +25,12 @@ constexpr int32_t Label = 0x4C424C00;       // 'LBL' + line
 constexpr int32_t Action = 0x4C424100;      // 'LBA' + line
 constexpr int32_t Description = 0x4C424400; // 'LBD' + line; + Lines: the heading's
 
+// M-R17 (Ethan): the PC Settings button of the pause menu, after Quit Game (scripts/quit_menu.py pause_edit; the
+// Settings screen's button above is only used with LBPPC_GAME_SETTINGS=settings).
+constexpr int32_t PauseLabel = 0x4C42504D;  // 'LBPM'
+constexpr int32_t PauseAction = 0x4C42504E; // 'LBPN'
+constexpr const char* PauseButtonLabel = "PC Settings";
+
 constexpr int Lines = 1;
 static_assert(Lines == 1, "settings_menu.py LINES has one button: PC settings");
 constexpr const char* ButtonLabel = "PC settings";
@@ -32,6 +38,7 @@ constexpr const char* ButtonLabel = "PC settings";
 std::mutex mutex;
 std::u16string texts[2]; // what the last label and description returned (the game copies them at once)
 bool logged_shown = false; // under `mutex`
+bool logged_pause_shown = false; // under `mutex`
 int described = -1;        // under `mutex`: the line the description pane showed last
 
 std::u16string Utf16(const std::string& text) {
@@ -40,7 +47,7 @@ std::u16string Utf16(const std::string& text) {
 
 // The button's description: what the menu holds, and what else opens it (never a key that is switched off).
 std::string ButtonDescription() {
-    std::string text = "Frame rate, frame generation, the window, controllers, the performance counter and more. "
+    std::string text = "Frame rate, frame generation, the window, controllers, the stats and more. "
                        "Opens LBPPC's own menu";
     const std::string openers = BbMenuRequest::Openers();
     if (!openers.empty()) {
@@ -71,9 +78,22 @@ extern "C" const uint16_t* bbgpu_settings_menu_text(int32_t key) {
     static const char16_t title[] = u"PC", empty[] = u"";
     // Every LAMS.Translate of the game comes here first (probe.c): keys that are not ours go back without the lock.
     const bool ours = key == Title || (key >= Label && key < Label + Lines) || (key >= Action && key < Action + Lines) ||
-                      (key >= Description && key <= Description + Lines);
+                      (key >= Description && key <= Description + Lines) || key == PauseLabel || key == PauseAction;
     if (!ours) return nullptr;
     std::scoped_lock lock{mutex};
+    if (key == PauseLabel) {
+        LogOnce(logged_pause_shown, "PC Settings (pause menu): button shown");
+        return Returned(0, Utf16(PauseButtonLabel));
+    }
+    if (key == PauseAction) { // open, never toggle (as the Settings screen's button)
+        if (BbMenuRequest::Request(1, "pause menu")) {
+            std::printf("PC Settings (pause menu): pressed, menu asked to open\n");
+        } else {
+            std::printf("PC Settings (pause menu): pressed, but the menu is not ready\n");
+        }
+        std::fflush(stdout);
+        return reinterpret_cast<const uint16_t*>(empty);
+    }
     if (key == Title) {
         return reinterpret_cast<const uint16_t*>(title);
     }

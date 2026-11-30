@@ -116,6 +116,17 @@ int main() {
     R::ResetForTest();
     assert(Text(Action + 0).empty() && !R::Waiting());
 
+    // M-R17: the pause menu's PC Settings button (scripts/quit_menu.py PC_LABEL / PC_ACTION): its label, and a press
+    // asks the menu to open once, from "pause menu".
+    R::SetReady("Insert");
+    assert(Text(0x4C42504D) == "PC Settings");
+    assert(!R::Waiting());
+    assert(Text(0x4C42504E).empty());
+    assert(Text(0x4C42504E).empty());
+    source = nullptr;
+    assert(R::Take(false, &source) == 1 && std::string(source) == "pause menu");
+    R::ResetForTest();
+
     // Not ours: the game's own lookups go on (PR #31's fourteen lines and check boxes are gone).
     for (int32_t key : {0, -912847811, Title + 1, Label + Lines, Label + 2, Action + Lines, Action + 13,
                         Description + Lines + 1, 0x4C424300 /* the old check boxes' */, 0x4C425051 /* Quit Game's */}) {

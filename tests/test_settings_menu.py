@@ -62,8 +62,9 @@ def describe_code():
     return c
 
 
-def script(display=None, has=None, describe=None, need=NEED + [CHECK_BOX], filler=0):
-    """A synthetic script body in the layout quit_menu.script_of reads, and the code of its functions."""
+def script(display=None, has=None, describe=None, need=NEED + [CHECK_BOX], filler=0, extra=None):
+    """A synthetic script body in the layout quit_menu.script_of reads, and the code of its functions (extra: more
+    functions, name -> code)."""
     names, types, refs = [], [], []
 
     def name(text):
@@ -78,6 +79,7 @@ def script(display=None, has=None, describe=None, need=NEED + [CHECK_BOX], fille
     calls = [ins(sm.CALL, 10 + i, i) | RET_TYPE for i in range(len(refs))]
     parts = {'calls': calls + [ins(sm.RETURN)] + [NOP] * filler, sm.FUNCTION: display or display_code(),
              sm.HAS_DESCRIPTION: has or has_code(), sm.DESCRIBE: describe or describe_code()}
+    parts.update(extra or {})
     code, ranges = [], {}
     for key, part in parts.items():
         ranges[key] = (len(code), len(part))
@@ -290,12 +292,13 @@ class ScriptEditsTest(unittest.TestCase):
         return game, files
 
     def apply(self, game, quit_sha1, quit_change=None):
+        """The Settings screen's button (LBPPC_GAME_SETTINGS=settings) and Quit Game, the pause menu as quit_change."""
         old = quit_menu.SCRIPT_SHA1, quit_menu.quit_edit
         quit_menu.SCRIPT_SHA1 = quit_sha1
         if quit_change:
             quit_menu.quit_edit = quit_change
         try:
-            return quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes())
+            return quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), 'settings')
         finally:
             quit_menu.SCRIPT_SHA1, quit_menu.quit_edit = old
 
@@ -348,13 +351,89 @@ class ScriptEditsTest(unittest.TestCase):
 
     def test_settings_switch(self):
         game, files = self.game()
-        farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), settings=False)
+        farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), settings=None)
         self.assertEqual((farc_edit, patches), (None, []))  # the synthetic pause menu is not the 1.28 one
-        farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), settings=0)
-        self.assertEqual((farc_edit, patches), (None, []))  # LBPPC_GAME_SETTINGS=0: the Settings script untouched
-        # 2: the button without its heading
-        farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), settings=2)
+        # M-R17: the default puts PC Settings in the pause menu: the Settings script is the game's own
+        farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes())
+        self.assertEqual((farc_edit, patches), (None, []))
+        # LBPPC_GAME_SETTINGS=2: the Settings screen's button without its heading
+        farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), 'settings-button')
         self.check(game, files, farc_edit, patches, [sm.edit(script()[0], uleb, quit_menu.script_of, sm.SHAPE_BUTTON)])
+
+    def test_switch_values(self):
+        # prepare's reading of LBPPC_GAME_SETTINGS (0 off, settings / 2 the Settings screen, anything else the pause menu)
+        import inspect
+        source = inspect.getsource(quit_menu.prepare)
+        self.assertIn("{'0': None, 'settings': 'settings', '2': 'settings-button'}.get(switch, 'pause')", source)
+
+
+def grief_code():
+    """The 1.28 pause menu's DoGriefReportButton, as far as quit_menu.edit checks it (the rest: filler)."""
+    c = [NOP] * 45
+    c[0] = ins(LCi, 192, quit_menu.GRIEF_LABEL)
+    c[1] = sm.arg(0, 192, sm.T_INT)
+    c[2] = ins(sm.CALL, 196, 4) | RET_TYPE
+    c[6] = ins(sm.B, 0xffff, 2)
+    c[7] = ins(LCi, 200, 2)
+    c[8] = ins(LCi, 204, quit_menu.GRIEF_NODE)
+    c[22] = ins(sm.BEZ, 245, 22)
+    c[23] = ins(quit_menu.NEW_OBJECT, 228, 655360)
+    c[44] = ins(sm.RETURN)
+    return c
+
+
+class PauseMenuTest(unittest.TestCase):
+    """M-R17: PC Settings after Quit Game in the pause menu (quit_menu.pause_edit), on a synthetic script."""
+
+    def test_two_buttons(self):
+        body, code = script(extra={quit_menu.FUNCTION: grief_code()})
+        out = quit_menu.pause_edit(body, True)
+        self.assertIsInstance(out, bytes)
+        before, after = quit_menu.script_of(body), quit_menu.script_of(out)
+        self.assertEqual(after['code'][:len(code)], code)  # nothing before moves
+        self.assertEqual(len(after['lines']), len(after['code']))
+        f = {x['name']: x for x in after['functions']}[quit_menu.FUNCTION]
+        begin, count = f['ranges'][1]
+        self.assertEqual((begin, count), (len(code), 90))
+        new = after['code'][begin:begin + count]
+        s32 = lambda bits: struct.unpack('<i', struct.pack('<I', bits >> 32))[0]
+        consts = [s32(c) for c in new if sm.op(c) == LCi]
+        for key in (quit_menu.QUIT_LABEL, quit_menu.QUIT_ACTION, quit_menu.PC_LABEL, quit_menu.PC_ACTION,
+                    quit_menu.PC_NODE):
+            self.assertIn(key, consts)
+        self.assertNotIn(quit_menu.GRIEF_LABEL, consts)
+        self.assertEqual(new[:44], [c for c in new[:44]])
+        self.assertEqual(s32(new[8]), quit_menu.GRIEF_NODE)   # Quit Game keeps the button's own node
+        self.assertEqual(s32(new[45 + 8]), quit_menu.PC_NODE)  # PC Settings has its own
+        self.assertEqual(sm.op(new[44]), sm.B)                 # Quit Game runs on into PC Settings
+        self.assertEqual(sm.op(new[89]), sm.RETURN)
+        self.assertEqual(sum(1 for c in new if sm.op(c) == sm.RETURN), 1)
+        for at, c in enumerate(new):  # every branch stays in its button or ends on the next one / the RETURN
+            if sm.op(c) in (sm.B, sm.BEZ):
+                self.assertLessEqual(at + s32(c), 89)
+                self.assertGreater(at + s32(c), at)
+                self.assertEqual(at < 45, at + s32(c) <= 45)
+        # the other functions are where they were
+        old = {x['name']: x['ranges'] for x in before['functions']}
+        for x in after['functions']:
+            if x['name'] != quit_menu.FUNCTION:
+                self.assertEqual(x['ranges'], old[x['name']])
+        # LBPPC_GAME_SETTINGS=0 / settings: Quit Game alone, in place, as before
+        self.assertEqual(quit_menu.pause_edit(body, False), quit_menu.quit_edit(body))
+
+    def test_another_script_is_refused(self):
+        bad = grief_code()
+        bad[8] = ins(LCi, 204, 111)
+        body, _ = script(extra={quit_menu.FUNCTION: bad})
+        self.assertIsInstance(quit_menu.pause_edit(body, True), str)
+        body, _ = script()
+        self.assertIsInstance(quit_menu.pause_edit(body, True), str)
+
+    def test_runtime_keys(self):
+        cpp = (ROOT / 'gpu/shim/bbport_game_menu.cpp').read_text(encoding='utf-8')
+        self.assertIn(f'constexpr int32_t PauseLabel = 0x{quit_menu.PC_LABEL:08X};', cpp)
+        self.assertIn(f'constexpr int32_t PauseAction = 0x{quit_menu.PC_ACTION:08X};', cpp)
+        self.assertIn('constexpr const char* PauseButtonLabel = "PC Settings";', cpp)
 
 
 if __name__ == '__main__':
