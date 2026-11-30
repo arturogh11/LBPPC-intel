@@ -35,7 +35,11 @@ inline bool IsMlFrameGen(int provider) {
 enum Fsr411Backend : int { Fsr411Vulkan = 0, Fsr411Dx12 = 1 };
 /// lbp3 (merge M-R8): Values::menu_style.
 /// merge M-R9: MenuStyleSheet = their page layout too (blueprint sheet, sidebar with sticker tags, switches).
-enum MenuStyle : int { MenuStyleLbppc = 0, MenuStyleLbp3 = 1, MenuStyleCraft = 2, MenuStyleSheet = 3, MenuStyleCount };
+/// M-R13: MenuStyleStitched = the LBPPC look (the launcher's night felt, lime stitching, cardboard tags), the default;
+/// MenuStyleLbppc (0) is listed as "Plain". The stored numbers are never renumbered.
+enum MenuStyle : int {
+    MenuStyleLbppc = 0, MenuStyleLbp3 = 1, MenuStyleCraft = 2, MenuStyleSheet = 3, MenuStyleStitched = 4, MenuStyleCount
+};
 
 /// Output resolutions: the upscaler's output and the UI host targets. The 16:9 ones change
 /// live; the ultrawide ones need the startup patch (patches.py ultrawide_writes, run.py).
@@ -213,12 +217,17 @@ struct Values {
     /// set by Load when the last 60-fps session on this PC stepped the game under 25 times a second, so this session
     /// starts at 30 (lbp3_frame_rate.cpp writes the measurement, <user>/frame_rate_history.txt).
     std::atomic<bool> slow_start_30{false};
-    /// lbp3 (merge M-R6): the in-game menu's last page (lbppc.ini menu_tab).
+    /// lbp3 (merge M-R6): the in-game menu's last page (lbppc.ini menu_tab). M-R13: MenuRows::SavedBase + the page of
+    /// seven; 0..9 from older builds are mapped (MenuRows::PageFromSaved; 0, the default, opens Frame rate).
     std::atomic<int> menu_tab{0};
-    /// lbp3 (merge M-R8): the menu's look (lbppc.ini menu_style): MenuStyleLbppc (LBPPC's, the default),
-    /// MenuStyleLbp3 (LittleBigPlanet 3 PC's: Inter, Tabler icons, dark with orange, lbp3_ui_style.h),
-    /// MenuStyleCraft (their craft colours on the same fonts). Live.
-    std::atomic<int> menu_style{0};
+    /// lbp3 (merge M-R8): the menu's look (lbppc.ini menu_style): MenuStyleLbppc (plain ImGui), MenuStyleLbp3
+    /// (LittleBigPlanet 3 PC's: Inter, Tabler icons, dark with orange, lbp3_ui_style.h), MenuStyleCraft (their craft
+    /// colours on the same fonts), MenuStyleSheet (their sidebar layout); M-R13: MenuStyleStitched (the LBPPC look, the
+    /// default). Live.
+    std::atomic<int> menu_style{MenuStyleStitched};
+    /// M-R13 (lbppc.ini menu_style_seen): the newest look this file has seen. Load moves a file on look 0 that has not
+    /// seen MenuStyleStitched to it, once (design decision 2); a player who then picks Plain keeps it.
+    std::atomic<int> menu_style_seen{0};
     /// lbp3 (merge M-R8; their overlay_*): the counter's corner (0 top left, 1 top right, 2 bottom left, 3 bottom
     /// right), text size and background opacity in percent, layout (0 one line, 1 one item per line). The defaults are
     /// LBPPC's counter as it was: top right, 100 %, 50 %, one item per line. lbppc.ini overlay_corner, overlay_scale,

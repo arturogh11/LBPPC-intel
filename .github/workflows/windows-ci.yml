@@ -58,7 +58,7 @@ jobs:
                  ui-composition-sharp-test jpeg-test aliasing-test blend-rewrite-test depth-stencil-state-test
                  async-compiler-test warmup-inbox-test readback-queue-test readback-sources-test wait-diagnostics-test
                  page-state-test pad-use-test vram-warning-test upscaler-support-test shared-graphics-test
-                 settings-union-test input-map-test game-menu-test"
+                 settings-union-test input-map-test game-menu-test menu-rows-test menu-preview"
           failed=0
           for t in $tests; do
             ninja -C out/gpu -j4 "$t" > "out/ci-$t.log" 2>&1 || { echo "BUILD FAIL $t"; tail -20 "out/ci-$t.log"; failed=1; continue; }
@@ -81,7 +81,7 @@ jobs:
 
       - name: Python tests
         run: |
-          for t in tests/test_save_backup.py tests/test_lbp3_ini_import.py tests/test_game_files.py tests/test_lbp3_compat.py tests/test_frame_rate_env.py tests/test_local_players_env.py tests/test_settings_menu.py tests/test_trophy_key.py; do
+          for t in tests/test_save_backup.py tests/test_lbp3_ini_import.py tests/test_game_files.py tests/test_lbp3_compat.py tests/test_frame_rate_env.py tests/test_local_players_env.py tests/test_settings_menu.py tests/test_trophy_key.py tests/test_launcher_ini_sync.py; do
             python -I "$t" || exit 1
           done
 
@@ -104,6 +104,6 @@ jobs:
           persist-credentials: false
       - name: Python tests
         run: |
-          for t in tests/test_save_backup.py tests/test_lbp3_ini_import.py tests/test_game_files.py tests/test_lbp3_compat.py tests/test_frame_rate_env.py tests/test_local_players_env.py tests/test_settings_menu.py tests/test_trophy_key.py; do
+          for t in tests/test_save_backup.py tests/test_lbp3_ini_import.py tests/test_game_files.py tests/test_lbp3_compat.py tests/test_frame_rate_env.py tests/test_local_players_env.py tests/test_settings_menu.py tests/test_trophy_key.py tests/test_launcher_ini_sync.py; do
             python3 -I "$t" || exit 1
           done

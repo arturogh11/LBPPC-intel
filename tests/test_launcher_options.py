@@ -11,7 +11,9 @@ sys.path.insert(0, str(ROOT / 'launcher'))
 import launcher_options as LO  # noqa: E402
 
 SETTINGS = (ROOT / 'gpu' / 'shim' / 'bbport_settings.cpp').read_text(encoding='utf-8')
-OVERLAY = (ROOT / 'gpu' / 'shim' / 'bbport_overlay.cpp').read_text(encoding='utf-8')
+# M-R13: the menu's rows take their labels from its row table (bbport_menu_rows.cpp).
+OVERLAY = (ROOT / 'gpu' / 'shim' / 'bbport_overlay.cpp').read_text(encoding='utf-8') + \
+    (ROOT / 'gpu' / 'shim' / 'bbport_menu_rows.cpp').read_text(encoding='utf-8')
 # The menu's keys outside the three tables (Save's own lines) that came with the merge.
 OTHER_MERGED = {'gyro_sensitivity', 'mouse_create_speed', 'menu_tab', 'player1_pad', 'player2_pad', 'player3_pad',
                 'player4_pad', 'frame_rate_limit', 'bloom', 'async_shaders', 'dlss_model', 'mute_unfocused'}
@@ -38,6 +40,17 @@ class LauncherOptionsTest(unittest.TestCase):
             self.assertIn(f'"{name}"', OVERLAY)
         for key, name, _on, _hint in LO.DEBUG:
             self.assertIn(f'"{name}"', OVERLAY)
+
+    def test_menu_looks(self):
+        # M-R13: three looks, by menu_style value; a kept look 1 / 2 listed while chosen; look 0 never moved shows LBPPC.
+        self.assertEqual(LO.menu_looks({}), (LO.MENU_LOOKS, [4, 3, 0], 0))
+        self.assertEqual(LO.menu_looks({'menu_style': '0'})[2], 0)
+        self.assertEqual(LO.menu_looks({'menu_style': '0', 'menu_style_seen': '4'})[2], 2)
+        self.assertEqual(LO.menu_looks({'menu_style': '3'})[2], 1)
+        names, styles, index = LO.menu_looks({'menu_style': '2', 'menu_style_seen': '4'})
+        self.assertEqual((names[index], styles[index]), ('LittleBigPlanet 3 PC (craft)', 2))
+        self.assertEqual(LO.menu_looks({'menu_style': 'x'})[2], 0)
+        self.assertIn('"LittleBigPlanet 3 PC (dark)"', OVERLAY)
 
     def test_game_page_names_are_the_menus(self):
         # The Game page's Settings lists with a menu row of the same thing (OPTIONS in lbppc_launcher.py; its

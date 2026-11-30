@@ -10908,14 +10908,15 @@ void runtime_lbp3_60fps_install(unsigned char *image, uint64_t size) {
             image[G_SET_CAMERA] == 0x48)
             place_g = image;
     }
-    /* lbppc (merge steps S1/X1, online guard): in an online session (signed in to shadNet, or BB_ONLINE=1) nothing of
-     * this file is installed: no 60 fps passes, no free camera, teleport or Create mouse, until launch F2 (co-op with
-     * 60 fps) passes and exact math is shown to stay in step. LBPPC_60FPS_ONLINE=1 lifts it (that test only). */
+    /* lbppc (merge steps S1/X1, online guard): since 0.2.0 an online session (signed in to shadNet, or BB_ONLINE=1)
+     * installs the 60 fps passes as offline (Ethan's co-op test at 60 fps: "works like a charm"); run.py
+     * (scripts/frame_rate_env.py) sets LBPPC_FREECAM=0 online, so the free camera, teleport and Create mouse stay off
+     * there. LBPPC_60FPS_ONLINE=0 brings back the whole guard: nothing of this file online. */
     {
-        const char *npid = getenv("BB_SHADNET_NPID"), *online = getenv("BB_ONLINE"), *lift = getenv("LBPPC_60FPS_ONLINE");
-        if (((npid && *npid) || (online && online[0] == '1')) && !(lift && lift[0] == '1')) {
+        const char *npid = getenv("BB_SHADNET_NPID"), *online = getenv("BB_ONLINE"), *opt_out = getenv("LBPPC_60FPS_ONLINE");
+        if (((npid && *npid) || (online && online[0] == '1')) && opt_out && !strcmp(opt_out, "0")) {
             if (getenv("LBP3_60FPS") || getenv("LBP3_FREECAM"))
-                printf("LBP3 60fps: online session: 60 fps mode, free camera, teleport and Create mouse stay off (LBPPC_60FPS_ONLINE=1 for test F2)%c", 10);
+                printf("LBP3 60fps: online session: 60 fps mode, free camera, teleport and Create mouse stay off (LBPPC_60FPS_ONLINE=0)%c", 10);
             mode = 0;
             return;
         }

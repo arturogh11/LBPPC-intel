@@ -78,7 +78,8 @@ int main() {
     assert(!v.show_vram_driver && !v.show_gpu_3d); // merge M-R9: their sampler's rows, off by default
     // LBPPC's counter and menu before the merge: the defaults.
     assert(v.overlay_scale == 100 && v.overlay_corner == 1 && v.overlay_opacity == 50 && v.overlay_layout == 1);
-    assert(v.menu_style == S::MenuStyleLbppc && !v.discord_in_game && v.pad_background && v.keyboard_player == 1);
+    // M-R13: the LBPPC look (4) is the default menu look.
+    assert(v.menu_style == S::MenuStyleStitched && !v.discord_in_game && v.pad_background && v.keyboard_player == 1);
     assert(v.gyro_sensitivity == 1.0f && !v.record_generated && !v.effect_capture && !v.bug_report &&
            !v.report_picture && !v.save_chooser);
     for (int p = 0; p < 4; ++p) {
@@ -123,19 +124,20 @@ int main() {
     }
     S::Load();
     assert(v.overlay_corner == 3 && v.menu_tab == 0 && v.overlay_scale == 50); // LBPPC clamps the corner too
-    assert(v.menu_style == S::MenuStyleLbppc && v.player_pad[0] == "auto");
-    { // merge M-R9: their page layout is look 3; above it clamps to it
+    // clamped to 0, then (no menu_style_seen) moved to the LBPPC look once (M-R13)
+    assert(v.menu_style == S::MenuStyleStitched && v.player_pad[0] == "auto");
+    { // merge M-R9: their page layout is look 3; M-R13: the LBPPC look is 4, above it clamps to it
         std::ofstream out(path);
         out << "menu_style=3\n";
     }
     S::Load();
-    assert(v.menu_style == S::MenuStyleSheet && S::MenuStyleCount == 4);
+    assert(v.menu_style == S::MenuStyleSheet && S::MenuStyleCount == 5);
     {
         std::ofstream out(path);
         out << "menu_style=9\n";
     }
     S::Load();
-    assert(v.menu_style == S::MenuStyleSheet);
+    assert(v.menu_style == S::MenuStyleStitched);
 
     // merge M-R9: their lbp3.ini read as lbppc.ini (synthetic): show_fps = the overlay on, overlay_* its items.
     {

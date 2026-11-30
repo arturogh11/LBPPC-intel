@@ -32,16 +32,21 @@ New pages:
   rates" below.
 - **Display:** display mode, window size, monitor and exclusive mode, changed while you play. These apply to the
   running game; the launcher's Display settings still choose how the game starts.
-- **Camera:** free camera and teleport (offline only).
-- **Controls:** button mapping, and the mouse in Create mode.
-- **Players:** which controller is which player, the keyboard player, controllers that keep working while the game
-  is in the background, and motion sensitivity.
+  The Picture rows (bloom) are on this page too.
+- **Controls:** which controller is which player, the keyboard player, controllers that keep working while the game
+  is in the background, motion sensitivity, button mapping, and the mouse in Create mode.
 - **Counter:** new items (GPU 3D engine, driver video memory, upscaler, your PC's total RAM), plus the counter's
-  corner, size, opacity and layout.
-- **Menu look:** LBPPC's look (the default), or three looks from LittleBigPlanet 3 PC.
-- **Trophies:** your trophy list with pictures. A notice shows in the corner when you earn one.
-- **Recording:** video recording (F9) and effect capture (F10).
-- **About:** the F12 bug report, Discord status, the save list with pictures, and the credits.
+  corner, size, opacity and layout. The counter shows while this page is open, so you see each change at once.
+- **Game:** your trophy list with pictures (a notice shows in the corner when you earn one), the save list with
+  pictures, Discord status, mute in the background, and the menu look.
+- **Capture:** video recording (F9), the free camera and teleport (offline only), and, for bug hunting, the F12 bug
+  report and effect capture (F10).
+- **About:** the version and the credits.
+
+**A new look.** The menu now looks like the launcher (night blue felt, lime stitching, cardboard tags) and is made
+for a controller: up / down moves between settings, left / right changes them, L1 / R1 changes page, Circle closes.
+A strip at the bottom explains the setting under the cursor and says when it applies (at once, after a restart, or
+why it is greyed out). The old looks are still there: Game > Menu look has LBPPC, LittleBigPlanet 3 PC and Plain.
 
 The menu is in English for now.
 
@@ -164,7 +169,8 @@ launcher's save file list, choose **Import from LittleBigPlanet 3 PC...**.
 
 - The default frame rate is still 30. Frame generation keeps the setting you had. Dive In stays off, the game starts
   with one local player, and Discord status from the game, recording and the F12 report are all off.
-- The in-game menu is bigger and has new pages (see above). LBPPC's own menu look stays the default.
+- The in-game menu is bigger, has seven pages and a new look (see above). If you used the old default look you are
+  moved to the new one once; Plain is the old one.
 
 ## Known issues
 

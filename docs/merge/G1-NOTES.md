@@ -1269,6 +1269,48 @@ another worker's. No game launched for steps 2-3; no picture viewed.
   old keys not ours); test_settings_menu.py 9 tests (both shapes, no check box / LBC key, shape 3 refused, switch 0
   and 2 through script_edits, runtime and probe.c match).
 
+### Steps 4-9 (beta2): the row table, seven pages, the LBPPC look (menu_style=4, default)
+- Row table `gpu/shim/bbport_menu_rows.h/.cpp` (no ImGui): 54 rows (id, page, label <= 34, description 20..200,
+  state function: Live / AfterRestart / ThisSession / NextUse / Info / Greyed + the words). The (check) rows of table C
+  confirmed by their readers: player_pad_version, keyboard_player, pad_background, gyro_sensitivity (runtime_pad.c
+  every sample), discord_in_game (runtime_discord.c): live; the recording's settings: next recording. The overlay's
+  rows take labels / descriptions / greying from it (`Describe`, `RowCheckbox`); a few labels shortened to fit 34
+  ("Controllers in the background", "Mute in the background"; the launcher's names follow).
+- Step 5: the counter is drawn while the Counter page is open (`MenuRows::CounterShown`); the LBPPC look's footer
+  names what waits ("Frame rate: after a restart"; also "Mouse in Create mode" when switched on without its hooks,
+  which also shows Apply and restart).
+- Step 6: seven pages for every look (decision 5): Frame rate, Display (+ Picture), Controls (+ Players), Counter
+  (nine readouts, "More readouts" closed, Appearance), Game (Trophies, save list, Discord, mute, menu look), Capture
+  (Recording; free camera and teleport only with the hooks; "For bug hunting" closed: bug report, effect capture),
+  About. lbppc.ini menu_tab = 20 + page; older builds' 0..9 open the page holding their rows (0, also the default,
+  opens Frame rate); ShowTab keeps the old names as aliases. To leave the upscaler worker's Picture block untouched,
+  it stays where it was in Menu(): `PagePicture` is now the Display page, whose window rows BeginPage draws first;
+  Frame rate is a leading tab in the tab looks.
+- Step 7: `gpu/shim/bbport_menu_skin.h/.cpp` (palette from launcher/lbppc_theme.py: NIGHT felt ~94 %, LIME
+  stitching, Card tags, CREAM text, ORANGE focus / on, WARN amber, MUTED; pill switch, stepper, section sticker,
+  description strip, prompt pills; look 3's blueprint painter moved here; layout numbers `LayoutFor`). Tool
+  `menu-preview` (EXCLUDE_FROM_ALL; ImGui draw lists rasterized on the CPU, PNGs via miniz; no game, no GPU): pages
+  at 1280x720, 1920x1080, 3840x2160 and a narrow 1000x720, checks: smallest text >= 15 px (the small sizes are
+  clamped to 15 at 720p), sheet within 95 % x 92 %, every description <= 3 strip lines, every status <= 1 line,
+  every label within the label column: 0 failed. Its PNGs (only our own menu on grey) were looked at once at 720p:
+  readable, nothing cut off.
+- Step 8: look 4 = the sheet layout (BeginSheet / EndSheet take a skin, not a copy): sidebar "LBPPC / Settings",
+  icons only below 1100 px at scale 1, page entries not on the pad's path (L1 / R1 change page), Close button off
+  the pad's path (Circle closes); the first row takes the focus on open and on page change (`FocusRule`); switches
+  label-left / switch-right; ChoiceCombo of up to 6 values a stepper (left / right; ends stop); Hint() and
+  Describe() fill the strip (pointer or pad focus; the last stays); Triangle (pad) opens "Apply and restart?" with
+  "Unsaved progress is lost"; footer online line "Online: the game keeps running while this menu is open." Looks
+  0-3 unchanged apart from the seven pages. Fonts missing: every look falls back to Plain (logged once).
+- Step 9: menu_style default 4; `menu_style_seen` (Load: a file on 0 without it moves to 4 once; the launcher's
+  Look list shows LBPPC for such a file and writes menu_style_seen=4 with any choice, so a Plain chosen there stays);
+  the Look list LBPPC / LittleBigPlanet 3 PC / Plain (decision 3), looks 1 / 2 listed only while chosen
+  (launcher_options.py `menu_looks`; lbppc_launcher.py's combobox: 8 lines changed, the only edit there).
+- Tests: menu-rows-test (new: table limits, table C states, restart note, page mapping and aliases, counter rule,
+  stepper, focus rule, the look move incl. "Plain stays"); perf-overlay-test updated (default look 4, 5 looks);
+  test_launcher_options.py (menu_looks; names checked against the overlay and the row table). CI list: + menu-rows-test,
+  menu-preview. C++ 44 of 48 targets pass (fg401-bridge-test, fg401-stress-test, fsr-driver-test args,
+  shared-graphics-overlay-test: known); Python all but test_launcher_input "mouse settings" (known).
+
 ## Triage fixes (M-R14, 2026-11-30)
 
 From docs/merge/0.2.0-TRIAGE.md (its status column updated). Own build dirs out/gpu-triage (compile check of the

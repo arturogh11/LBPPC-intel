@@ -422,8 +422,9 @@ def main(argv):
     # LBP3 steps its world once per frame (30 per second), so 60 FPS comes from frame generation; its
     # camera, which frame generation needs, is recovered from the draws' matrices (lbp_camera.h).
     env.setdefault('LBPPC_LBP_CAMERA', '1')
-    # The frame rate limit (lbppc.ini frame_rate_limit, 30 by default): above 30, LittleBigPlanet 3 PC's extra frames
-    # (60 fps and more; offline only for now) with the game paced on 60 Hz vblanks (scripts/frame_rate_env.py).
+    # The frame rate limit (lbppc.ini frame_rate_limit, 60 by default): above 30, LittleBigPlanet 3 PC's extra frames
+    # (60 fps and more; online too unless LBPPC_60FPS_ONLINE=0) with the game paced on 60 Hz vblanks
+    # (scripts/frame_rate_env.py).
     # Lower input latency otherwise: NVIDIA Reflex (AMD Anti-Lag 2 on AMD) with the 30 FPS limit kept before each game
     # frame instead of the game waiting on 60 Hz vblanks: from 84 to 29 ms between a frame's start and its present.
     # The launcher always sends its own latency choice (BB_LOW_LATENCY, BB_VBLANK_HZ, BB_FPS_LIMIT); above 30 the

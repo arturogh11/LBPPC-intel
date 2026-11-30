@@ -1,19 +1,26 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The frame rate limit at start (merge steps S2/S3; LittleBigPlanet 3 PC's 60 fps, src/runtime_lbp3_60fps.c).
 
-lbppc.ini frame_rate_limit: 30 = the original game (LBPPC's default), 31..1000 a cap in presents per second, 0 = match
-the display, -1 = unlimited. Anything but 30 installs their extra-frame hooks for this session (LBPPC_60FPS=<mode>),
-paces the game on 60 Hz vblanks (as their port does: BB_VBLANK_HZ=60, no present-thread limit, the game's own flip rate)
-instead of LBPPC's 480 Hz vblank with a 30 FPS limit, which would hold every second flip of a pass.
+lbppc.ini frame_rate_limit: 60 when the line is absent (LBPPC's default since 0.2.0; Ethan), 30 = the original game,
+31..1000 a cap in presents per second, 0 = match the display, -1 = unlimited. Anything but 30 installs their
+extra-frame hooks for this session (LBPPC_60FPS=<mode>), paces the game on 60 Hz vblanks (as their port does:
+BB_VBLANK_HZ=60, no present-thread limit, the game's own flip rate) instead of LBPPC's 480 Hz vblank with a 30 FPS
+limit, which would hold every second flip of a pass.
 
-Online (BB_ONLINE=1) the limit is 30 until the two-PC co-op launch F2 passes (docs/merge/PLAN.md): the extra frames
-are game-side work no peer has been checked against. LBPPC_60FPS_ONLINE=1 lifts that, for that launch only.
+Online (BB_ONLINE=1) the limit is the same as offline since 0.2.0 (Ethan tested co-op at 60: "works like a charm").
+LBPPC_60FPS_ONLINE=0 brings back the old rule (online sessions stay at 30).
 LBPPC_FRAME_RATE_LIMIT set by a tester is a session override (the in-game menu's later choice is still saved).
 """
 
 from pathlib import Path
 
 DEFAULT_MODE = '23'  # their default (lbp3_settings.h lbp3_60fps_mode: X, the full interpolation)
+DEFAULT_LIMIT = 60   # frame_rate_limit when lbppc.ini has no line (BbSettings::FrameRateDefault)
+
+
+def online_at_30(env: dict) -> bool:
+    """LBPPC_60FPS_ONLINE=0: online sessions stay at 30 (the rule before 0.2.0)."""
+    return env.get('LBPPC_60FPS_ONLINE', '') == '0'
 
 # The slow-PC start-up rule (merge M-R7, LBPPC_60FPS_SLOW_START=1, off by default; E8): the game writes this file next
 # to lbppc.ini during a 60 fps session (gpu/shim/lbp3_frame_rate.cpp). A session on the same GPU (BB_GPU_ID) that
@@ -63,11 +70,11 @@ def read_key(ini: Path, name: str, fallback: str) -> str:
 
 
 def read_limit(ini: Path) -> int:
-    """frame_rate_limit from lbppc.ini; 30 when absent, unreadable or not a number."""
+    """frame_rate_limit from lbppc.ini; DEFAULT_LIMIT (60) when absent, unreadable or not a number."""
     try:
-        return normalize(int(read_key(ini, 'frame_rate_limit', '30')))
+        return normalize(int(read_key(ini, 'frame_rate_limit', str(DEFAULT_LIMIT))))
     except ValueError:
-        return 30
+        return DEFAULT_LIMIT
 
 
 def apply(env: dict, ini: Path) -> str:
@@ -81,9 +88,9 @@ def apply(env: dict, ini: Path) -> str:
         limit = read_limit(ini)
     # run.py turns these into BB_ONLINE=1 later; any of them means an online session.
     online = env.get('BB_ONLINE') == '1' or bool(env.get('BB_SHADNET_NPID')) or bool(env.get('LBPPC_NP_USER'))
-    if limit != 30 and online and env.get('LBPPC_60FPS_ONLINE') != '1':
+    if limit != 30 and online and online_at_30(env):
         env['LBPPC_FRAME_RATE_LIMIT'] = '30'
-        return f'Frame rate: limit {limit} kept at 30 online (60 fps waits for the co-op check)'
+        return f'Frame rate: limit {limit} kept at 30 online (LBPPC_60FPS_ONLINE=0)'
     if limit == 30 or env.get('LBPPC_60FPS') == '0':
         return ''
     # Frame generation adds its frames between the drawn ones (merge M-R11, Ethan: both together). Their rule (never
@@ -101,6 +108,10 @@ def apply(env: dict, ini: Path) -> str:
                     f'steps a second (under {SLOW_STEPS}; LBPPC_60FPS_SLOW_START)')
     env['LBPPC_FRAME_RATE_LIMIT'] = str(limit)
     env.setdefault('LBPPC_60FPS', DEFAULT_MODE)
+    if online:
+        # The 60 fps hooks bring the free camera's (and teleport's, the Create mouse's) with them: off online, as
+        # before 0.2.0 (src/runtime_lbp3_60fps.c, LBP3_FREECAM=0). A tester's LBPPC_FREECAM is kept.
+        env.setdefault('LBPPC_FREECAM', '0')
     with_fg = f', frame generation {frame_gen} too' if frame_gen != 'off' else ''
     # Assigned, not defaulted: the launcher always sets LBPPC's 30 FPS pacing (BB_VBLANK_HZ=0, BB_FPS_LIMIT=30 from
     # its latency setting), which would hold every second flip of a pass. LBPPC_FRAME_RATE_PACING=keep leaves them.

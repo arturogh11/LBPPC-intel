@@ -43,8 +43,9 @@ bool CapturesInput();
 
 /// lbp3 (merge M-R6; the menu file, window.cpp): 1 opens the menu, 0 closes it, -1 toggles.
 void SetMenuOpen(int open);
-/// lbp3 (merge M-R6): selects a page on the next menu frame ("picture", "frame_rate", "display", "camera", "controls",
-/// "counter", its title or its number). False: no such page.
+/// lbp3 (merge M-R6): selects a page on the next menu frame. M-R13: the seven pages ("frame_rate", "display",
+/// "controls", "counter", "game", "capture", "about", a title or a number 0..6); the old pages' names ("picture",
+/// "camera", "players", "trophies", "recording") open the page that now holds their rows. False: no such page.
 bool ShowTab(const std::string& name);
 
 /// lbp3 (merge M-R7): window thread, once per poll: the menu's button mapping wrote input.ini, reload it (as F8).

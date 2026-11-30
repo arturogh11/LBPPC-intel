@@ -17,11 +17,15 @@ class FrameRateEnvTest(unittest.TestCase):
         path.write_text(text, encoding='utf-8')
         return path
 
-    def test_default_is_the_original_game(self):
+    def test_default_is_60(self):
+        # 0.2.0 (Ethan): no frame_rate_limit line = 60; an explicit 30 stays the original game.
+        for ini in (self.ini('upscaler=fsr3\n'), Path('missing.ini')):
+            env = {}
+            self.assertIn('limit 60, extra frames on', frame_rate_env.apply(env, ini))
+            self.assertEqual(env['LBPPC_FRAME_RATE_LIMIT'], '60')
+        self.assertEqual(frame_rate_env.read_limit(self.ini('frame_gen=off\n')), 60)
         env = {}
-        self.assertEqual(frame_rate_env.apply(env, self.ini('upscaler=fsr3\n')), '')
-        self.assertEqual(env, {})
-        self.assertEqual(frame_rate_env.apply(env, Path('missing.ini')), '')
+        self.assertEqual(frame_rate_env.apply(env, self.ini('frame_rate_limit=30\n')), '')
         self.assertEqual(env, {})
 
     def test_limit_above_30_installs_the_extra_frames(self):
@@ -38,22 +42,32 @@ class FrameRateEnvTest(unittest.TestCase):
         self.assertEqual(frame_rate_env.read_limit(self.ini('frame_rate_limit=5000\n')), 1000)
         self.assertEqual(frame_rate_env.read_limit(self.ini('frame_rate_limit=-7\n')), -1)
         self.assertEqual(frame_rate_env.read_limit(self.ini('frame_rate_limit=0\n')), 0)
-        self.assertEqual(frame_rate_env.read_limit(self.ini('frame_rate_limit=x\n')), 30)
+        self.assertEqual(frame_rate_env.read_limit(self.ini('frame_rate_limit=x\n')), 60)
         self.assertEqual(frame_rate_env.read_limit(self.ini('frame_rate_limit=60\nframe_rate_limit=120\n')), 120)
 
-    def test_online_stays_at_30(self):
+    def test_online_runs_the_limit_too(self):
+        # 0.2.0 (Ethan's co-op test at 60): online as offline, the free camera's hooks off there.
         for online in ({'BB_ONLINE': '1'}, {'BB_SHADNET_NPID': 'player'}, {'LBPPC_NP_USER': 'player'}):
-            env = dict(online)
+            for opt in ({}, {'LBPPC_60FPS_ONLINE': '1'}):
+                env = dict(online, **opt)
+                self.assertIn('extra frames on', frame_rate_env.apply(env, self.ini('frame_rate_limit=144\n')))
+                self.assertEqual(env['LBPPC_FRAME_RATE_LIMIT'], '144')
+                self.assertEqual(env['LBPPC_60FPS'], frame_rate_env.DEFAULT_MODE)
+                self.assertEqual(env['LBPPC_FREECAM'], '0')
+        env = {}
+        frame_rate_env.apply(env, self.ini('frame_rate_limit=60\n'))
+        self.assertNotIn('LBPPC_FREECAM', env)  # offline: the free camera as before
+
+    def test_online_opt_out_stays_at_30(self):
+        for online in ({'BB_ONLINE': '1'}, {'BB_SHADNET_NPID': 'player'}, {'LBPPC_NP_USER': 'player'}):
+            env = dict(online, LBPPC_60FPS_ONLINE='0')
             line = frame_rate_env.apply(env, self.ini('frame_rate_limit=144\n'))
-            self.assertIn('online', line)
+            self.assertIn('kept at 30 online (LBPPC_60FPS_ONLINE=0)', line)
             self.assertEqual(env['LBPPC_FRAME_RATE_LIMIT'], '30')
             self.assertNotIn('LBPPC_60FPS', env)
             self.assertNotIn('BB_VBLANK_HZ', env)
-
-    def test_online_check_switch(self):
-        env = {'BB_ONLINE': '1', 'LBPPC_60FPS_ONLINE': '1'}
-        frame_rate_env.apply(env, self.ini('frame_rate_limit=60\n'))
-        self.assertEqual(env['LBPPC_60FPS'], frame_rate_env.DEFAULT_MODE)
+        env = {'LBPPC_60FPS_ONLINE': '0'}  # offline: no effect
+        self.assertIn('extra frames on', frame_rate_env.apply(env, self.ini('')))
 
     def test_session_override_and_tester_choices_win(self):
         env = {'LBPPC_FRAME_RATE_LIMIT': '120', 'LBPPC_60FPS': '3', 'BB_VBLANK_HZ': '0',
@@ -102,13 +116,14 @@ class FrameRateEnvTest(unittest.TestCase):
             env = dict(base)
             self.assertEqual(frame_rate_env.session(env, self.ini('frame_rate_limit=30\n')), '')
             self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT']), (base['BB_VBLANK_HZ'], base['BB_FPS_LIMIT']))
-        # Online (the launcher signed in): 30, the launcher's pacing kept; beta.env's lift (run.py's environment).
+        # Online (the launcher signed in): the limit as offline; beta.env's opt-out (run.py's environment): 30, the
+        # launcher's pacing kept.
         env = dict(launcher, BB_SHADNET_NPID='player')
-        self.assertIn('online', frame_rate_env.session(env, self.ini('frame_rate_limit=60\n')))
-        self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT'], env['LBPPC_FRAME_RATE_LIMIT']), ('0', '30', '30'))
-        env = dict(launcher, BB_SHADNET_NPID='player', LBPPC_60FPS_ONLINE='1')
         self.assertIn('extra frames on', frame_rate_env.session(env, self.ini('frame_rate_limit=60\n')))
         self.assertEqual(env['BB_VBLANK_HZ'], '60')
+        env = dict(launcher, BB_SHADNET_NPID='player', LBPPC_60FPS_ONLINE='0')
+        self.assertIn('online', frame_rate_env.session(env, self.ini('frame_rate_limit=60\n')))
+        self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT'], env['LBPPC_FRAME_RATE_LIMIT']), ('0', '30', '30'))
         # Slow-PC start rule from the Debug page ('1'), off as the launcher sends it ('0').
         ini = self.ini('frame_rate_limit=60\n')
         self.history(ini, 'gpu_id=\nwindows=20\nsteps_per_s=11.8\n')
@@ -142,7 +157,7 @@ class FrameRateEnvTest(unittest.TestCase):
         for online in ({'BB_SHADNET_NPID': 'player'}, {'BB_ONLINE': '1'}):
             env = dict(online)
             self.assertNotIn('Create mode mouse', frame_rate_env.session(env, ini))
-            self.assertNotIn('LBPPC_FREECAM', env)
+            self.assertEqual(env.get('LBPPC_FREECAM'), '0')  # online at 60: the camera hooks' free camera off
         env = {'LBPPC_FREECAM': '0'}  # a tester's choice
         frame_rate_env.session(env, ini)
         self.assertEqual(env['LBPPC_FREECAM'], '0')

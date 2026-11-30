@@ -540,6 +540,21 @@ add_executable(game-menu-test EXCLUDE_FROM_ALL ../tests/test_game_menu.cpp shim/
     shim/bbport_menu_request.cpp)
 target_include_directories(game-menu-test PRIVATE shim)
 target_compile_options(game-menu-test PRIVATE -UNDEBUG)
+# lbppc (M-R13): the in-game menu's row table, seven pages, controller rules and the one-time move to the LBPPC look:
+# ninja -C out/gpu menu-rows-test.
+add_executable(menu-rows-test EXCLUDE_FROM_ALL ../tests/test_menu_rows.cpp shim/bbport_menu_rows.cpp
+    shim/bbport_settings.cpp shim/lbp3_menu_options.cpp shim/lbp3_window_fit.cpp)
+target_include_directories(menu-rows-test PRIVATE shim)
+target_compile_options(menu-rows-test PRIVATE -UNDEBUG -Wall -Wextra)
+# lbppc (M-R13): the LBPPC look drawn off screen without the game or a GPU (PNGs of our own menu only) and its layout
+# numbers checked: ninja -C out/gpu menu-preview, then menu-preview <folder> (no folder: the checks only).
+add_executable(menu-preview EXCLUDE_FROM_ALL tools/menu_preview.cpp shim/bbport_menu_skin.cpp
+    shim/bbport_menu_rows.cpp shim/lbp3_ui_style.cpp third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp
+    third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp)
+target_include_directories(menu-preview PRIVATE shim third_party/imgui)
+target_compile_definitions(menu-preview PRIVATE LBP3_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts")
+target_compile_options(menu-preview PRIVATE -UNDEBUG)
+target_link_libraries(menu-preview PRIVATE miniz::miniz)
 
 # lbp3 (merge M-R8): their tests/test_perf_overlay.cpp and test_graphics_settings.cpp adapted to the merged settings,
 # and the in-game bug report's zip: ninja perf-overlay-test graphics-settings-test bug-report-test.

@@ -126,6 +126,21 @@ with `Sync: DIFFERENCE` or `Sync: WATCH` are the interesting ones.
 - [ ] Display page: change display mode and window size while playing. Any crash?
 - [ ] Trophies page: does the list show your trophies with pictures? Earn one: does the notice show?
 
+### The menu's LBPPC look and seven pages (beta 2)
+From beta 2 the in-game menu has **LBPPC's own look** (the launcher's night blue, lime stitching and cardboard tags)
+and **seven pages**: Frame rate, Display (with the old Picture page), Controls (with Players), Counter, Game
+(Trophies, the save list, Discord, mute, the menu look), Capture (Recording, free camera, bug hunting) and About.
+If you were on the old default look you are moved to the new one once; **Game > Menu look** has LBPPC,
+LittleBigPlanet 3 PC and Plain.
+- [ ] With a controller only: open the menu, move with up / down, change switches and choices with left / right,
+      change page with L1 / R1, close with Circle. Could you reach and change everything without the mouse?
+- [ ] The strip above the buttons: does it explain the setting under the cursor and say when it applies ("Applies at
+      once", "After a restart", why something is greyed)? Any text cut off?
+- [ ] Counter page: tick a readout. Does the counter show it at once, while the menu is still open?
+- [ ] Change the frame rate from 30: does the footer say "Frame rate: after a restart", and does Triangle offer
+      Apply and restart?
+- [ ] At your resolution (720p, 1080p, 1440p, 4K): readable? Anything cut off? Tell us your resolution.
+
 ### The PC settings button in the game's Settings screen
 - [ ] Pause, Settings, PC (at the bottom), **PC settings**: does LBPPC's menu open, with a controller and with the
       keyboard? Its description shown beside the button?

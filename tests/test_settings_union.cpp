@@ -42,10 +42,21 @@ int main() {
     }
     auto& v = S::Get();
 
-    // Defaults: LBPPC behaviour (30 fps, no Create mouse, trophies on).
+    // Defaults: LBPPC behaviour (60 fps since 0.2.0, no Create mouse, trophies on).
     std::ofstream(path) << "# empty\n";
     S::Load();
-    assert(v.frame_rate_limit == 30 && S::FrameRateLimit() == 30 && !S::ExtraFramesWanted());
+    assert(v.frame_rate_limit == S::FrameRateDefault && S::FrameRateDefault == 60 && S::FrameRateLimit() == 60 &&
+           S::ExtraFramesWanted() && !S::FrameRateNeedsRestart());
+    // Online at 60 since 0.2.0; LBPPC_60FPS_ONLINE=0 keeps online sessions at 30.
+    SetEnv("BB_ONLINE", "1");
+    assert(!S::FrameRateOnline());
+    SetEnv("LBPPC_60FPS_ONLINE", "1");
+    assert(!S::FrameRateOnline());
+    SetEnv("LBPPC_60FPS_ONLINE", "0");
+    assert(S::FrameRateOnline());
+    SetEnv("BB_ONLINE", "");
+    assert(!S::FrameRateOnline());
+    SetEnv("LBPPC_60FPS_ONLINE", "");
     assert(!v.mouse_create && v.mouse_create_buttons && v.mouse_create_menus && v.mouse_create_speed == 1.0f);
     assert(v.trophies && S::TrophiesOn() && v.menu_tab == 0 && v.bloom && v.async_shaders);
 
@@ -153,16 +164,19 @@ int main() {
     assert(Has(Read(path), "frame_rate_limit=120"));
     SetEnv("LBPPC_FRAME_RATE_LIMIT", "");
 
-    // Online: 30 (S3) unless the co-op test lifts it.
+    // Online: the limit as offline since 0.2.0; LBPPC_60FPS_ONLINE=0 keeps it at 30 (the rule before).
     assert(!S::FrameRateOnline());
     SetEnv("BB_SHADNET_NPID", "test");
-    assert(S::FrameRateOnline());
-    SetEnv("LBPPC_60FPS_ONLINE", "1");
     assert(!S::FrameRateOnline());
+    SetEnv("LBPPC_60FPS_ONLINE", "0");
+    assert(S::FrameRateOnline());
     SetEnv("LBPPC_60FPS_ONLINE", "");
     SetEnv("BB_SHADNET_NPID", "");
     SetEnv("BB_ONLINE", "1");
+    assert(!S::FrameRateOnline());
+    SetEnv("LBPPC_60FPS_ONLINE", "0");
     assert(S::FrameRateOnline());
+    SetEnv("LBPPC_60FPS_ONLINE", "");
     SetEnv("BB_ONLINE", "");
 
     // Trophies: LBPPC_TROPHIES=0 is a session value, the file's choice stays.

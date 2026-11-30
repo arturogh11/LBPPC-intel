@@ -607,5 +607,6 @@
  "Key saved. It is checked once your game is set up.",
  "Only 0-9 and A-F (spaces and 0x are fine).",
  "A trophy key is 32 hex digits; this has {count}.",
- "keys.json could not be saved: {error}"
+ "keys.json could not be saved: {error}",
+ "The game draws the extra frames itself, online too."
 ]

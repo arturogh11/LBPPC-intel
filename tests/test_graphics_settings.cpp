@@ -50,7 +50,7 @@ int main() {
     }
     S::Load();
     assert(!v.bloom && !v.async_shaders && v.record_generated && v.effect_capture && v.bug_report && !v.report_picture);
-    assert(v.frame_rate_limit == 30); // their fps_limit is not LBPPC's frame rate limit
+    assert(v.frame_rate_limit == S::FrameRateDefault); // their fps_limit is not LBPPC's frame rate limit
     // The menu's live display choice (window.cpp applies it): never saved.
     v.display_mode = 2;
     v.monitor = 1;

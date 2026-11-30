@@ -3295,15 +3295,14 @@ class ExtrasPage:
                 cy += 18
         self.trophy_key_row(x, cy + 4, w)
         launcher.label('label:menu_style', right, gy + 42, t('In-game menu look'))
-        looks = [t(name) for name in LO.MENU_LOOKS]
-        try:
-            look = min(max(int(self.ini.values.get('menu_style', '0')), 0), len(looks) - 1)
-        except ValueError:
-            look = 0
+        names, styles, look = LO.menu_looks(self.ini.values)  # M-R13: the menu's three looks, by menu_style value
+        looks = [t(name) for name in names]
         self.look = tk.StringVar(value=looks[look])
         box = ttk.Combobox(launcher, textvariable=self.look, values=looks, state='readonly', font=UI_FONT,
                            style='Night.TCombobox')
-        box.bind('<<ComboboxSelected>>', lambda _e: (self.ini.save('menu_style', str(looks.index(self.look.get()))),
+        box.bind('<<ComboboxSelected>>', lambda _e: (self.ini.save('menu_style_seen', str(LO.MENU_LOOK_DEFAULT)),
+                                                    self.ini.save('menu_style',
+                                                                  str(styles[looks.index(self.look.get())])),
                                                     launcher.selection_clear()))
         scene.widget(box, right, gy + 64, half, 28)
         launcher.text(right + 2, gy + 98, launcher.fit(t('The look of the Insert menu and the counter.'), half),

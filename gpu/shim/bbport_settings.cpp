@@ -86,6 +86,7 @@ struct IntKey {
 };
 constexpr IntKey IntKeys[] = {
     {"menu_style", &Values::menu_style, 0, MenuStyleCount - 1},
+    {"menu_style_seen", &Values::menu_style_seen, 0, 99}, // M-R13
     {"overlay_corner", &Values::overlay_corner, 0, 3},
     {"overlay_scale", &Values::overlay_scale, 50, 300},
     {"overlay_opacity", &Values::overlay_opacity, 0, 100},
@@ -141,7 +142,7 @@ bool Set(Values& v, const std::string& key, const std::string& value) {
         return true;
     }
     if (key == "menu_tab") {
-        v.menu_tab = std::clamp(i, 0, 15);
+        v.menu_tab = std::clamp(i, 0, 31); // M-R13: 20.. the seven pages (MenuRows::SavedBase), 0..9 older builds'
         return true;
     }
     if (key == "upscaler") {
@@ -309,6 +310,7 @@ void Load() {
     v.fsr4_method_problem = nullptr;
     v.object_motion_cache = false;
     v.fsr_compatibility_options = false;
+    v.menu_style_seen = 0; // M-R13: from the file (below)
     if (FILE* file = std::fopen(Path(), "r")) {
         char line[256];
         std::vector<std::pair<std::string, std::string>> lines; // merge M-R9: for TranslateTheirOverlay
@@ -327,6 +329,15 @@ void Load() {
         if (TranslateTheirOverlay(v, lines)) {
             std::printf("Settings: LittleBigPlanet 3 PC's overlay keys (show_fps, overlay_*) read as LBPPC's counter\n");
         }
+    }
+    // M-R13 (design decision 2): a file on look 0 that has not seen the LBPPC look moves to it once. Every Save writes
+    // menu_style, so "never chose" and "chose 0" look the same; menu_style_seen tells them apart from now on.
+    if (v.menu_style_seen < MenuStyleStitched) {
+        if (v.menu_style == MenuStyleLbppc) {
+            v.menu_style = MenuStyleStitched;
+            std::printf("Settings: menu look moved to the LBPPC look (once; Plain is in the Look list)\n");
+        }
+        v.menu_style_seen = MenuStyleStitched;
     }
     // Environment overrides (scripts, A/B tests).
     if (const char* env = std::getenv("BB_UPSCALER")) {

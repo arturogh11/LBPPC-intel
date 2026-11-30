@@ -37,13 +37,34 @@ REPORTS_HINT = N_('Saved on this PC; nothing is sent. The picture shows what is 
 # the menu's order).
 GAME_EXTRAS = [('trophies', N_('Trophies'), True),
                ('save_chooser', N_('Save list with pictures'), False),
-               ('mute_unfocused', N_('Mute when the game is in the background'), False)]
+               ('mute_unfocused', N_('Mute in the background'), False)]
 GAME_EXTRAS_HINTS = {'save_chooser': N_('A list to pick from when the game asks which save to use.')}
-MENU_LOOKS = [N_('LBPPC'), N_('LittleBigPlanet 3 PC (dark)'), N_('LittleBigPlanet 3 PC (craft)'),
-              N_('LittleBigPlanet 3 PC (sidebar)')]
+# M-R13: the in-game menu's Look list (bbport_overlay.cpp LookRows): three looks, with their lbppc.ini menu_style
+# values. Looks 1 and 2 (LittleBigPlanet 3 PC's dark and craft colours) keep working and are listed only while chosen.
+MENU_LOOKS = [N_('LBPPC'), N_('LittleBigPlanet 3 PC'), N_('Plain')]
+MENU_LOOK_VALUES = [4, 3, 0]
+MENU_LOOKS_KEPT = {1: N_('LittleBigPlanet 3 PC (dark)'), 2: N_('LittleBigPlanet 3 PC (craft)')}
+MENU_LOOK_DEFAULT = 4
+
+
+def menu_looks(values):
+    """The Look list for lbppc.ini's values: (names, menu_style values, the index of the current one). A file on
+    look 0 that has not seen the LBPPC look (no menu_style_seen) shows LBPPC: the game moves it there once
+    (bbport_settings.cpp Load)."""
+    try:
+        current = int(values.get('menu_style', MENU_LOOK_DEFAULT))
+    except ValueError:
+        current = MENU_LOOK_DEFAULT
+    if current == 0 and 'menu_style_seen' not in values:
+        current = MENU_LOOK_DEFAULT
+    names, styles = list(MENU_LOOKS), list(MENU_LOOK_VALUES)
+    if current in MENU_LOOKS_KEPT:
+        names.append(MENU_LOOKS_KEPT[current])
+        styles.append(current)
+    return names, styles, styles.index(current) if current in styles else 0
 
 # The Controls page's "Controllers" panel.
-CONTROLS = [('pad_background', N_('Controllers work while the game is in the background'), True),
+CONTROLS = [('pad_background', N_('Controllers in the background'), True),
             ('mouse_create', N_('Mouse in Create mode'), False)]
 GYRO_RANGE = (0.25, 4.0)  # the slider (log scale); the menu also allows 0 (motion off)
 # Players on this PC (#45): lbppc.ini local_players, 1..4 (scripts/local_players_env.py -> LBPPC_LOCAL_PLAYERS,
@@ -52,7 +73,7 @@ LOCAL_PLAYERS_KEY = 'local_players'
 LOCAL_PLAYERS = ['1', '2', '3', '4']
 LOCAL_PLAYERS_HINTS = {
     1: N_('Each player\'s controller and the button details: in the game, Insert > Controls.'),
-    2: N_('Each further controller is another player (player 1 keeps the keyboard and mouse); Insert > Players '
+    2: N_('Each further controller is another player (player 1 keeps the keyboard and mouse); Insert > Controls '
           'picks who has which. Not tested online yet. Used at the next start.'),
 }
 
@@ -74,12 +95,12 @@ IN_GAME_ONLY = {
     'overlay_scale': "the counter's look", 'overlay_opacity': "the counter's look",
     'overlay_layout': "the counter's look",
     'keyboard_player': 'only matters with several local players (a test switch)',
-    'player1_pad': 'needs the connected controllers (Insert > Players)', 'player2_pad': 'as player1_pad',
+    'player1_pad': 'needs the connected controllers (Insert > Controls)', 'player2_pad': 'as player1_pad',
     'player3_pad': 'as player1_pad', 'player4_pad': 'as player1_pad',
     'menu_tab': 'the menu\'s last page, not a setting',
-    'bloom': 'a picture switch next to the upscaler (Insert > Picture)',
+    'bloom': 'a picture switch next to the upscaler (Insert > Display)',
     'async_shaders': 'LittleBigPlanet 3 PC\'s compiler switch; the Debug page has Background shader builds',
-    'dlss_model': 'a DLSS detail (Insert > Picture)',
+    'dlss_model': 'a DLSS detail (Insert > Display)',
 }
 
 
@@ -87,5 +108,5 @@ def launcher_keys():
     """Every lbppc.ini key a launcher control writes (outside the Game page's list: frame_gen, frame_rate_limit)."""
     keys = {key for key, _name, _on in COUNTER_MAIN + COUNTER_MORE + RECORDING + REPORTS + GAME_EXTRAS + CONTROLS}
     keys |= {key for key, _name, _on, _hint in DEBUG}
-    return keys | {'menu_style', 'gyro_sensitivity', 'discord_in_game', 'frame_gen', 'frame_rate_limit',
-                   LOCAL_PLAYERS_KEY}
+    return keys | {'menu_style', 'menu_style_seen', 'gyro_sensitivity', 'discord_in_game', 'frame_gen',
+                   'frame_rate_limit', LOCAL_PLAYERS_KEY}
