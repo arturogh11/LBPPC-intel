@@ -2722,7 +2722,7 @@ void Menu() {
     Hint("One line: the values side by side, short; the graph is left out. 0% opacity is no background.");
     PageSection("Menu look");
     static const char* const looks[] = {"LBPPC", "LittleBigPlanet 3 PC (dark)", "LittleBigPlanet 3 PC (craft)",
-                                        "LittleBigPlanet 3 PC (their menu: sidebar)"};
+                                        "LittleBigPlanet 3 PC (sidebar)"};
     ChoiceCombo("Look", s.menu_style, looks);
     Hint("The look of this menu and the counter, from LittleBigPlanet 3 PC (Inter, icons). Their menu: their page "
          "layout too (a sidebar of pages, switches; L1 / R1 or Q / E change page). Applies at once.");

@@ -105,17 +105,19 @@ LATENCY = [(N_('On (NVIDIA Reflex / AMD Anti-Lag 2)'), 'on'), (N_('On + Boost (N
 # lbppc.ini frame_rate_limit (LittleBigPlanet 3 PC's 60 fps, merge step S3): the game draws the in-between frames
 # itself (the menu's names). Offline only for now (scripts/frame_rate_env.py). merge M-R11 (Ethan): a list of its own;
 # frame generation adds its frames between the drawn ones (LBPPC_60FPS_WITH_FG=0: their never-both rule).
-FRAME_RATE_LIST = [(N_('30 (original)'), '30'), (N_('60 (beta, offline)'), '60'), (N_('120 (beta, offline)'), '120'),
-                   (N_('Match display (beta, offline)'), '0')]
+FRAME_RATE_LIST = [(N_('30 (original)'), '30'), (N_('60 (beta)'), '60'), (N_('120 (beta)'), '120'),
+                   (N_('Match display (beta)'), '0')]
 FRAME_RATES = {'rate60': '60', 'rate120': '120', 'rate0': '0'}  # launcher.json frame_gen values before M-R11
 # A limit the in-game menu set that is not in the list (unlimited, a custom number): shown as itself, kept on save.
 FRAME_RATE_CUSTOM = 'custom'
 OPTIONS = [('resolution', N_('Resolution'), RESOLUTIONS, N_('Wider than 16:9 shows more of the level.')),
-           ('display', N_('Display'), DISPLAY_MODES, N_('Borderless suits most screens; a full-size window is shrunk.')),
-           ('frame_rate', N_('Frame rate'), FRAME_RATE_LIST, N_('The game steps 30 times a second; more is smoother.')),
-           ('frame_gen', N_('Frame generation'), FRAME_GENS, N_('Generated frames between the game\'s: 2x the rate.')),
+           ('display', N_('Display mode'), DISPLAY_MODES,
+            N_('Borderless suits most screens; a full-size window is shrunk.')),
+           # merge M-R11: both hints follow the choices (Launcher.frame_rate_hint).
+           ('frame_rate', N_('Frame rate'), FRAME_RATE_LIST, N_('Above 30 the game draws extra frames itself.')),
+           ('frame_gen', N_('Frame generation'), FRAME_GENS, N_('Adds generated frames between the game\'s.')),
            ('latency', N_('Low latency'), LATENCY, N_('Less delay between your input and the screen.')),
-           ('upscaling', N_('Upscaling'), UPSCALING, N_('Sharper when the resolution is below your screen\'s.')),
+           ('upscaling', N_('Upscaling (FSR 1)'), UPSCALING, N_('Sharper when the resolution is below your screen\'s.')),
            ('language', N_('Language'), None, N_('The game and this launcher. Automatic follows Windows.'))]
 # The game's language: the PS4 system language LittleBigPlanet 3 reads (BB_LANGUAGE, runtime_services.c), numbered as
 # the game's own E_LANG list and the PS4's. The US edition allows only English and French by itself; LBPPC lifts that
@@ -171,23 +173,25 @@ DIAGNOSTICS = [('frame_stats', 'BB_FRAME_STATS', N_('Frame log'), N_('Frame rate
                 N_('What the game waited for in each slow frame, and the CPU each thread used.'), False),
                ('positions', 'LBPPC_POS_LOG', N_('Player positions'),
                 N_('Each player\'s position and buttons at every step. Large logs: for chasing a bug.'), False),
-               ('no_readback', 'LBPPC_WRITE_FAULT_NO_READBACK', N_('Skip GPU readbacks'),
+               ('no_readback', 'LBPPC_WRITE_FAULT_NO_READBACK', N_('Skip slow GPU reads'),
                 N_('Faster in busy levels. Turn it off if something flickers or looks wrong.'), True),
                ('toggles', 'LBPPC_TOGGLES', N_('Optimization switches'),
                 N_('Turns optimizations off while the game runs, from user/toggles.txt. For chasing a bug.'), False),
                ('friends_log', 'LBPPC_FRIENDS_LOG', N_('Friends menu log'),
                 N_('What the game\'s Friends menu holds, every 5 seconds while online.'), False),
                ('async_shaders', 'BB_ASYNC_PIPELINES', N_('Background shader builds'),
-                N_('A shader the game hasn\'t used before is built without pausing the game. Off: no pop-in, but '
-                   'the game can freeze for a moment the first time.'), True),
+                N_('Builds new shaders without pausing. Off: no pop-in, but short freezes.'), True),
                # merge M-R7: the 60 fps start-up rule for slow PCs (off; E8). Only acts with a frame rate above 30.
-               ('slow_start', 'LBPPC_60FPS_SLOW_START', N_('Start slow PCs at 30'),
-                N_('With a frame rate above 30: if the last such session ran the game under 25 steps a second on '
-                   'this PC, the next one starts at 30.'), False),
+               ('slow_start', 'LBPPC_60FPS_SLOW_START', N_('Next start at 30 if this PC was too slow'),
+                N_('If the last session above 30 ran too slowly.'), False),
                # merge M-R10: the same rule while playing (off; E8): 15 s under 25 steps a second -> 30 for the session.
-               ('slow_pc', 'LBPPC_60FPS_SLOW_PC', N_('Drop slow PCs to 30'),
-                N_('With a frame rate above 30: when the game runs under 25 steps a second for 15 seconds, it goes '
-                   'to 30 for the rest of the session.'), False)]
+               ('slow_pc', 'LBPPC_60FPS_SLOW_PC', N_('Go to 30 while playing if this PC is too slow'),
+                N_('After 15 seconds of running too slowly, for the rest of the session.'), False)]
+# merge M-R11 (design review): the Debug page's three panels, in this order; the lbppc.ini switches (LO.DEBUG) go with
+# the logs. The test rules only act above 30 (greyed at 30).
+DEBUG_PANELS = [(N_('Logs'), ('frame_stats', 'profile', 'positions', 'friends_log')),
+                (N_('Fixes'), ('async_shaders', 'no_readback', 'toggles')),
+                (N_('Test rules: frame rate above 30'), ('slow_start', 'slow_pc'))]
 # The counter, recording, reports, the Create mouse and the other lbppc.ini switches the in-game menu also changes:
 # launcher_options.py (Extras, Controls and Debug pages; merge M-R11).
 DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': 'dlss', 'latency': 'on',
@@ -1784,6 +1788,12 @@ class LogWindow:
         scene.widget(self.text, x, y, w, h)
         scene.widget(down, x + w + 2, y, bar, h)
         scene.widget(across, x, y + h + 2, w, bar)
+        # merge M-R11 (design review): the log file itself, once a link in the launcher's bottom bar.
+        link = scene.create_text(panel_x + panel_w - 22, panel_y + 21, text=t('Open log file'), anchor='e',
+                                 font=('Segoe UI Semibold', 10), fill=theme.hex_colour((200, 225, 150)))
+        scene.tag_bind(link, '<Button-1>', lambda _e: LOG.is_file() and open_path(LOG))
+        scene.tag_bind(link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
+        scene.tag_bind(link, '<Leave>', lambda _e: scene.configure(cursor=''))
         if CUSTOM_FRAME:
             TitleBar(top, scene, t('Game log'), on_close, minimise=False)
 
@@ -2007,13 +2017,13 @@ class Launcher(tk.Tk):
                                style='Night.TCombobox')
             box.bind('<<ComboboxSelected>>', lambda _e, k=key: (self.store(), self.selection_clear(),
                                                                 k == 'language' and self.language_changed(),
-                                                                k == 'frame_rate' and self.frame_rate_hint()))
+                                                                self.setting_changed(k)))
             scene.widget(box, cx, cy + 22, half, 28)
             hint_item = self.text(cx + 2, cy + 54, self.fit(t(hint), half))
             self.choices[key] = (var, values)
-            if key == 'frame_rate':
-                self.frame_rate_hint_item, self.frame_rate_hint_text = hint_item, self.fit(t(hint), half)
-                self.frame_rate_half = half
+            self.hint_items = getattr(self, 'hint_items', {})
+            self.hint_items[key] = hint_item
+            self.frame_rate_half = half
         # Save file: the eighth cell (save_files.py). Its list ends with New save file... and Manage...
         index = len(OPTIONS)
         self.save_x, self.save_y = (x + 20, right)[index % 2], y + 44 + (index // 2) * 76
@@ -2027,8 +2037,8 @@ class Launcher(tk.Tk):
                              'e', size=13, tilt=2)
         box_w = int(half - self.save_edit.width - 12)
         scene.widget(self.save_box, self.save_x, self.save_y + 22, box_w, 28)
-        self.text(self.save_x + 2, self.save_y + 54, self.fit(t('Separate progress. Settings, DLC and your '
-                                                                  'online account are shared.'), half))
+        self.text(self.save_x + 2, self.save_y + 54, self.fit(t('Separate progress. Settings and your account are '
+                                                                  'shared.'), half))
         self.save_half = half
         self.fill_save_files()
 
@@ -2103,12 +2113,11 @@ class Launcher(tk.Tk):
         self.state_dot = scene.create_oval(dot, y + 24, dot + 12, y + 36, fill=MUTED, outline='')
         self.state_label = self.text(dot + 20, y + 30, t('Ready'), ('Segoe UI Semibold', 11), TEXT, 'w', width=200)
         lx = WIDTH - 28
-        for text, action in reversed((('Discord', lambda: webbrowser.open(DISCORD)),
-                                      (N_('Show log'), self.toggle_log), (N_('Make a report'), self.report),
-                                      (N_('Log file'), lambda: LOG.is_file() and open_path(LOG)),
-                                      (N_('Import save'), self.import_save),
-                                      (N_('Saves'), lambda: open_path(USER)),
-                                      (N_('Shortcut'), self.make_shortcut))):
+        # merge M-R11 (design review): four links; the log file opens from the log window, Import a PS4 save and the
+        # saves folder from the Save file list.
+        for text, action in reversed(((N_('Shortcut'), self.make_shortcut), (N_('Show log'), self.toggle_log),
+                                      (N_('Make a report'), self.report),
+                                      ('Discord', lambda: webbrowser.open(DISCORD)))):
             colour = '#8c9eff' if text == 'Discord' else theme.hex_colour((200, 225, 150))  # Discord's blurple, lighter
             item = self.text(lx, y + 28, t(text), ('Segoe UI Semibold', 10), colour, 'e')
             scene.tag_bind(item, '<Button-1>', lambda _e, act=action: act())
@@ -2161,6 +2170,12 @@ class Launcher(tk.Tk):
     NEW_SAVE = N_('New save file...')
     RESTORE_SAVE = N_('Restore a backup...')
     IMPORT_LBP3 = N_('Import from LittleBigPlanet 3 PC...')
+    # merge M-R11 (design review): once links in the bottom bar.
+    IMPORT_PS4 = N_('Import a PS4 save...')
+    OPEN_SAVES = N_('Open saves folder...')
+
+    def save_actions(self):
+        return [t(self.NEW_SAVE), t(self.RESTORE_SAVE), t(self.IMPORT_PS4), t(self.IMPORT_LBP3), t(self.OPEN_SAVES)]
 
     def fill_save_files(self):
         current = self.settings.get('save_file') or save_files.MAIN
@@ -2168,7 +2183,7 @@ class Launcher(tk.Tk):
         if current not in names:
             current = self.settings['save_file'] = save_files.MAIN
         shown = [t('Main') if n == save_files.MAIN else n for n in names]
-        self.save_box.configure(values=shown + [t(self.NEW_SAVE), t(self.RESTORE_SAVE), t(self.IMPORT_LBP3)])
+        self.save_box.configure(values=shown + self.save_actions())
         self.save_names = dict(zip(shown, names))
         self.save_var.set(t('Main') if current == save_files.MAIN else current)
         if hasattr(self, 'save_edit'):
@@ -2177,10 +2192,18 @@ class Launcher(tk.Tk):
     def save_file_chosen(self):
         """A save file chosen, or New save file... from the same list (SaveFileCard)."""
         choice = self.save_var.get()
-        if self.process and (choice in (t(self.NEW_SAVE), t(self.RESTORE_SAVE), t(self.IMPORT_LBP3)) or
+        if choice == t(self.OPEN_SAVES):
+            self.fill_save_files()
+            open_path(USER)
+            return
+        if self.process and (choice in self.save_actions() or
                              self.save_names.get(choice) != self.settings.get('save_file')):
             self.set_state(t('Close the game before changing save files'), WARN)
             self.fill_save_files()
+            return
+        if choice == t(self.IMPORT_PS4):
+            self.fill_save_files()
+            self.import_save()
             return
         if choice == t(self.IMPORT_LBP3):
             # LittleBigPlanet 3 PC's saves, lbp3.ini and trophy unlocks (scripts/lbp3_import.py), after a backup of ours.
@@ -2294,22 +2317,63 @@ class Launcher(tk.Tk):
         except OSError as error:
             self.set_state(t('lbppc.ini could not be saved: {error}', error=error), ERROR)
         self.store()
-        if self.process:
-            if choice != 'launcher':
-                self.stop_presence()
-            self.set_state(t('Discord status: used the next time the game starts.'), MUTED)
+        if self.process and choice != 'launcher':
+            self.stop_presence()
+        if choice == 'game':
+            self.set_state(t('Discord will show where you are in the game on your profile.'), MUTED)
+        elif self.process:
+            self.set_state(t('Used the next time the game starts.'), MUTED)
+
+    def chosen(self, key):
+        var, values = self.choices[key]
+        return next((value for name, value in values if name == var.get()), values[0][1])
+
+    def setting_changed(self, key):
+        """A Settings list changed (merge M-R11): its hints, and the state line while the game runs."""
+        self.frame_rate_hint()
+        if key == 'frame_rate' and hasattr(self, 'debug'):
+            self.debug.rules_state()
+        if key == 'frame_gen' and hasattr(self, 'extras'):
+            self.extras.refresh()
+        if self.process and key != 'language':
+            self.set_state(t('Used the next time the game starts.'), MUTED)
 
     def frame_rate_hint(self):
-        """The Frame rate cell's hint, or why a rate above 30 does not apply (online games stay at 30)."""
-        if not hasattr(self, 'frame_rate_hint_item'):
+        """The Frame rate and Frame generation cells' hints, which follow both choices and Online (merge M-R11)."""
+        if not getattr(self, 'hint_items', None) or 'frame_gen' not in self.choices:
             return
-        var, values = self.choices['frame_rate']
-        chosen = next((value for name, value in values if name == var.get()), '30')
+        half = self.frame_rate_half
+        rate, gen = self.chosen('frame_rate'), self.chosen('frame_gen')
         online = hasattr(self, 'online') and self.online.get()
-        drawn = chosen != '30'
-        text = self.fit(t('Online games stay at 30 for now.'), self.frame_rate_half) if online and drawn \
-            else self.frame_rate_hint_text
-        self.scene.itemconfigure(self.frame_rate_hint_item, text=text, fill=WARN if online and drawn else MUTED)
+        if rate == '30':
+            text, colour = t('Above 30 the game draws extra frames itself.'), MUTED
+        elif online:
+            text, colour = t('Online is ticked: this game runs at 30.'), WARN
+        else:
+            text, colour = t('Beta. Offline only: online games stay at 30.'), MUTED
+        self.scene.itemconfigure(self.hint_items['frame_rate'], text=self.fit(text, half), fill=colour)
+        dlss_missing = gen == 'dlss' and not all((BIN / name).is_file() for name in self.dlss_files())
+        if dlss_missing:
+            text, colour = t('DLSS is not installed here: FSR 3.1 is used.'), WARN
+        elif gen == 'off':
+            text, colour = t('Adds generated frames between the game\'s.'), MUTED
+        elif rate == '0' and not online:
+            text, colour = t('Adds frames between the game\'s own.'), MUTED
+        else:
+            base = 30 if online or rate == FRAME_RATE_CUSTOM else int(rate)
+            if rate == FRAME_RATE_CUSTOM and not online:
+                limit = custom_limit(ini_values().get('frame_rate_limit', '')) or '30'
+                base = int(limit) if not limit.startswith('-') else 0
+            text = t('Adds frames between the game\'s {rate}: {double} fps or more.', rate=base, double=2 * base) \
+                if base > 0 else t('Adds frames between the game\'s own.')
+            colour = MUTED
+        self.scene.itemconfigure(self.hint_items['frame_gen'], text=self.fit(text, half), fill=colour)
+
+    @staticmethod
+    def dlss_files():
+        # The bridge's name before 0.1.1 (bbport_dlss.dll) is still loaded.
+        return [name if name != 'lbppc_dlss.dll' or (BIN / name).is_file() else 'bbport_dlss.dll'
+                for name in DLSS_FILES]
 
     def start_presence(self):
         """On a thread: the game shown on the player's Discord profile (nothing when Discord isn't running)."""
@@ -2343,6 +2407,8 @@ class Launcher(tk.Tk):
         self.scene.image('online:box', theme.checkbox(self.online.get()), self.PANEL_X + 20, self.ONLINE_Y + 44)
         self.store()
         self.frame_rate_hint()
+        if hasattr(self, 'controls'):
+            self.controls.refresh()
 
     def set_account_status(self, text, colour):
         self.scene.itemconfigure(self.account_status, text=text, fill=colour)
@@ -2907,9 +2973,10 @@ class Slider:
     """A value dragged along a lime track on a Scene (log scale: equal steps double and halve), its value beside it.
     `on_change(value)` runs when the knob is let go."""
 
-    def __init__(self, scene, x, y, w, lo, hi, value, on_change, tags=()):
+    def __init__(self, scene, x, y, w, lo, hi, value, on_change, tags=(), off=False):
         self.scene, self.x, self.y, self.w, self.lo, self.hi = scene, x, y, w - 60, lo, hi
         self.on_change, self.value = on_change, value
+        self.off = off  # merge M-R11: the far left end is 0, shown as "Off" (motion sensitivity)
         self.track = scene.create_line(x, y, x + self.w, y, width=8, capstyle='round', fill=theme.FIELD_EDGE, tags=tags)
         self.fill = scene.create_line(x, y, x, y, width=8, capstyle='round', fill=theme.hex_colour(theme.LIME),
                                       tags=tags)
@@ -2929,15 +2996,15 @@ class Slider:
         return [self.track, self.fill, self.knob, self.label]
 
     def draw(self):
-        t = math.log(self.value / self.lo) / math.log(self.hi / self.lo)
-        kx = self.x + max(0.0, min(1.0, t)) * self.w
+        position = math.log(self.value / self.lo) / math.log(self.hi / self.lo) if self.value > 0 else 0.0
+        kx = self.x + max(0.0, min(1.0, position)) * self.w
         self.scene.coords(self.fill, self.x, self.y, kx, self.y)
         self.scene.coords(self.knob, kx - 9, self.y - 9, kx + 9, self.y + 9)
-        self.scene.itemconfigure(self.label, text=f'{self.value:.2f}x')
+        self.scene.itemconfigure(self.label, text=t('Off') if self.off and self.value <= 0 else f'{self.value:.2f}x')
 
     def drag(self, event):
-        t = max(0.0, min(1.0, (event.x - self.x) / self.w))
-        self.value = round(self.lo * (self.hi / self.lo) ** t, 2)
+        position = max(0.0, min(1.0, (event.x - self.x) / self.w))
+        self.value = 0.0 if self.off and position <= 0.0 else round(self.lo * (self.hi / self.lo) ** position, 2)
         self.draw()
 
 
@@ -2972,32 +3039,54 @@ class DebugPage:
         self.items = []
         scene = self.scene
         before = set(scene.find_all())
-        # merge M-R11: diagnostics only; the counter (once "Performance overlay" here) is on the Extras page.
-        # Diagnostics: a switch and what it does (Play passes them on), then the lbppc.ini ones (LO.DEBUG).
-        dy = y
-        scene.image('panel:diagnostics', theme.panel(w, h, t('Diagnostics')), x, dy)
-        for index, (key, _variable, title, hint, _on) in enumerate(DIAGNOSTICS):
-            cy = dy + 44 + index * 46
-            self.switch(f'diag:{key}', x + 20, cy, t(title), launcher.settings['diagnostics'].get(key),
-                        lambda k=key: self.toggle_diagnostic(k))
-            launcher.text(x + 52, cy + 22, self.launcher.fit(t(hint), w - 74), HINT_FONT, MUTED, 'nw')
+        # merge M-R11: diagnostics only (the counter is on the Extras page), in three panels (DEBUG_PANELS): Logs (with
+        # the lbppc.ini switches LO.DEBUG), Fixes (Clear shader cache on its title row), the test rules.
         values = ini_values()
         self.overlay = {key: values.get(key, '1' if on else '0') == '1' for key, _title, on, _hint in LO.DEBUG}
-        for index, (key, title, _on, hint) in enumerate(LO.DEBUG):
-            cy = dy + 44 + (len(DIAGNOSTICS) + index) * 46
-            self.switch(f'overlay:{key}', x + 20, cy, t(title), self.overlay[key], lambda k=key: self.toggle_overlay(k))
-            launcher.text(x + 52, cy + 22, self.launcher.fit(t(hint), w - 74), HINT_FONT, MUTED, 'nw')
-        self.diag_status = launcher.text(x + 22, dy + h - 24, t('Used the next time you press Play. '
+        diagnostics = {key: (title, hint) for key, _variable, title, hint, _on in DIAGNOSTICS}
+        self.rule_items = []
+        dy, row = y, 44
+        for panel, (title, keys) in enumerate(DEBUG_PANELS):
+            rows = len(keys) + (len(LO.DEBUG) if panel == 0 else 0)
+            ph = 44 + rows * row + 6
+            scene.image(f'panel:debug{panel}', theme.panel(w, ph, t(title)), x, dy)
+            if panel == 1:
+                self.cache_y = dy
+            for index, key in enumerate(keys):
+                cy = dy + 44 + index * row
+                name, hint = diagnostics[key]
+                self.switch(f'diag:{key}', x + 20, cy, t(name), launcher.settings['diagnostics'].get(key),
+                            lambda k=key: self.toggle_diagnostic(k))
+                item = launcher.text(x + 52, cy + 22, launcher.fit(t(hint), w - 74), HINT_FONT, MUTED, 'nw')
+                if panel == 2:
+                    self.rule_items.append((key, item, t(hint)))
+            if panel == 0:
+                for index, (key, name, _on, hint) in enumerate(LO.DEBUG):
+                    cy = dy + 44 + (len(keys) + index) * row
+                    self.switch(f'overlay:{key}', x + 20, cy, t(name), self.overlay[key],
+                                lambda k=key: self.toggle_overlay(k))
+                    launcher.text(x + 52, cy + 22, launcher.fit(t(hint), w - 74), HINT_FONT, MUTED, 'nw')
+            dy += ph + 12
+        self.diag_status = launcher.text(x + 22, dy, t('Used the next time you press Play. '
                                          'Logs go in the report from Make a report.'), HINT_FONT, MUTED, 'nw',
                                          width=w - 44)
         self.overlay_status = self.diag_status
         # Clear shader cache: the game's pipelines and shaders (user\cache\CUSA…), rebuilt at the next start.
-        link = launcher.text(x + w - 22, dy + 18, t('Clear shader cache'), ('Segoe UI Semibold', 10),
+        link = launcher.text(x + w - 22, self.cache_y + 18, t('Clear shader cache'), ('Segoe UI Semibold', 10),
                              theme.hex_colour((200, 225, 150)), 'e')
         scene.tag_bind(link, '<Button-1>', lambda _e: self.clear_shader_cache())
         scene.tag_bind(link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
         scene.tag_bind(link, '<Leave>', lambda _e: scene.configure(cursor=''))
         self.items = [item for item in scene.find_all() if item not in before]
+        self.rules_state()
+
+    def rules_state(self):
+        """The test rules only act above 30: their hints say so at 30 (merge M-R11)."""
+        rate = self.launcher.settings.get('frame_rate', '30')
+        for _key, item, hint in self.rule_items:
+            needs = rate == '30'
+            self.scene.itemconfigure(item, text=t('Needs a frame rate above 30') if needs else hint,
+                                     fill='#5c6680' if needs else MUTED)
 
     def switch(self, key, x, y, title, on, command):
         box = self.scene.image(f'{key}:box', theme.checkbox(on), x, y)
@@ -3054,6 +3143,10 @@ class DebugPage:
                                                           'press Play.'), fill=GOOD)
 
     def toggle_diagnostic(self, key):
+        if key in DEBUG_PANELS[2][1] and self.launcher.settings.get('frame_rate', '30') == '30' and \
+                not self.launcher.settings['diagnostics'].get(key):
+            self.scene.itemconfigure(self.diag_status, text=t('Needs a frame rate above 30'), fill=WARN)
+            return
         diagnostics = self.launcher.settings['diagnostics']
         diagnostics[key] = not diagnostics.get(key)
         x, y = self.box_position(f'diag:{key}')
@@ -3067,28 +3160,42 @@ class IniSwitches:
     """lbppc.ini switches on a launcher page (merge M-R11): a checkbox per key, written at once (the game reads the
     file at start; Insert in the game changes the same lines while it runs)."""
 
-    def __init__(self, launcher, status):
-        self.launcher, self.scene, self.status = launcher, launcher.scene, status
+    def __init__(self, launcher, status, changed=None):
+        self.launcher, self.scene, self.status, self.changed = launcher, launcher.scene, status, changed
         self.values = ini_values()
-        self.on = {}
+        self.on, self.titles, self.disabled = {}, {}, {}
 
     def switch(self, key, x, y, title, default, tags=()):
         self.on[key] = self.values.get(key, '1' if default else '0') == '1'
-        box = self.scene.image(f'ini:{key}:box', theme.checkbox(self.on[key]), x, y)
-        label = self.scene.image(f'ini:{key}:label', theme.text_image(title, 13, TEXT, 'Medium'), x + 30, y + 1)
+        self.titles[key] = title
+        box = self.scene.image(f'ini:{key}:box', theme.checkbox(self.on[key]), x, y, tags=tags)
+        label = self.scene.image(f'ini:{key}:label', theme.text_image(title, 13, TEXT, 'Medium'), x + 30, y + 1,
+                                 tags=tags)
         for item in (box, label):
-            for tag in tags:
-                self.scene.addtag_withtag(tag, item)
             self.scene.tag_bind(item, '<Button-1>', lambda _e: self.toggle(key))
             self.scene.tag_bind(item, '<Enter>', lambda _e: self.scene.configure(cursor='hand2'))
             self.scene.tag_bind(item, '<Leave>', lambda _e: self.scene.configure(cursor=''))
         return box, label
 
+    def set_enabled(self, key, reason):
+        """Greys a switch with the reason it does nothing now (None: usable)."""
+        if self.disabled.get(key) == reason:
+            return
+        self.disabled[key] = reason
+        x, y = self.scene.coords(self.scene.images[f'ini:{key}:label'][0])
+        self.scene.image(f'ini:{key}:label', theme.text_image(self.titles[key], 13, MUTED if reason else TEXT,
+                                                              'Medium'), x, y)
+
     def toggle(self, key):
+        if self.disabled.get(key):
+            self.scene.itemconfigure(self.status, text=self.disabled[key], fill=WARN)
+            return
         self.on[key] = not self.on[key]
         x, y = self.scene.coords(self.scene.images[f'ini:{key}:box'][0])
         self.scene.image(f'ini:{key}:box', theme.checkbox(self.on[key]), x, y)
         self.save(key, '1' if self.on[key] else '0')
+        if self.changed:
+            self.changed(key)
 
     def save(self, key, value):
         try:
@@ -3107,54 +3214,66 @@ class ExtrasPage:
     list with pictures, the menu's look). Names as the in-game menu's (launcher_options.py)."""
 
     ROW = 34
+    COLUMNS = 3  # the counter's items: three columns
 
     def __init__(self, launcher, x, y, w, h):
         self.launcher, self.scene = launcher, launcher.scene
         scene = self.scene
         before = set(scene.find_all())
+        self.x, self.y, self.w = x, y, w
         half = (w - 40) // 2 - 10
         right = x + 20 + half + 20
-        status_y = y + h - 22
-        self.status = launcher.text(x + 22, status_y, t('Insert in the game changes these while you play.'),
-                                    HINT_FONT, MUTED, 'w', width=w - 44)
-        self.ini = IniSwitches(launcher, self.status)
+        column_w = (w - 40) // self.COLUMNS
+        self.status = None  # made last, under the last panel (IniSwitches reads it when used)
+        self.ini = IniSwitches(launcher, None, changed=lambda _key: self.refresh())
 
-        # Counter: the main items; the rest one click deeper (More counter items)
-        rows = max((len(LO.COUNTER_MAIN) + 1) // 2, (len(LO.COUNTER_MORE) + 1) // 2)
-        counter_h = 44 + rows * self.ROW + 26
-        scene.image('panel:counter', theme.panel(w, counter_h, t('Counter')), x, y)
-        for group, items in (('counter:main', LO.COUNTER_MAIN), ('counter:more', LO.COUNTER_MORE)):
-            per_column = (len(items) + 1) // 2
+        # Performance counter: the six main items (3 x 2); "More items (8)" opens the other eight beneath and pushes
+        # the panels below down.
+        main_rows = -(-len(LO.COUNTER_MAIN) // self.COLUMNS)
+        self.more_rows = -(-len(LO.COUNTER_MORE) // self.COLUMNS)
+        self.counter_h = 44 + main_rows * self.ROW + 26
+        scene.image('panel:counter', theme.panel(w, self.counter_h, t('Performance counter')), x, y)
+        for group, items, top in (('counter:main', LO.COUNTER_MAIN, y + 44),
+                                  ('counter:more', LO.COUNTER_MORE, y + 44 + main_rows * self.ROW)):
             for index, (key, title, on) in enumerate(items):
-                cx, cy = (x + 20, right)[index // per_column], y + 44 + (index % per_column) * self.ROW
+                cx = x + 20 + (index % self.COLUMNS) * column_w
+                cy = top + (index // self.COLUMNS) * self.ROW
                 self.ini.switch(key, cx, cy, t(title), on, tags=(group,))
         self.more_shown = False
-        self.more_link = launcher.text(x + w - 22, y + 18, t('More counter items'), ('Segoe UI Semibold', 10),
-                                       theme.hex_colour((200, 225, 150)), 'e')
+        self.more_link = launcher.text(x + w - 22, y + 18, t('More items ({count})', count=len(LO.COUNTER_MORE)),
+                                       ('Segoe UI Semibold', 10), theme.hex_colour((200, 225, 150)), 'e')
         scene.tag_bind(self.more_link, '<Button-1>', lambda _e: self.toggle_more())
         scene.tag_bind(self.more_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
         scene.tag_bind(self.more_link, '<Leave>', lambda _e: scene.configure(cursor=''))
-        launcher.text(x + 22, y + counter_h - 22, launcher.fit(t('Its corner, size and layout: in the game, Insert > '
-                                                                 'Counter.'), w - 44), HINT_FONT, MUTED, 'w')
+        self.counter_hint = launcher.text(x + 22, y + self.counter_h - 22, launcher.fit(
+            t('Its corner, size and layout: in the game, Insert > Counter.'), w - 44), HINT_FONT, MUTED, 'w')
+        below_from = set(scene.find_all())
 
-        # Recording and reports: two columns
-        ry = y + counter_h + 12
-        record_h = 44 + 2 * self.ROW + 26
+        # Recording and reports: two columns, a hint each
+        ry = y + self.counter_h + 12
+        record_h = 44 + 2 * self.ROW + 46  # each column's hint may take two lines
         scene.image('panel:recording', theme.panel(w, record_h, t('Recording and reports')), x, ry)
-        for column, items in ((x + 20, LO.RECORDING), (right, LO.REPORTS)):
-            for index, (key, title, on) in enumerate(items):
-                self.ini.switch(key, column, ry + 44 + index * self.ROW, t(title), on)
-        launcher.text(x + 22, ry + record_h - 22, launcher.fit(t('F9 starts and stops a video; reports are local '
-                                                                 'files you choose to send.'), w - 44),
-                      HINT_FONT, MUTED, 'w')
+        recording, generated = LO.RECORDING
+        self.ini.switch(recording[0], x + 20, ry + 44, t(recording[1]), recording[2])
+        self.ini.switch(generated[0], x + 50, ry + 44 + self.ROW, t(generated[1]), generated[2])  # indented under it
+        for index, (key, title, on) in enumerate(LO.REPORTS):
+            self.ini.switch(key, right, ry + 44 + index * self.ROW, t(title), on)
+        for cx, hint in ((x + 22, LO.RECORDING_HINT), (right + 2, LO.REPORTS_HINT)):
+            launcher.text(cx, ry + 44 + 2 * self.ROW + 4, t(hint), HINT_FONT, MUTED, 'nw', width=half - 8)
 
-        # The game's extras: switches on the left, the menu look on the right
+        # Menus and trophies: switches on the left (the save list with its hint), the menu look on the right
         gy = ry + record_h + 12
-        game_h = 44 + 2 * self.ROW + 26
-        scene.image('panel:extras', theme.panel(w, game_h, t('Game')), x, gy)
-        for index, (key, title, on) in enumerate(LO.GAME_EXTRAS):
-            self.ini.switch(key, x + 20, gy + 44 + index * self.ROW, t(title), on)
-        launcher.label('label:menu_style', right, gy + 42, t('Menu look'))
+        game_h = 44 + len(LO.GAME_EXTRAS) * self.ROW + 18 * len(LO.GAME_EXTRAS_HINTS) + 10
+        scene.image('panel:extras', theme.panel(w, game_h, t('Menus and trophies')), x, gy)
+        cy = gy + 44
+        for key, title, on in LO.GAME_EXTRAS:
+            self.ini.switch(key, x + 20, cy, t(title), on)
+            cy += self.ROW
+            if key in LO.GAME_EXTRAS_HINTS:
+                launcher.text(x + 52, cy - 12, launcher.fit(t(LO.GAME_EXTRAS_HINTS[key]), half - 32), HINT_FONT,
+                              MUTED, 'nw')
+                cy += 18
+        launcher.label('label:menu_style', right, gy + 42, t('In-game menu look'))
         looks = [t(name) for name in LO.MENU_LOOKS]
         try:
             look = min(max(int(self.ini.values.get('menu_style', '0')), 0), len(looks) - 1)
@@ -3166,15 +3285,46 @@ class ExtrasPage:
         box.bind('<<ComboboxSelected>>', lambda _e: (self.ini.save('menu_style', str(looks.index(self.look.get()))),
                                                     launcher.selection_clear()))
         scene.widget(box, right, gy + 64, half, 28)
+        launcher.text(right + 2, gy + 98, launcher.fit(t('The look of the Insert menu and the counter.'), half),
+                      HINT_FONT, MUTED, 'nw')
+        # The status line just under the last panel
+        self.status = launcher.text(x + 22, gy + game_h + 10, t('Insert in the game changes these while you play.'),
+                                    HINT_FONT, MUTED, 'nw', width=w - 44)
+        self.ini.status = self.status
         self.items = [item for item in scene.find_all() if item not in before]
+        for item in scene.find_all():
+            if item in below_from or item in before:
+                continue
+            scene.addtag_withtag('extras:below', item)
         self.show_more(False)
+        self.refresh()
+
+    def refresh(self):
+        """'Frame generation's frames too' only does something with recording on and frame generation on."""
+        reason = None
+        if not self.ini.on.get('recording'):
+            reason = t('Needs video recording')
+        elif self.launcher.settings.get('frame_gen', 'off') == 'off':
+            reason = t('Frame generation is off')
+        self.ini.set_enabled('record_generated', reason)
 
     def show_more(self, more):
+        moved = more != self.more_shown
         self.more_shown = more
-        for group, shown in (('counter:main', not more), ('counter:more', more)):
-            for item in self.scene.find_withtag(group):
-                self.scene.itemconfigure(item, state='normal' if shown else 'hidden')
-        self.scene.itemconfigure(self.more_link, text=t('Main counter items') if more else t('More counter items'))
+        for item in self.scene.find_withtag('counter:more'):
+            self.scene.itemconfigure(item, state='normal' if more and self.page_shown() else 'hidden')
+        extra = self.more_rows * self.ROW
+        if moved:
+            delta = extra if more else -extra
+            self.scene.move('extras:below', 0, delta)
+            self.scene.move(self.counter_hint, 0, delta)
+        height = self.counter_h + (extra if more else 0)
+        self.scene.image('panel:counter', theme.panel(self.w, height, t('Performance counter')), self.x, self.y)
+        self.scene.itemconfigure(self.more_link, text=t('Fewer items') if more else
+                                 t('More items ({count})', count=len(LO.COUNTER_MORE)))
+
+    def page_shown(self):
+        return getattr(self.launcher, 'page', None) == 'extras'
 
     def toggle_more(self):
         self.show_more(not self.more_shown)
@@ -3184,6 +3334,7 @@ class ExtrasPage:
             self.scene.itemconfigure(item, state='normal' if shown else 'hidden')
         if shown:
             self.show_more(self.more_shown)
+            self.refresh()
 
 
 def tk_key_name(event):
@@ -3242,8 +3393,9 @@ class ControlsPage:
         except ValueError:
             gyro = 1.0
         lo, hi = LO.GYRO_RANGE
-        self.gyro = Slider(scene, right + 160, cy0 + 93, half - 160, lo, hi, min(max(gyro, lo), hi),
-                           lambda value: self.ini.save('gyro_sensitivity', f'{value:.2f}'))
+        self.gyro = Slider(scene, right + 160, cy0 + 93, half - 160, lo, hi, 0.0 if gyro <= 0 else min(max(gyro, lo), hi),
+                           lambda value: self.ini.save('gyro_sensitivity', f'{value:.2f}'), off=True)
+        self.refresh()
 
         # Buttons
         by = cy0 + pads_h + 12
@@ -3275,6 +3427,11 @@ class ControlsPage:
         self.items = [item for item in scene.find_all() if item not in before]
 
     # Mouse
+
+    def refresh(self):
+        """The Create mode mouse runs offline only (its hooks stay off online, as the free camera's)."""
+        online = hasattr(self.launcher, 'online') and self.launcher.online.get()
+        self.ini.set_enabled('mouse_create', t('Off online, as the free camera') if online else None)
 
     def mouse_panel(self, x, y, w, mouse_h, half, right):
         launcher, scene = self.launcher, self.scene

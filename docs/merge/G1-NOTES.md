@@ -1082,3 +1082,38 @@ m10-fg and the FG switches by m11-live.
 - Launcher layout: out/tools/layoutcheck.py (above).
 - Version: log header "System: LBPPC 0.2.0-beta1", game exe FileVersion / ProductVersion 0.2.0-beta1, the launcher's
   title from VERSION, the About page from LBPPC_VERSION (the launcher sets it).
+
+### Design review round (2026-11-30): all must-fix and should-fix items applied
+- ui_scale.image(): redrawn text is no longer cropped to the scaled width (labels "Frame rat", "Resolutior" ...);
+  layout check at 0.9 / 0.625 / 0.51 / 0.40: nothing outside but the title bar buttons (as before), no new overlaps;
+  launcher pictures (launcher UI only) at 0.9 and 0.51 checked by eye: labels whole.
+- Hints: Save file, Background shader builds (new texts, no ellipsis). Recording and reports: one hint per column
+  (wrapped, two lines).
+- Game page: Frame rate items 30 (original) / 60 (beta) / 120 (beta) / Match display (beta); Frame rate and Frame
+  generation hints follow the choices and Online ("Online is ticked: this game runs at 30." in orange; "Adds frames
+  between the game's 60: 120 fps or more."); "DLSS is not installed here: FSR 3.1 is used." when its files are
+  missing; a Settings change while the game runs: "Used the next time the game starts." Names: Display mode,
+  Upscaling (FSR 1), Frame rate (also the menu's O::FrameRateName, was "Frame rate limit").
+- Create mode mouse (must-fix 4, made to work): lbppc.ini mouse_create=1 -> frame_rate_env.create_mouse sets
+  LBPPC_FREECAM=1 for the session, offline only (a tester's LBPPC_FREECAM kept; set again at a menu restart). The
+  launcher greys it online ("Off online, as the free camera"). Launch m11-mouse3 through the launcher (30 fps):
+  "Create mode mouse: on", "LBP3: MOUSE (R18d): cursor velocity hook 3 of 3", "MOUSE (R18g) ... on", "FREECAM (R17) on
+  (60 fps mode off: free camera hooks only)", "MOUSE (R18) on". (m11-mouse / mouse2 / m11-ctl logs were empty: the
+  game killed at 30 fps loses its buffered output; ldrive.py now closes the game first.)
+- Discord: third choice "Playing + where I am (pod, level, Create)"; choosing it says "Discord will show where you
+  are in the game on your profile."
+- Debug: three panels (Logs; Fixes with Clear shader cache on its title row, "Skip slow GPU reads"; "Test rules:
+  frame rate above 30", greyed with "Needs a frame rate above 30" at 30, new names).
+- Extras: "Performance counter", six items 3 x 2, "More items (8)" / "Fewer items" opens the eight beneath and pushes
+  the panels down; "Frame generation's frames too" indented, greyed ("Needs video recording" / "Frame generation is
+  off"); "Menus and trophies" with "In-game menu look" (+ hint), "Save list with pictures" (+ hint), "Mute when the
+  game is in the background"; menu look "LittleBigPlanet 3 PC (sidebar)" (overlay too); status line under the last
+  panel.
+- Bottom bar: Shortcut, Show log, Make a report, Discord; "Open log file" in the log window; "Import a PS4 save..."
+  and "Open saves folder..." in the Save file list.
+- Nice-to-haves done: ui_scale docstring; motion sensitivity "Off" at the slider's left end (0).
+- Tests: test_launcher_options.py also checks the Game page names; test_frame_rate_env.py the Create mouse rule.
+  Launcher strings: 91 new since b69d64f, English only (said in the guide and the tester message).
+- Process note: two diagnosis starts of the launcher (empty-log hunt) were made without the 5-minute idle wait (the
+  PC was idle > 90 min, no LBPPC process at the second); the screenshot tool once started run.py's preparation in
+  its own scratch folder (no game) while M-R12's game ran; the tools now open the launcher without --play.

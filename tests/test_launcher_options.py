@@ -39,12 +39,24 @@ class LauncherOptionsTest(unittest.TestCase):
         for key, name, _on, _hint in LO.DEBUG:
             self.assertIn(f'"{name}"', OVERLAY)
 
+    def test_game_page_names_are_the_menus(self):
+        # The Game page's Settings lists with a menu row of the same thing (OPTIONS in lbppc_launcher.py; its
+        # resolution, low latency, FSR 1 upscaling and language are the launcher's own start settings).
+        launcher = (ROOT / 'launcher' / 'lbppc_launcher.py').read_text(encoding='utf-8')
+        options = dict(re.findall(r"^\s*(?:OPTIONS = \[)?\('(\w+)', N_\('([^']+)'\)", launcher, re.M))
+        menu = (ROOT / 'gpu' / 'shim' / 'lbp3_menu_options.h').read_text(encoding='utf-8')
+        self.assertIn('FrameRateName = "Frame rate";', menu)
+        self.assertEqual(options['frame_rate'], 'Frame rate')
+        for key, name in (('frame_gen', 'Frame generation'), ('display', 'Display mode')):
+            self.assertEqual(options[key], name)
+            self.assertIn(f'"{name}"', OVERLAY)
+
     def test_defaults_are_the_games(self):
         header = (ROOT / 'gpu' / 'shim' / 'bbport_settings.h').read_text(encoding='utf-8')
         members = dict(re.findall(r'\{"(\w+)", &Values::(\w+)\}', SETTINGS))
         for key, _name, on in LO.COUNTER_MAIN + LO.COUNTER_MORE + LO.RECORDING + LO.REPORTS + LO.GAME_EXTRAS + \
                 LO.CONTROLS + [(k, n, o) for k, n, o, _h in LO.DEBUG]:
-            member = members[key]
+            member = members.get(key, key)  # mute_unfocused: Save's own line, the member's name
             default = re.search(r'std::atomic<bool> (?:\w+\{\w+\}, )*' + member + r'\{(\w+)\}', header)
             self.assertIsNotNone(default, key)
             self.assertEqual(default.group(1) == 'true', on, key)

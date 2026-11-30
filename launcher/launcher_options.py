@@ -26,15 +26,21 @@ COUNTER_MORE = [('show_latency', N_('Render latency'), False), ('show_vram', N_(
                 ('graph_game_frames', N_("Graph the game's own frames"), True),
                 ('counter_colors', N_('Colour-coded values'), True)]
 
-# The Extras page's "Recording and reports" panel: two columns, each (key, menu name, default).
+# The Extras page's "Recording and reports" panel: two columns, each (key, menu name, default), and its hint.
 RECORDING = [('recording', N_('Video recording (F9)'), False),
              ('record_generated', N_("Frame generation's frames too"), False)]
+RECORDING_HINT = N_('Ticking only turns the F9 key on. Videos are saved in LBPPC\'s user folder.')
 REPORTS = [('bug_report', N_('F12 saves a bug report'), False),
            ('report_picture', N_('Picture of the game in the report'), False)]
-# The Extras page's "Game" panel: switches, and the menu look (lbppc.ini menu_style, the menu's order).
-GAME_EXTRAS = [('trophies', N_('Trophies'), True), ('save_chooser', N_('Save list with pictures'), False)]
+REPORTS_HINT = N_('Saved on this PC; nothing is sent. The picture shows what is on screen.')
+# The Extras page's "Menus and trophies" panel: switches (with a hint or None), and the menu look (lbppc.ini menu_style,
+# the menu's order).
+GAME_EXTRAS = [('trophies', N_('Trophies'), True),
+               ('save_chooser', N_('Save list with pictures'), False),
+               ('mute_unfocused', N_('Mute when the game is in the background'), False)]
+GAME_EXTRAS_HINTS = {'save_chooser': N_('A list to pick from when the game asks which save to use.')}
 MENU_LOOKS = [N_('LBPPC'), N_('LittleBigPlanet 3 PC (dark)'), N_('LittleBigPlanet 3 PC (craft)'),
-              N_('LittleBigPlanet 3 PC (their menu: sidebar)')]
+              N_('LittleBigPlanet 3 PC (sidebar)')]
 
 # The Controls page's "Controllers" panel.
 CONTROLS = [('pad_background', N_('Controllers work while the game is in the background'), True),
@@ -43,7 +49,8 @@ GYRO_RANGE = (0.25, 4.0)  # the slider (log scale); the menu also allows 0 (moti
 
 # Discord, on the Online panel: one choice for the two ways (the launcher's status, or the game's own with the place;
 # never both, they would fight over the profile). discord_in_game is the game's lbppc.ini key.
-DISCORD = [(N_('Off'), 'off'), (N_('Playing LittleBigPlanet 3'), 'launcher'), (N_('Where I am in the game'), 'game')]
+DISCORD = [(N_('Off'), 'off'), (N_('Playing LittleBigPlanet 3'), 'launcher'),
+           (N_('Playing + where I am (pod, level, Create)'), 'game')]
 
 # The Debug page: diagnostics that are lbppc.ini lines.
 DEBUG = [('effect_capture', N_('Effect capture (F10)'), False,
@@ -64,7 +71,6 @@ IN_GAME_ONLY = {
     'bloom': 'a picture switch next to the upscaler (Insert > Picture)',
     'async_shaders': 'LittleBigPlanet 3 PC\'s compiler switch; the Debug page has Background shader builds',
     'dlss_model': 'a DLSS detail (Insert > Picture)',
-    'mute_unfocused': 'Insert > Counter > Other',
 }
 
 

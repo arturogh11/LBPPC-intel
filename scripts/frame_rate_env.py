@@ -110,9 +110,25 @@ def apply(env: dict, ini: Path) -> str:
     return f'Frame rate: limit {limit}, extra frames on (mode {env["LBPPC_60FPS"]}){with_fg}'
 
 
+def online(env: dict) -> bool:
+    """As apply(): run.py turns these into BB_ONLINE=1 later."""
+    return env.get('BB_ONLINE') == '1' or bool(env.get('BB_SHADNET_NPID')) or bool(env.get('LBPPC_NP_USER'))
+
+
+def create_mouse(env: dict, ini: Path) -> str:
+    """merge M-R11: the Create mode mouse (lbppc.ini mouse_create=1: the launcher's Controls page, the menu's Controls
+    page) runs on LittleBigPlanet 3 PC's camera hooks. A session with the extra frames has them; one at 30 installs
+    them only with LBPPC_FREECAM=1 (src/runtime_lbp3_60fps.c fc_install_standalone), set here, offline only (the
+    runtime keeps the free camera, teleport and mouse off online too). A tester's LBPPC_FREECAM is kept."""
+    if read_key(ini, 'mouse_create', '0') != '1' or online(env) or 'LBPPC_FREECAM' in env:
+        return ''
+    env['LBPPC_FREECAM'] = '1'
+    return 'Create mode mouse: on (its hooks installed for this session)'
+
+
 # Every variable session() sets or reads that a start can change (merge M-R11: the menu's Apply and restart).
 SESSION_KEYS = ('LBPPC_FRAME_RATE_LIMIT', 'LBPPC_60FPS', 'LBPPC_60FPS_SLOW_STARTED', 'BB_VBLANK_HZ', 'BB_FPS_LIMIT',
-                'BB_LOW_LATENCY')
+                'BB_LOW_LATENCY', 'LBPPC_FREECAM')
 
 
 def session(env: dict, ini: Path, base: dict = None) -> str:
@@ -129,4 +145,5 @@ def session(env: dict, ini: Path, base: dict = None) -> str:
     env.setdefault('BB_LOW_LATENCY', 'on')
     env.setdefault('BB_VBLANK_HZ', '0')
     env.setdefault('BB_FPS_LIMIT', '30')
-    return line
+    mouse = create_mouse(env, ini)
+    return '\n'.join(part for part in (line, mouse) if part)

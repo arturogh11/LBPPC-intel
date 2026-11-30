@@ -13,11 +13,13 @@ This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and ke
 until you turn it on in the in-game menu (Insert on the keyboard, or L3 + R3 on a controller) or in the launcher.
 You never need to edit a file for them.
 
-**The launcher's pages:** **Game** (game folder; resolution, display, **Frame rate**, **Frame generation**, low
-latency, upscaling, language, save file; Online with the Discord status), **Controls** (controllers in the background,
-Create mode mouse, motion sensitivity, the keys and buttons), **Extras** (the counter, video recording and the F12
-report, trophies, the save list with pictures, the menu look) and **Debug** (diagnostics only). The same names as in
-the in-game menu; a change in one shows in the other.
+**The launcher's pages:** **Game** (game folder; resolution, display mode, **Frame rate**, **Frame generation**, low
+latency, upscaling (FSR 1), language, save file; Online with the Discord status), **Controls** (controllers in the
+background, Create mode mouse, motion sensitivity, the keys and buttons), **Extras** (the performance counter, video
+recording and the F12 report, trophies, the save list with pictures, mute in the background, the in-game menu look) and
+**Debug** (logs, fixes and the slow-PC test rules). The same names as in the in-game menu; a change in one shows in
+the other. **The launcher's new texts are in English for now** (translations come later). Importing a PS4 save and
+opening the saves folder are in the Save file list; the log file opens from the log window (Show log).
 
 **What's new in 0.2.0 beta 1** (from the merge):
 - **60 fps mode** (offline): launcher **Frame rate**, or the in-game menu's **Frame rate** page: 30 (the original
@@ -41,8 +43,8 @@ the in-game menu; a change in one shows in the other.
   ask for it). Nothing is sent anywhere.
 - **Discord status from the game** (off): the game itself tells Discord where you are.
 - **Save list with pictures** (off): the game's save chooser with pictures.
-- **Slow PCs** (off, launcher Debug page, a test of two rules): "Start slow PCs at 30" and "Drop slow PCs to 30" for
-  PCs that cannot keep 60.
+- **Slow PCs** (off, launcher Debug page, a test of two rules): "Next start at 30 if this PC was too slow" and "Go to
+  30 while playing if this PC is too slow", for PCs that cannot keep 60.
 - **Import from LittleBigPlanet 3 PC**: the launcher can take your settings and saves from an install of the other port
   (the launcher's save file list: "Import from LittleBigPlanet 3 PC...").
 - Fixes found while testing the merge: a crash (GPU device lost) a few seconds after the Trophies page was opened, and
@@ -96,7 +98,7 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
 - [ ] At 60 and at 120, turn frame generation (FSR 3.1, DLSS) on and off. Smooth? Ghosting? The counter shows the
       frames per second with the generated ones.
 - [ ] Slower PCs (laptops, integrated graphics): at 60 the game itself can slow down. On the launcher's Debug page,
-      try "Start slow PCs at 30" and "Drop slow PCs to 30". Do they help? Tell us your GPU.
+      try "Next start at 30 if this PC was too slow" and "Go to 30 while playing if this PC is too slow". Do they help? Tell us your GPU.
 
 ### Co-op at 60 fps (two PCs, F2)
 This needs two players on two PCs, both on 0.2.0 beta 1, both signed in. Online games normally stay at 30. For this
@@ -130,7 +132,8 @@ with `Sync: DIFFERENCE` or `Sync: WATCH` are the interesting ones.
 ### Recording, F12 report, Discord, save list (all off by default)
 - [ ] Recording page: turn on **Video recording (F9)**, press F9, play a bit, F9 again. Does the video play? Sound?
 - [ ] About page: turn on **F12 saves a bug report**, press F12 in a level. A zip in `out\reports`?
-- [ ] About page: **Discord status from the game** with Discord open. Does your status show the place you are in?
+- [ ] About page: **Discord status from the game** (or the launcher's Discord status, "Playing + where I am")
+      with Discord open. Does your status show the place you are in?
 - [ ] About page: **Save list with pictures**. Does the save chooser show your saves?
 
 ### Upgrading from 0.1.6

@@ -53,8 +53,8 @@ The menu is in English for now.
   second on a fast enough display. Frame rate and frame generation are two separate settings, in the launcher and in
   the menu.
 - **Online, the game stays at 30** for now.
-- **Slow PCs:** if your PC can't keep up at 60, two rules on the launcher's **Debug** page can help: "Start slow PCs
-  at 30" and "Drop slow PCs to 30". Both are off by default.
+- **Slow PCs:** if your PC can't keep up at 60, two rules on the launcher's **Debug** page can help: "Next start at 30
+  if this PC was too slow" and "Go to 30 while playing if this PC is too slow". Both are off by default.
 
 ### Other new features
 

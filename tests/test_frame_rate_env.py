@@ -134,6 +134,28 @@ class FrameRateEnvTest(unittest.TestCase):
         self.assertNotIn('LBPPC_FRAME_RATE_LIMIT', env)
         self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT']), ('0', '30'))
 
+    def test_create_mouse_installs_its_hooks_offline(self):
+        ini = self.ini('mouse_create=1\n')
+        env = {}
+        self.assertIn('Create mode mouse: on', frame_rate_env.session(env, ini))
+        self.assertEqual(env['LBPPC_FREECAM'], '1')
+        for online in ({'BB_SHADNET_NPID': 'player'}, {'BB_ONLINE': '1'}):
+            env = dict(online)
+            self.assertNotIn('Create mode mouse', frame_rate_env.session(env, ini))
+            self.assertNotIn('LBPPC_FREECAM', env)
+        env = {'LBPPC_FREECAM': '0'}  # a tester's choice
+        frame_rate_env.session(env, ini)
+        self.assertEqual(env['LBPPC_FREECAM'], '0')
+        env = {}
+        frame_rate_env.session(env, self.ini('mouse_create=0\n'))
+        self.assertNotIn('LBPPC_FREECAM', env)
+        # A restart after the menu turned it off: not set again.
+        env, base = {}, {}
+        frame_rate_env.session(env, ini)
+        ini.write_text('mouse_create=0\n', encoding='utf-8')
+        frame_rate_env.session(env, ini, base=base)
+        self.assertNotIn('LBPPC_FREECAM', env)
+
     def history(self, ini, text):
         (ini.parent / frame_rate_env.HISTORY).write_text(text, encoding='utf-8')
 

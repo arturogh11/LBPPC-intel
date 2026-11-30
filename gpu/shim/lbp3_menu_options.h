@@ -41,7 +41,7 @@ std::string HzText(double hz);
 std::string ShortHint(const char* text);
 
 // ---- Frame rate limit (lbp3.ini frame_rate_limit) -------------------------------------------------------------------
-inline constexpr const char* FrameRateName = "Frame rate limit";
+inline constexpr const char* FrameRateName = "Frame rate"; // merge M-R11: the launcher's and the page's name too
 extern const char* const FrameRateHelp;
 inline constexpr const char* CustomLimitName = "Custom limit";
 extern const char* const CustomLimitHelp;
