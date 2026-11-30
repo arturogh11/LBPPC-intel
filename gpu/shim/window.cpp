@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <array>
 #include <SDL3/SDL.h>
 #include "common/assert.h"
@@ -23,6 +24,8 @@
 #include "lbp3_record.h" // lbp3 (merge M-R7): F9 video recording
 #include "lbp3_teleport.h"
 #include "lbp3_window_fit.h" // lbp3 (merge M-R9): window sizes that fit the work area
+
+extern "C" void runtime_restart(void); // LBPPC-Game (probe.c): the menu's Apply and restart
 
 namespace Frontend {
 
@@ -62,7 +65,14 @@ void PollMenuFile(SDL_Window* window) {
     if (stamp == last_stamp) {
         return;
     }
+    // merge M-R11: commands written before this process started (the one before a menu restart wrote "restart")
+    // are not run again.
+    static const time_t started = time(nullptr);
+    const bool stale = last_stamp == -1 && st.st_mtime + 1 < started;
     last_stamp = stamp;
+    if (stale) {
+        return;
+    }
     FILE* file = std::fopen(path, "r");
     if (!file) {
         return;
@@ -78,6 +88,18 @@ void PollMenuFile(SDL_Window* window) {
             BbOverlay::SetMenuOpen(text == "open" ? 1 : text == "close" ? 0 : -1);
         } else if (text == "save") {
             BbSettings::Save();
+        } else if (text == "restart") { // merge M-R11: the menu's Apply and restart (run.py starts the game again)
+            std::printf("Menu file: restart\n");
+            std::fflush(stdout);
+            std::fclose(file);
+            // The command is used up: the restarted game reads this file again and must not restart once more.
+            if (FILE* done = std::fopen(path, "w")) {
+                std::fputs("# restart done\n", done);
+                std::fclose(done);
+            }
+            BbSettings::Save();
+            runtime_restart();
+            return;
         } else if (text.rfind("tab=", 0) == 0) {
             BbOverlay::ShowTab(text.substr(4));
         } else if (text.rfind("key_press=", 0) == 0) {

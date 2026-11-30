@@ -754,11 +754,22 @@ void FrameRateRows() {
     if (online) {
         ImGui::TextDisabled("Online the game runs at 30 (its original rate) until co-op at 60 has been checked.");
     } else if (BbSettings::FrameRateNeedsRestart()) {
-        ImGui::TextDisabled("Above 30 the game draws its own extra frames: applies after a restart.");
+        // merge M-R11: the session keeps the mode it started in (30, frame generation as it was) until the restart.
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Restart the game to apply the new frame rate.");
+        ImGui::TextDisabled(BbSettings::NeverBoth() && s.frame_gen != BbSettings::FrameGenOff
+                                ? "Until then it stays at 30 fps with frame generation; frame generation is off "
+                                  "after the restart."
+                                : "Until then the game draws 30 fps.");
+        ImGui::PopTextWrapPos();
     } else if (limit != BbSettings::FrameRateOriginal) {
         ImGui::TextDisabled("%s; %.0f fps now", st.state_text, st.measured_fps);
     }
-    ImGui::TextDisabled("Frame generation and the game's extra frames: choosing one turns the other off.");
+    if (BbSettings::NeverBoth()) { // LBPPC_60FPS_WITH_FG=0
+        ImGui::TextDisabled("Frame generation and the game's extra frames: choosing one turns the other off.");
+    } else if (limit != BbSettings::FrameRateOriginal && s.frame_gen != BbSettings::FrameGenOff) {
+        ImGui::TextDisabled("Frame generation adds its frames between the ones the game draws.");
+    }
 }
 
 // lbp3 (merge M-R6; their Display tab, live part): the window mode and the windowed size, applied by the window thread.
@@ -1983,9 +1994,9 @@ void AboutRows() {
     const char* version = std::getenv("LBPPC_VERSION");
     ImGui::Text("Version %s", version && *version ? version : "(development build)");
     ImGui::TextUnformatted("An unofficial PC port of LittleBigPlanet 3 (PS4), running natively.");
-    PageSection("Co-owners");
-    ImGui::TextUnformatted("sethlikepie and Emre_exe are co-owners of LBPPC.");
-    ImGui::TextDisabled("They made LittleBigPlanet 3 PC, the other PC port of the game, which is "
+    PageSection("Team");
+    ImGui::TextUnformatted("LBPPC is owned and made together by its team: Ethan, sethlikepie and Emre_exe.");
+    ImGui::TextDisabled("sethlikepie and Emre_exe made LittleBigPlanet 3 PC, the other PC port of the game, which is "
                         "merged into LBPPC: its 60 FPS work, menu pages, local multiplayer, free camera, teleport, "
                         "Create mouse, trophies and video recording come from it.");
     PageSection("Built with");
@@ -2587,8 +2598,10 @@ void Menu() {
             ImGui::BeginDisabled(!supported);
             if (ImGui::Selectable(frame_gens[i], i == frame_gen)) {
                 BbSettings::SelectFrameGen(i);
-                // lbp3 (merge M-R6; their rule): frame generation or the game's own extra frames, never both.
-                if (i != BbSettings::FrameGenOff && s.frame_rate_limit != BbSettings::FrameRateOriginal) {
+                // lbp3 (merge M-R6; their rule): frame generation or the game's own extra frames, never both; merge
+                // M-R11: only with LBPPC_60FPS_WITH_FG=0 (both run together by default).
+                if (BbSettings::NeverBoth() && i != BbSettings::FrameGenOff &&
+                    s.frame_rate_limit != BbSettings::FrameRateOriginal) {
                     s.frame_rate_limit = BbSettings::FrameRateOriginal;
                 }
                 dirty = true;

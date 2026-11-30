@@ -378,9 +378,18 @@ void Load() {
     v.startup_output_res = v.output_res;
 }
 
+bool NeverBoth() {
+    // merge M-R11 (Ethan): frame generation and the game's own extra frames run together (FG generates between the
+    // drawn frames). LBPPC_60FPS_WITH_FG=0 brings back LittleBigPlanet 3 PC's rule (one or the other, the last chosen).
+    // Read each call (tests set it); a getenv is cheap next to a frame.
+    const char* env = std::getenv("LBPPC_60FPS_WITH_FG");
+    return env && env[0] == '0';
+}
+
 int FrameRateLimit() {
     const auto& v = Get();
-    if (v.startup_frame_rate_limit == FrameRateOriginal || v.ActiveFrameGen() != FrameGenOff || v.slow_pc_30) {
+    if (v.startup_frame_rate_limit == FrameRateOriginal || (NeverBoth() && v.ActiveFrameGen() != FrameGenOff) ||
+        v.slow_pc_30) {
         return FrameRateOriginal;
     }
     return v.frame_rate_limit.load();
@@ -397,9 +406,17 @@ bool TrophiesOn() {
 void SetFrameRateLimit(int limit) {
     auto& v = Get();
     v.frame_rate_limit = NormalizeFrameRateLimit(limit);
-    if (v.frame_rate_limit != FrameRateOriginal && v.frame_gen != FrameGenOff) {
+    // merge M-R11: a session started at 30 has no extra-frame hooks and LBPPC's 30 FPS pacing (run.py), so a limit
+    // above 30 only applies after a restart (FrameRateNeedsRestart): the session keeps its start mode until then.
+    // With their never-both rule (LBPPC_60FPS_WITH_FG=0) frame generation also stays on until that restart, and Save
+    // writes frame_gen=off with the new limit.
+    if (NeverBoth() && v.frame_rate_limit != FrameRateOriginal && v.frame_gen != FrameGenOff &&
+        !FrameRateNeedsRestart()) {
         SelectFrameGen(FrameGenOff); // their rule: never both (the last choice wins)
     }
+    std::printf("Frame rate: limit %d chosen%s\n", v.frame_rate_limit.load(),
+                FrameRateNeedsRestart() ? ": restart the game to apply (this session stays in its start mode)" : "");
+    std::fflush(stdout);
 }
 
 bool FrameRateOnline() {
@@ -428,7 +445,7 @@ bool Apply(const std::string& key, const std::string& value) {
         for (int g = 0; g < FrameGenCount; ++g) {
             if (value == FrameGenName(g)) {
                 SelectFrameGen(g);
-                if (g != FrameGenOff && v.frame_rate_limit != FrameRateOriginal) {
+                if (NeverBoth() && g != FrameGenOff && v.frame_rate_limit != FrameRateOriginal) {
                     v.frame_rate_limit = FrameRateOriginal; // never both: frame generation chosen last
                 }
                 return true;
@@ -662,8 +679,11 @@ void SaveOwn() {
                  int(v.object_motion_cache.load()));
     std::fprintf(file, "fsr_compatibility_options=%d\n", int(v.fsr_compatibility_options.load()));
     std::fprintf(file, "fsr41_version=%s\n", v.fsr41_version == UpscalerFsr411 ? "fsr411" : "fsr412");
+    // merge M-R11: frame generation kept on for this session after a limit above 30 was chosen (SetFrameRateLimit,
+    // restart needed) is saved off: the next start draws the game's own extra frames.
+    const int saved_frame_gen = NeverBoth() && FrameRateNeedsRestart() ? int(FrameGenOff) : v.frame_gen.load();
     std::fprintf(file, "frame_gen=%s\nframe_gen_multiplier=%d\nframe_gen_fit_display=%d\n",
-                 FrameGenName(v.frame_gen), v.frame_gen_multiplier.load(),
+                 FrameGenName(saved_frame_gen), v.frame_gen_multiplier.load(),
                  int(v.frame_gen_fit_display.load()));
     std::fprintf(file, "output_res=%dx%d\n", OutputWidths[v.output_res], OutputHeights[v.output_res]);
     std::fprintf(file, "bloom=%d\nasync_shaders=%d\n", int(v.bloom.load()), int(v.async_shaders.load()));

@@ -412,14 +412,13 @@ def main(argv):
     env.setdefault('LBPPC_LBP_CAMERA', '1')
     # The frame rate limit (lbppc.ini frame_rate_limit, 30 by default): above 30, LittleBigPlanet 3 PC's extra frames
     # (60 fps and more; offline only for now) with the game paced on 60 Hz vblanks (scripts/frame_rate_env.py).
+    # Lower input latency otherwise: NVIDIA Reflex (AMD Anti-Lag 2 on AMD) with the 30 FPS limit kept before each game
+    # frame instead of the game waiting on 60 Hz vblanks: from 84 to 29 ms between a frame's start and its present.
+    # The launcher always sends its own latency choice (BB_LOW_LATENCY, BB_VBLANK_HZ, BB_FPS_LIMIT); above 30 the
+    # 60 Hz pacing is assigned over it. A restart from the menu sets these again from lbppc.ini (frame_rate_env.session).
     import frame_rate_env
-    if line := frame_rate_env.apply(env, DATA / 'lbppc.ini'):
-        print(line, flush=True)
-    # Lower input latency: NVIDIA Reflex (AMD Anti-Lag 2 on AMD) with the 30 FPS limit kept before each game frame
-    # instead of the game waiting on 60 Hz vblanks: from 84 to 29 ms between a frame's start and its present.
-    env.setdefault('BB_LOW_LATENCY', 'on')
-    env.setdefault('BB_VBLANK_HZ', '0')
-    env.setdefault('BB_FPS_LIMIT', '30')
+    frame_rate_base = dict(env)
+    frame_rate_line = frame_rate_env.session(env, DATA / 'lbppc.ini')  # in the log's header (below)
     # Beta: frame rate, pacing and where each frame's time went, every 5 s in the log (a few KB a minute), so a
     # player's slow level can be told apart (the game's own work, the GPU, shader compiles, stalls).
     env.setdefault('BB_FRAME_STATS', '1')
@@ -498,7 +497,8 @@ def main(argv):
     # before it is written or shown (scripts/log_privacy.py).
     scrub = log_privacy.from_environment(env)
     with (OUT / 'last_run.log').open('wb') as log:
-        summary = scrub(system_summary() + files_line + '\n' + switches_line + '\n')
+        summary = scrub(system_summary() + files_line + '\n' + switches_line + '\n' +
+                        (frame_rate_line + '\n' if frame_rate_line else ''))
         log.write(summary.encode())
         sys.stdout.write(summary)
         while True:
@@ -512,7 +512,12 @@ def main(argv):
             code = process.wait()
             if code != RESTART_EXIT_CODE:
                 break
-            print('Restarting the game (settings menu)', flush=True)
+            # merge M-R11: the frame rate the menu saved (lbppc.ini), with its pacing; not the first start's.
+            frame_rate_line = frame_rate_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
+            restart = 'Restarting the game (settings menu)\n' + (frame_rate_line + '\n' if frame_rate_line else '')
+            log.write(scrub(restart).encode())
+            sys.stdout.write(restart)
+            sys.stdout.flush()
     if code:
         # Windows status codes say how it ended: 0xC00000FD stack overflow, 0xC0000374 heap corruption,
         # 0xC0000409 fast fail (abort, a security check), 0xC0000005 access violation.

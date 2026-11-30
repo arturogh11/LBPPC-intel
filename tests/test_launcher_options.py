@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""launcher/launcher_options.py (merge M-R11): every lbppc.ini key the in-game menu has a row for has a launcher
+control or is on the in-game-only list with a reason; launcher names are the menu's own."""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'launcher'))
+import launcher_options as LO  # noqa: E402
+
+SETTINGS = (ROOT / 'gpu' / 'shim' / 'bbport_settings.cpp').read_text(encoding='utf-8')
+OVERLAY = (ROOT / 'gpu' / 'shim' / 'bbport_overlay.cpp').read_text(encoding='utf-8')
+# The menu's keys outside the three tables (Save's own lines) that came with the merge.
+OTHER_MERGED = {'gyro_sensitivity', 'mouse_create_speed', 'menu_tab', 'player1_pad', 'player2_pad', 'player3_pad',
+                'player4_pad', 'frame_rate_limit', 'bloom', 'async_shaders', 'dlss_model', 'mute_unfocused'}
+
+
+def table(name):
+    body = re.search(r'constexpr \w+ ' + name + r'\[\] = \{(.*?)\n\};', SETTINGS, re.S)
+    return set(re.findall(r'\{"(\w+)"', body.group(1)))
+
+
+class LauncherOptionsTest(unittest.TestCase):
+    def test_every_menu_key_has_a_place(self):
+        keys = table('Readouts') | table('Switches') | table('IntKeys') | OTHER_MERGED
+        self.assertGreater(len(keys), 30)
+        placed = LO.launcher_keys() | set(LO.IN_GAME_ONLY)
+        self.assertEqual(sorted(keys - placed), [], 'menu keys with no launcher control and no in-game-only reason')
+        self.assertEqual(sorted(set(LO.IN_GAME_ONLY) & LO.launcher_keys()), [])
+
+    def test_names_are_the_menus(self):
+        named = LO.COUNTER_MAIN + LO.COUNTER_MORE + LO.RECORDING + LO.REPORTS + LO.GAME_EXTRAS + LO.CONTROLS
+        for key, name, _on in named:
+            self.assertIn(f'"{name}"', OVERLAY, f'{key}: "{name}" is not a menu name')
+        for name in LO.MENU_LOOKS:
+            self.assertIn(f'"{name}"', OVERLAY)
+        for key, name, _on, _hint in LO.DEBUG:
+            self.assertIn(f'"{name}"', OVERLAY)
+
+    def test_defaults_are_the_games(self):
+        header = (ROOT / 'gpu' / 'shim' / 'bbport_settings.h').read_text(encoding='utf-8')
+        members = dict(re.findall(r'\{"(\w+)", &Values::(\w+)\}', SETTINGS))
+        for key, _name, on in LO.COUNTER_MAIN + LO.COUNTER_MORE + LO.RECORDING + LO.REPORTS + LO.GAME_EXTRAS + \
+                LO.CONTROLS + [(k, n, o) for k, n, o, _h in LO.DEBUG]:
+            member = members[key]
+            default = re.search(r'std::atomic<bool> (?:\w+\{\w+\}, )*' + member + r'\{(\w+)\}', header)
+            self.assertIsNotNone(default, key)
+            self.assertEqual(default.group(1) == 'true', on, key)
+
+
+if __name__ == '__main__':
+    unittest.main()

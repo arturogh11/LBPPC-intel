@@ -1,6 +1,6 @@
-# LBPPC 0.1.7 beta 1: tester guide
+# LBPPC 0.2.0 beta 1: tester guide
 
-Thank you for testing! 0.1.7 beta 1 is the **merge beta**: LBPPC and the other LittleBigPlanet 3 PC port
+Thank you for testing! 0.2.0 beta 1 is the **merge beta**: LBPPC and the other LittleBigPlanet 3 PC port
 (sethlikepie/littlebigplanet3-pc) are now one program. Everything from 0.1.6 beta 4 is still in it, and most of the
 other port's features came along: a 60 fps mode, a bigger in-game menu, trophies, video recording, per-player
 controllers and more. Nobody has played all of it on a real PC yet. That is your job: try the things below, tell us
@@ -10,13 +10,23 @@ This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and ke
 
 **Defaults are the same as 0.1.6.** The game still runs at 30 fps unless you choose more, and every new extra
 (recording, the F12 report key, Discord status from the game, the slow-PC rules, the other port's menu looks) is off
-until you turn it on in the in-game menu (Insert on the keyboard, or L3 + R3 on a controller) or on the launcher's
-Debug page. You never need to edit a file for them.
+until you turn it on in the in-game menu (Insert on the keyboard, or L3 + R3 on a controller) or in the launcher.
+You never need to edit a file for them.
 
-**What's new in 0.1.7 beta 1** (from the merge):
-- **60 fps mode** (offline): in-game menu, **Frame rate** page: 30 (the original game, default), 60, 120, match the
-  display, or no limit. The game itself still steps 30 times a second; the extra frames are drawn in between. Online
-  it stays at 30 for now (see the co-op test in section 4 for the one exception).
+**The launcher's pages:** **Game** (game folder; resolution, display, **Frame rate**, **Frame generation**, low
+latency, upscaling, language, save file; Online with the Discord status), **Controls** (controllers in the background,
+Create mode mouse, motion sensitivity, the keys and buttons), **Extras** (the counter, video recording and the F12
+report, trophies, the save list with pictures, the menu look) and **Debug** (diagnostics only). The same names as in
+the in-game menu; a change in one shows in the other.
+
+**What's new in 0.2.0 beta 1** (from the merge):
+- **60 fps mode** (offline): launcher **Frame rate**, or the in-game menu's **Frame rate** page: 30 (the original
+  game, default), 60, 120, match the display, or no limit. The game itself still steps 30 times a second; the extra
+  frames are drawn in between. Online it stays at 30 for now (see the co-op test in section 4 for the one exception).
+  **Going from 30 to a higher rate in the in-game menu needs a restart** (the menu says so and has an Apply and
+  restart button); between higher rates, and back to 30, it changes at once.
+- **Frame generation together with 60 fps**: frame generation (FSR 3.1 or DLSS) can now run on top of the game's own
+  60 or 120: it adds its frames between the drawn ones (60 becomes 120 on a fast enough display).
 - **Bigger in-game menu**: new pages **Camera** (free camera, teleport), **Players** (which controller is which
   player, keyboard player, controllers in the background, motion sensitivity), **Trophies** (your trophy list with
   pictures; a notice in the corner when you earn one), **Recording** (video recording with F9, effect capture with
@@ -31,8 +41,8 @@ Debug page. You never need to edit a file for them.
   ask for it). Nothing is sent anywhere.
 - **Discord status from the game** (off): the game itself tells Discord where you are.
 - **Save list with pictures** (off): the game's save chooser with pictures.
-- **Slow PCs** (off, launcher Debug page): "Start slow PCs at 30" and "Drop slow PCs to 30" for PCs that cannot keep
-  60.
+- **Slow PCs** (off, launcher Debug page, a test of two rules): "Start slow PCs at 30" and "Drop slow PCs to 30" for
+  PCs that cannot keep 60.
 - **Import from LittleBigPlanet 3 PC**: the launcher can take your settings and saves from an install of the other port
   (the launcher's save file list: "Import from LittleBigPlanet 3 PC...").
 - Fixes found while testing the merge: a crash (GPU device lost) a few seconds after the Trophies page was opened, and
@@ -44,16 +54,16 @@ Do **not** unzip it over your normal LBPPC folder.
 
 1. **Back up your saves first.** Open your normal LBPPC folder and copy the `user` folder somewhere safe
    (for example your Desktop, renamed to `user-backup`). That folder holds your saves and profile.
-2. Unzip `LBPPC-0.1.7-beta1-windows.zip` into a **new** folder, for example `C:\LBPPC-merge-beta`.
+2. Unzip `LBPPC-0.2.0-beta1-windows.zip` into a **new** folder, for example `C:\LBPPC-merge-beta`.
    You will get a folder called `LBPPC` with `LBPPC.exe` inside.
 3. To play with your own saves, copy your `user` folder (a copy, not the original) into the new `LBPPC` folder,
    next to `LBPPC.exe`. Your 0.1.6 settings come along with it.
-4. Start `LBPPC.exe` from the new folder. The title bar should say **0.1.7-beta1**.
+4. Start `LBPPC.exe` from the new folder. The title bar should say **0.2.0-beta1**.
 5. Choose your game folder (and the 1.28 update folder, if yours is separate) and let it set up, the same way you
    did the first time. Sign in again on the Online page if you play online.
 6. The first start builds the shader cache once (the first minutes may stutter). That is normal.
 
-**Linux (AppImage):** run `LBPPC-0.1.7-beta1-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
+**Linux (AppImage):** run `LBPPC-0.2.0-beta1-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
 the same place as before, so back up `~/.local/share/LBPPC/user` before you start it.
 
 ## 2. Test switches (A/B tests)
@@ -64,7 +74,7 @@ time. The log's first lines say `Test switches: ...`. On Linux, a `beta.env` you
 `~/.local/share/LBPPC` is kept as it is: add the line yourself.
 
 New in this beta:
-- `LBPPC_60FPS_ONLINE=1`: **only for the co-op 60 fps test** (section 4), with a friend who also runs 0.1.7 beta 1.
+- `LBPPC_60FPS_ONLINE=1`: **only for the co-op 60 fps test** (section 4), with a friend who also runs 0.2.0 beta 1.
 - `LBPPC_FLIP_RATE_LATCH=1`: 60 fps only, if the frame rate falls back to 30 by itself in a busy level and stays there.
 - `LBPPC_F103_HOTENV=0`: only if something with bloom or glow looks different from 0.1.6 (a speed fix off).
 
@@ -81,12 +91,15 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
 ### 60 fps (offline)
 - [ ] Menu, Frame rate page: try 60, 120 and "no limit" in the pod, a story level and Create mode. Smooth? Does the
       game run at the right speed (not faster, not slower)?
-- [ ] Switch between 30 and 60 inside a level, and turn frame generation on and off at 60. Any crash or stutter?
+- [ ] Start at 30, choose 60 in the menu: it should say "Restart the game to apply". Apply and restart: 60 now?
+- [ ] At 60, switch to 120 and back to 30 inside a level. Any crash or stutter?
+- [ ] At 60 and at 120, turn frame generation (FSR 3.1, DLSS) on and off. Smooth? Ghosting? The counter shows the
+      frames per second with the generated ones.
 - [ ] Slower PCs (laptops, integrated graphics): at 60 the game itself can slow down. On the launcher's Debug page,
       try "Start slow PCs at 30" and "Drop slow PCs to 30". Do they help? Tell us your GPU.
 
 ### Co-op at 60 fps (two PCs, F2)
-This needs two players on two PCs, both on 0.1.7 beta 1, both signed in. Online games normally stay at 30. For this
+This needs two players on two PCs, both on 0.2.0 beta 1, both signed in. Online games normally stay at 30. For this
 test only, both of you turn on the line `LBPPC_60FPS_ONLINE=1` in `beta.env` (then set the frame rate in the menu).
 1. Both players at 60: play the reset tutorial, then one story level together, about 15 minutes.
 2. One player at 60, the other at 30 (Frame rate page): the same again, about 15 minutes.
@@ -111,7 +124,7 @@ with `Sync: DIFFERENCE` or `Sync: WATCH` are the interesting ones.
 - [ ] Controls page, Button mapping: change a button, play, change it back.
 
 ### Create mode mouse
-- [ ] Controls page: turn on **Mouse in Create mode** (also on the launcher's Debug page). In Create mode, point at
+- [ ] Controls page: turn on **Mouse in Create mode** (also on the launcher's Controls page). In Create mode, point at
       things, click, use the wheel, point at the Popit menus. What works, what doesn't?
 
 ### Recording, F12 report, Discord, save list (all off by default)
@@ -131,9 +144,11 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 
 ## 5. Quick checklist
 
-- [ ] Backed up `user`, installed in a new folder, title bar says 0.1.7-beta1
+- [ ] Backed up `user`, installed in a new folder, title bar says 0.2.0-beta1
 - [ ] Settings and saves from 0.1.6 still there
-- [ ] 60 fps offline: smooth, right game speed, switching live works
+- [ ] 60 fps offline: smooth, right game speed, switching live works, 30 -> 60 asks for a restart
+- [ ] Frame generation on top of 60 / 120
+- [ ] Launcher pages (Game, Controls, Extras, Debug): every switch there matches the in-game menu
 - [ ] Every menu page opened; the four menu looks
 - [ ] Trophies list and notice
 - [ ] Two controllers: player choice sticks

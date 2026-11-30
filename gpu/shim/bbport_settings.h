@@ -281,7 +281,11 @@ inline int NormalizeFrameRateLimit(int limit) {
 
 Values& Get();
 
-/// lbp3 F119: the limit in effect: 30 when the session started at 30 (no hooks) or while frame generation is on.
+/// merge M-R11: LBPPC_60FPS_WITH_FG=0: LittleBigPlanet 3 PC's rule, frame generation or the extra frames, never both.
+/// Otherwise (the default) both run together.
+bool NeverBoth();
+/// lbp3 F119: the limit in effect: 30 when the session started at 30 (no hooks), after the slow-PC rule, or (NeverBoth)
+/// while frame generation is on.
 int FrameRateLimit();
 /// The 60 fps hooks were installed at start (run.py: LBPPC_60FPS set, offline) and the limit is above 30.
 bool ExtraFramesWanted();

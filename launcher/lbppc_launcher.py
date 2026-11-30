@@ -28,7 +28,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-VERSION = '0.1.7-beta1'
+VERSION = '0.2.0-beta1'
 DISCORD = 'https://discord.gg/YqfBQCU4vc'  # the permanent invite: help, bug reports, finding co-op partners
 # Discord Rich Presence (scripts/discord_presence.py): LBPPC's application on the Discord Developer Portal, whose name
 # Discord shows ("Playing LBPPC") and whose art asset "lbppc" is the picture. Empty: no presence.
@@ -57,6 +57,7 @@ import lbppc_theme as theme  # noqa: E402
 from i18n import N_, t  # noqa: E402
 import i18n  # noqa: E402
 import input_settings  # noqa: E402
+import launcher_options as LO  # noqa: E402
 # The player's files (user/, out/, lbppc.ini, input.ini): next to the program, or in LBPPC_DATA_DIR, which the Linux
 # AppImage's AppRun sets to ~/.local/share/LBPPC (its program files are read-only). run.py reads the same variable.
 DATA = Path(os.environ['LBPPC_DATA_DIR']).expanduser() if os.environ.get('LBPPC_DATA_DIR') else ROOT
@@ -85,8 +86,8 @@ RESOLUTIONS = [(N_('1280 x 720 (lighter on the GPU)'), '1280x720'), (N_('1920 x 
 # BB_WINDOW_MODE: borderless covers the desktop; exclusive takes the display mode.
 DISPLAY_MODES = [(N_('Windowed'), 'windowed'), (N_('Borderless fullscreen'), 'borderless'),
                  (N_('Exclusive fullscreen'), 'fullscreen')]
-# lbppc.ini frame_gen: the game steps 30 times a second; frame generation shows 60.
-FRAME_GENS = [(N_('Off (30 FPS)'), 'off'), (N_('FSR 3.1 (any GPU)'), 'fsr3'), ('DLSS (GeForce RTX 40/50)', 'dlss')]
+# lbppc.ini frame_gen: frames generated between the game's (the in-game menu's Frame rate page, its names).
+FRAME_GENS = [(N_('Off'), 'off'), (N_('FSR 3.1 (any GPU)'), 'fsr3'), (N_('DLSS (NVIDIA RTX 40/50)'), 'dlss')]
 # BB_FSR1: the finished picture scaled to the window with AMD FSR 1 instead of a plain stretch. It only does something
 # when the resolution is below the window's (full screen at a lower resolution): that is upscaling.
 UPSCALERS = [(N_('Off (plain scaling)'), 'off'), (N_('FSR 1 (any GPU)'), 'fsr1')]
@@ -94,21 +95,27 @@ UPSCALERS = [(N_('Off (plain scaling)'), 'off'), (N_('FSR 1 (any GPU)'), 'fsr1')
 SHARPENING = [(N_('Off'), 'off'), (N_('Low'), 'low'), (N_('Medium'), 'medium'), (N_('High'), 'high'),
               (N_('Maximum'), 'max')]
 SHARPENING_ATTENUATION = {'low': 800, 'medium': 250, 'high': 100, 'max': 0}
+# merge M-R11: Upscaling and its sharpening are one list (sharpening only does something with FSR 1): the settings
+# keep their two keys ('upscaling', 'sharpening'); 'off' keeps the sharpening chosen before.
+UPSCALING = [(N_('Off (plain scaling)'), 'off'), (N_('FSR 1, no sharpening'), 'fsr1:off'),
+             (N_('FSR 1, low sharpening'), 'fsr1:low'), (N_('FSR 1, medium sharpening'), 'fsr1:medium'),
+             (N_('FSR 1, high sharpening'), 'fsr1:high'), (N_('FSR 1, maximum sharpening'), 'fsr1:max')]
 # BB_LOW_LATENCY: NVIDIA Reflex (AMD Anti-Lag 2 on AMD), with the 30 FPS limit kept before each game frame.
 LATENCY = [(N_('On (NVIDIA Reflex / AMD Anti-Lag 2)'), 'on'), (N_('On + Boost (NVIDIA)'), 'boost'), (N_('Off'), 'off')]
 # lbppc.ini frame_rate_limit (LittleBigPlanet 3 PC's 60 fps, merge step S3): the game draws the in-between frames
-# itself. In the same list as frame generation because only one of them can run (lbppc.ini frame_gen=off with it);
-# online sessions stay at 30 for now (scripts/frame_rate_env.py).
-FRAME_RATES = {'rate60': '60', 'rate120': '120', 'rate0': '0'}
-FRAME_GENS += [(N_('Drawn by the game, 60 FPS (beta, offline)'), 'rate60'),
-               (N_('Drawn by the game, 120 FPS (beta, offline)'), 'rate120'),
-               (N_('Drawn by the game, display rate (beta, offline)'), 'rate0')]
+# itself (the menu's names). Offline only for now (scripts/frame_rate_env.py). merge M-R11 (Ethan): a list of its own;
+# frame generation adds its frames between the drawn ones (LBPPC_60FPS_WITH_FG=0: their never-both rule).
+FRAME_RATE_LIST = [(N_('30 (original)'), '30'), (N_('60 (beta, offline)'), '60'), (N_('120 (beta, offline)'), '120'),
+                   (N_('Match display (beta, offline)'), '0')]
+FRAME_RATES = {'rate60': '60', 'rate120': '120', 'rate0': '0'}  # launcher.json frame_gen values before M-R11
+# A limit the in-game menu set that is not in the list (unlimited, a custom number): shown as itself, kept on save.
+FRAME_RATE_CUSTOM = 'custom'
 OPTIONS = [('resolution', N_('Resolution'), RESOLUTIONS, N_('Wider than 16:9 shows more of the level.')),
            ('display', N_('Display'), DISPLAY_MODES, N_('Borderless suits most screens; a full-size window is shrunk.')),
-           ('frame_gen', N_('Frame generation'), FRAME_GENS, N_('The game runs 30 steps a second; this shows 60.')),
+           ('frame_rate', N_('Frame rate'), FRAME_RATE_LIST, N_('The game steps 30 times a second; more is smoother.')),
+           ('frame_gen', N_('Frame generation'), FRAME_GENS, N_('Generated frames between the game\'s: 2x the rate.')),
            ('latency', N_('Low latency'), LATENCY, N_('Less delay between your input and the screen.')),
-           ('upscaling', N_('Upscaling'), UPSCALERS, N_('Sharper when the resolution is below your screen\'s.')),
-           ('sharpening', N_('Sharpening'), SHARPENING, N_('How much FSR 1 sharpens the scaled picture.')),
+           ('upscaling', N_('Upscaling'), UPSCALING, N_('Sharper when the resolution is below your screen\'s.')),
            ('language', N_('Language'), None, N_('The game and this launcher. Automatic follows Windows.'))]
 # The game's language: the PS4 system language LittleBigPlanet 3 reads (BB_LANGUAGE, runtime_services.c), numbered as
 # the game's own E_LANG list and the PS4's. The US edition allows only English and French by itself; LBPPC lifts that
@@ -181,19 +188,10 @@ DIAGNOSTICS = [('frame_stats', 'BB_FRAME_STATS', N_('Frame log'), N_('Frame rate
                ('slow_pc', 'LBPPC_60FPS_SLOW_PC', N_('Drop slow PCs to 30'),
                 N_('With a frame rate above 30: when the game runs under 25 steps a second for 15 seconds, it goes '
                    'to 30 for the rest of the session.'), False)]
-# The Debug page's Performance overlay: lbppc.ini switches, which the in-game menu (Insert) also changes.
-OVERLAY = [('show_fps', N_('Frame rate'), False), ('show_frame_times', N_('Frame times'), False),
-           ('show_latency', N_('Render latency'), False), ('show_vram', N_('Video memory'), False),
-           ('show_gpu', N_('GPU usage'), False), ('show_cpu', N_('CPU usage'), False), ('show_ram', N_('RAM usage'), False),
-           ('show_fps_graph', N_('Frame time graph'), False), ('graph_game_frames', N_('Graph the game\'s own frames'), True),
-           ('counter_colors', N_('Colour-coded values'), True),
-           # merge M-R7: LittleBigPlanet 3 PC's counter items, video recording and Create mouse (the menu's keys).
-           ('show_upscaling', N_('Upscaler'), False), ('show_ram_total', N_("PC's total RAM"), False),
-           # merge M-R9: their perf-stats sampler's figures.
-           ('show_vram_driver', N_('Video memory (driver)'), False), ('show_gpu_3d', N_('GPU 3D engine'), False),
-           ('recording', N_('Video recording (F9)'), False), ('mouse_create', N_('Mouse in Create mode'), False)]
+# The counter, recording, reports, the Create mouse and the other lbppc.ini switches the in-game menu also changes:
+# launcher_options.py (Extras, Controls and Debug pages; merge M-R11).
 DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': 'dlss', 'latency': 'on',
-            'upscaling': 'off', 'sharpening': 'medium', 'beta_notice_seen': False,
+            'upscaling': 'off', 'sharpening': 'medium', 'beta_notice_seen': False, 'frame_rate': '30',
             'online': False, 'online_name': '', 'password': '', 'lbppc_signin': None, 'discord_presence': True, 'save_file': save_files.MAIN, 'discord_app_id': '',
             'diagnostics': {key: on for key, _env, _title, _hint, on in DIAGNOSTICS},
             # Not shown: the LBPPC server unless launcher.json names another (a test server on this PC).
@@ -269,6 +267,17 @@ def ini_frame_gen():
     return value if value in {v for _name, v in FRAME_GENS} else None
 
 
+def custom_limit(limit):
+    """lbppc.ini frame_rate_limit the launcher's list lacks (the in-game menu's unlimited or own number), else ''."""
+    listed = {value for _name, value in FRAME_RATE_LIST}
+    return limit if limit and limit not in listed and re.fullmatch(r'-?\d+', limit) else ''
+
+
+def frame_rate_name(limit):
+    """The list's name for such a limit."""
+    return t('Unlimited (set in the game)') if limit.startswith('-') else t('{limit} (set in the game)', limit=limit)
+
+
 def ini_values():
     """lbppc.ini as key -> value (empty when it does not exist yet)."""
     try:
@@ -277,6 +286,20 @@ def ini_values():
         return {}
     return {line.split('=', 1)[0].strip(): line.split('=', 1)[1].strip() for line in lines
             if '=' in line and not line.lstrip().startswith('#')}
+
+
+def beta_env():
+    """beta.env's NAME=value lines (run.py takes them into the game's environment; # lines are off)."""
+    try:
+        lines = (DATA / 'beta.env').read_text(encoding='utf-8-sig').splitlines()
+    except OSError:
+        return {}
+    values = {}
+    for line in lines:
+        name, equals, value = line.strip().partition('=')
+        if equals and name.strip() and not name.lstrip().startswith(('#', ';')):
+            values[name.strip()] = value.strip().strip('"\'')
+    return values
 
 
 def ini_set(key, value):
@@ -326,13 +349,14 @@ def load_settings():
     except (OSError, ValueError, AttributeError, TypeError):
         settings = dict(DEFAULTS)
         settings['diagnostics'] = dict(DEFAULTS['diagnostics'])
-    settings['frame_gen'] = ini_frame_gen() or settings['frame_gen']
-    # The game's own extra frames (frame_rate_limit above 30, frame generation off) show in the same list.
-    limit = ini_values().get('frame_rate_limit')
-    if settings['frame_gen'] == 'off' and limit in FRAME_RATES.values():
-        settings['frame_gen'] = next(key for key, value in FRAME_RATES.items() if value == limit)
-    elif settings['frame_gen'] in FRAME_RATES and ini_frame_gen() is None:
+    # merge M-R11: frame generation and the frame rate are two lists, both from lbppc.ini (the in-game menu changes
+    # them there too). Before, the frame rates were frame_gen values ('rate60'...): those mean frame generation off.
+    if settings['frame_gen'] in FRAME_RATES or settings['frame_gen'] == 'rate_custom':
         settings['frame_gen'] = 'off'
+    settings['frame_gen'] = ini_frame_gen() or settings['frame_gen']
+    limit = ini_values().get('frame_rate_limit') or '30'
+    settings['frame_rate'] = FRAME_RATE_CUSTOM if custom_limit(limit) else \
+        limit if limit in {value for _name, value in FRAME_RATE_LIST} else '30'
     return settings
 
 
@@ -369,15 +393,12 @@ def _save_settings(values):
     # lbppc.ini: frame_gen set, its other lines kept.
     lines = INI.read_text(encoding='utf-8').splitlines() if INI.is_file() else []
     lines = [line for line in lines if not line.startswith('frame_gen=')]
-    chosen = values['frame_gen']
-    lines.append(f"frame_gen={'off' if chosen in FRAME_RATES else chosen}")
-    # frame_rate_limit: the game's own extra frames, or 30 with frame generation (or none). A limit the in-game menu
-    # set that the launcher does not offer is kept while frame generation stays off.
-    current = next((line.split('=', 1)[1].strip() for line in lines if line.startswith('frame_rate_limit=')), None)
-    limit = FRAME_RATES.get(chosen, '30')
-    if chosen in FRAME_RATES or chosen != 'off' or current is None or current in FRAME_RATES.values():
+    lines.append(f"frame_gen={values['frame_gen']}")
+    # frame_rate_limit (merge M-R11: its own list): a limit the in-game menu set that the list lacks ('custom') is kept.
+    rate = values.get('frame_rate', '30')
+    if rate != FRAME_RATE_CUSTOM:
         lines = [line for line in lines if not line.startswith('frame_rate_limit=')]
-        lines.append(f'frame_rate_limit={limit}')
+        lines.append(f'frame_rate_limit={rate}')
     INI.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
@@ -1848,12 +1869,16 @@ class Launcher(tk.Tk):
         self.friends = FriendsPanel(self, self.SIDE_X, self.GAME_Y, self.SIDE_W, self.ONLINE_Y + 202 - self.GAME_Y)
         self.controls = ControlsPage(self, self.PANEL_X, self.GAME_Y, self.PANEL_W, self.ONLINE_Y + 202 - self.GAME_Y)
         self.debug = DebugPage(self, self.PANEL_X, self.GAME_Y, self.PANEL_W, self.ONLINE_Y + 202 - self.GAME_Y)
-        # The pages: Game (the panels built above), Controls and Debug, switched by the tabs on the banner.
+        self.extras = ExtrasPage(self, self.PANEL_X, self.GAME_Y, self.PANEL_W, self.ONLINE_Y + 202 - self.GAME_Y)
+        # The pages: Game (the panels built above), Controls, Extras and Debug, switched by the tabs on the banner.
         tab_y = TITLE_HEIGHT + BANNER_HEIGHT - 16
         self.page_tabs = {'debug': Tab(self.scene, t('Debug'), lambda: self.show_page('debug'),
                                        self.PANEL_X + self.PANEL_W - 4, tab_y, 'e', size=14, tilt=-3)}
+        self.page_tabs['extras'] = Tab(self.scene, t('Extras'), lambda: self.show_page('extras'),
+                                       self.page_tabs['debug'].cx - self.page_tabs['debug'].width / 2 - 14,
+                                       tab_y, 'e', size=14, tilt=2)
         self.page_tabs['controls'] = Tab(self.scene, t('Controls'), lambda: self.show_page('controls'),
-                                         self.page_tabs['debug'].cx - self.page_tabs['debug'].width / 2 - 14,
+                                         self.page_tabs['extras'].cx - self.page_tabs['extras'].width / 2 - 14,
                                          tab_y, 'e', size=14, tilt=3)
         self.page_tabs['game'] = Tab(self.scene, t('Game'), lambda: self.show_page('game'),
                                      self.page_tabs['controls'].cx - self.page_tabs['controls'].width / 2 - 14,
@@ -1971,16 +1996,24 @@ class Launcher(tk.Tk):
             cx, cy = (x + 20, right)[index % 2], y + 44 + (index // 2) * 76
             self.label(f'label:{key}', cx, cy, t(title))
             values = [(t(name), value) for name, value in values]  # shown in the launcher's language
+            if key == 'frame_rate' and (limit := custom_limit(ini_values().get('frame_rate_limit'))):
+                values.append((frame_rate_name(limit), FRAME_RATE_CUSTOM))
             names = [name for name, _value in values]
-            current = next((name for name, value in values if value == self.settings[key]), names[0])
+            setting = self.settings[key] if key != 'upscaling' else \
+                'off' if self.settings['upscaling'] != 'fsr1' else f"fsr1:{self.settings['sharpening']}"
+            current = next((name for name, value in values if value == setting), names[0])
             var = tk.StringVar(value=current)
             box = ttk.Combobox(self, textvariable=var, values=names, state='readonly', font=UI_FONT,
                                style='Night.TCombobox')
             box.bind('<<ComboboxSelected>>', lambda _e, k=key: (self.store(), self.selection_clear(),
-                                                                k == 'language' and self.language_changed()))
+                                                                k == 'language' and self.language_changed(),
+                                                                k == 'frame_rate' and self.frame_rate_hint()))
             scene.widget(box, cx, cy + 22, half, 28)
-            self.text(cx + 2, cy + 54, self.fit(t(hint), half))
+            hint_item = self.text(cx + 2, cy + 54, self.fit(t(hint), half))
             self.choices[key] = (var, values)
+            if key == 'frame_rate':
+                self.frame_rate_hint_item, self.frame_rate_hint_text = hint_item, self.fit(t(hint), half)
+                self.frame_rate_half = half
         # Save file: the eighth cell (save_files.py). Its list ends with New save file... and Manage...
         index = len(OPTIONS)
         self.save_x, self.save_y = (x + 20, right)[index % 2], y + 44 + (index // 2) * 76
@@ -2007,12 +2040,16 @@ class Launcher(tk.Tk):
         box = scene.image('online:box', theme.checkbox(self.online.get()), x + 20, y + 44)
         scene.tag_bind(box, '<Button-1>', lambda _e: self.toggle_online())
         self.label('label:online', x + 50, y + 45, t('Play online on the LBPPC server'))
-        # What you're playing on your Discord profile, while the game runs.
-        self.presence_on = tk.BooleanVar(value=bool(self.settings.get('discord_presence', True)))
-        self.presence_x = right
-        box = scene.image('presence:box', theme.checkbox(self.presence_on.get()), right, y + 44)
-        scene.tag_bind(box, '<Button-1>', lambda _e: self.toggle_presence())
-        self.label('label:presence', right + 30, y + 45, t('Show what I\'m playing on Discord'))
+        # merge M-R11: Discord status, one choice: off, the launcher's ("Playing LittleBigPlanet 3"), or the game's own
+        # with the place (lbppc.ini discord_in_game, the in-game menu's "Discord status from the game"). Never both.
+        self.label('label:presence', right, y + 45, t('Discord status'))
+        discord_names = [t(name) for name, _value in LO.DISCORD]
+        self.discord_var = tk.StringVar(value=t(dict((v, n) for n, v in LO.DISCORD)[self.discord_choice()]))
+        box = ttk.Combobox(self, textvariable=self.discord_var, values=discord_names, state='readonly', font=UI_FONT,
+                           style='Night.TCombobox')
+        box.bind('<<ComboboxSelected>>', lambda _e: (self.discord_changed(), self.selection_clear()))
+        scene.widget(box, right + 130, y + 40, half - 130, 28)
+        self.frame_rate_hint()
         self.label('label:name', x + 20, y + 76, t('Online name'))
         self.label('label:password', right, y + 76, t('Password'))
         self.online_name = tk.StringVar(value=self.settings['online_name'])
@@ -2101,6 +2138,7 @@ class Launcher(tk.Tk):
             self.scene.itemconfigure(item, state='normal' if page == 'controls' else 'hidden')
         for item in self.debug.items:
             self.scene.itemconfigure(item, state='normal' if page == 'debug' else 'hidden')
+        self.extras.show(page == 'extras')
         for name, tab in self.page_tabs.items():
             tab.select(name == page)
             self.scene.tag_raise(tab.item)
@@ -2242,11 +2280,36 @@ class Launcher(tk.Tk):
             return
         self.after(200, self.close)
 
-    def toggle_presence(self):
-        self.presence_on.set(not self.presence_on.get())
-        self.scene.image('presence:box', theme.checkbox(self.presence_on.get()), self.presence_x, self.ONLINE_Y + 44)
-        self.settings['discord_presence'] = bool(self.presence_on.get())
+    def discord_choice(self):
+        """'game' (lbppc.ini discord_in_game=1), 'launcher' (launcher.json discord_presence) or 'off'."""
+        if ini_values().get('discord_in_game') == '1':
+            return 'game'
+        return 'launcher' if self.settings.get('discord_presence', True) else 'off'
+
+    def discord_changed(self):
+        choice = next(value for name, value in LO.DISCORD if t(name) == self.discord_var.get())
+        self.settings['discord_presence'] = choice == 'launcher'
+        try:
+            ini_set('discord_in_game', '1' if choice == 'game' else '0')
+        except OSError as error:
+            self.set_state(t('lbppc.ini could not be saved: {error}', error=error), ERROR)
         self.store()
+        if self.process:
+            if choice != 'launcher':
+                self.stop_presence()
+            self.set_state(t('Discord status: used the next time the game starts.'), MUTED)
+
+    def frame_rate_hint(self):
+        """The Frame rate cell's hint, or why a rate above 30 does not apply (online games stay at 30)."""
+        if not hasattr(self, 'frame_rate_hint_item'):
+            return
+        var, values = self.choices['frame_rate']
+        chosen = next((value for name, value in values if name == var.get()), '30')
+        online = hasattr(self, 'online') and self.online.get()
+        drawn = chosen != '30'
+        text = self.fit(t('Online games stay at 30 for now.'), self.frame_rate_half) if online and drawn \
+            else self.frame_rate_hint_text
+        self.scene.itemconfigure(self.frame_rate_hint_item, text=text, fill=WARN if online and drawn else MUTED)
 
     def start_presence(self):
         """On a thread: the game shown on the player's Discord profile (nothing when Discord isn't running)."""
@@ -2256,7 +2319,9 @@ class Launcher(tk.Tk):
         # The game's own status (src/runtime_discord.c, from LittleBigPlanet 3 PC: where the player is) replaces this
         # one when it is switched on for a test; two would fight over the profile.
         # The in-game menu's Discord row (lbppc.ini discord_in_game, merge M-R8) does the same.
-        if os.environ.get('LBPPC_DISCORD_IN_GAME') == '1' or ini_values().get('discord_in_game') == '1':
+        # beta.env's switches reach run.py, not this process (merge M-R11): read here too.
+        if os.environ.get('LBPPC_DISCORD_IN_GAME') == '1' or ini_values().get('discord_in_game') == '1' or \
+                beta_env().get('LBPPC_DISCORD_IN_GAME') == '1':
             return
         presence = discord_presence.Presence(app_id)
 
@@ -2277,6 +2342,7 @@ class Launcher(tk.Tk):
         self.online.set(not self.online.get())
         self.scene.image('online:box', theme.checkbox(self.online.get()), self.PANEL_X + 20, self.ONLINE_Y + 44)
         self.store()
+        self.frame_rate_hint()
 
     def set_account_status(self, text, colour):
         self.scene.itemconfigure(self.account_status, text=text, fill=colour)
@@ -2427,7 +2493,14 @@ class Launcher(tk.Tk):
     def store(self):
         self.settings['game'] = self.game.get().strip()
         for key, (var, values) in self.choices.items() if hasattr(self, 'choices') else ():
-            self.settings[key] = next(value for name, value in values if name == var.get())
+            value = next(value for name, value in values if name == var.get())
+            if key == 'upscaling':  # one list for the two settings (merge M-R11): 'off' keeps the sharpening
+                self.settings['upscaling'], _sep, sharpening = ('fsr1', ':', value[5:]) if value != 'off' else \
+                    ('off', '', '')
+                if sharpening:
+                    self.settings['sharpening'] = sharpening
+            else:
+                self.settings[key] = value
         if hasattr(self, 'password'):
             self.settings['online'] = bool(self.online.get())
             self.settings['online_name'] = self.online_name.get().strip()
@@ -2718,8 +2791,12 @@ class Launcher(tk.Tk):
                     done, total = int(progress.group(2)), max(int(progress.group(3)), 1)
                     percent = done * 50 // total + (50 if progress.group(1) == 'building' else 0)
                     self.set_state(t('Preparing shaders ({percent}%)', percent=min(percent, 100)), WARN)
-                elif 'Frame rate' in item or 'Pipeline cache: preload took' in item:
+                # run.py's and the menu's "Frame rate: ..." lines come before the game runs, or are no news of it.
+                elif ('Frame rate' in item and not item.startswith('Frame rate:')) or \
+                        'Pipeline cache: preload took' in item:
                     self.set_state(t('Running'), GOOD)
+                elif item.startswith('Discord: connected'):
+                    self.stop_presence()  # the game's own status (the menu turned it on): one status, not two
         except queue.Empty:
             pass
         if shown:
@@ -2895,34 +2972,25 @@ class DebugPage:
         self.items = []
         scene = self.scene
         before = set(scene.find_all())
-        half = (w - 40) // 2 - 10
-        right = x + 20 + half + 20
-        rows = (len(OVERLAY) + 1) // 2
-        overlay_h = 44 + rows * self.ROW + 30
-
-        # Performance overlay: two columns of switches
-        scene.image('panel:overlay', theme.panel(w, overlay_h, t('Performance overlay')), x, y)
-        values = ini_values()
-        self.overlay = {key: values.get(key, '1' if on else '0') == '1' for key, _title, on in OVERLAY}
-        for index, (key, title, _on) in enumerate(OVERLAY):
-            cx = (x + 20, right)[index // rows]
-            cy = y + 44 + (index % rows) * self.ROW
-            self.switch(f'overlay:{key}', cx, cy, t(title), self.overlay[key], lambda k=key: self.toggle_overlay(k))
-        self.overlay_status = launcher.text(x + 22, y + overlay_h - 24, t('Shown in the top right of the game. '
-                                            'Insert in the game changes these while you play.'), HINT_FONT, MUTED,
-                                            'nw', width=w - 44)
-
-        # Diagnostics: a switch and what it does
-        dy = y + overlay_h + 12
-        scene.image('panel:diagnostics', theme.panel(w, h - overlay_h - 12, t('Diagnostics')), x, dy)
+        # merge M-R11: diagnostics only; the counter (once "Performance overlay" here) is on the Extras page.
+        # Diagnostics: a switch and what it does (Play passes them on), then the lbppc.ini ones (LO.DEBUG).
+        dy = y
+        scene.image('panel:diagnostics', theme.panel(w, h, t('Diagnostics')), x, dy)
         for index, (key, _variable, title, hint, _on) in enumerate(DIAGNOSTICS):
             cy = dy + 44 + index * 46
             self.switch(f'diag:{key}', x + 20, cy, t(title), launcher.settings['diagnostics'].get(key),
                         lambda k=key: self.toggle_diagnostic(k))
-            launcher.text(x + 52, cy + 22, t(hint), HINT_FONT, MUTED, 'nw', width=w - 74)
-        self.diag_status = launcher.text(x + 22, dy + h - overlay_h - 12 - 24, t('Used the next time you press Play. '
+            launcher.text(x + 52, cy + 22, self.launcher.fit(t(hint), w - 74), HINT_FONT, MUTED, 'nw')
+        values = ini_values()
+        self.overlay = {key: values.get(key, '1' if on else '0') == '1' for key, _title, on, _hint in LO.DEBUG}
+        for index, (key, title, _on, hint) in enumerate(LO.DEBUG):
+            cy = dy + 44 + (len(DIAGNOSTICS) + index) * 46
+            self.switch(f'overlay:{key}', x + 20, cy, t(title), self.overlay[key], lambda k=key: self.toggle_overlay(k))
+            launcher.text(x + 52, cy + 22, self.launcher.fit(t(hint), w - 74), HINT_FONT, MUTED, 'nw')
+        self.diag_status = launcher.text(x + 22, dy + h - 24, t('Used the next time you press Play. '
                                          'Logs go in the report from Make a report.'), HINT_FONT, MUTED, 'nw',
                                          width=w - 44)
+        self.overlay_status = self.diag_status
         # Clear shader cache: the game's pipelines and shaders (user\cache\CUSA…), rebuilt at the next start.
         link = launcher.text(x + w - 22, dy + 18, t('Clear shader cache'), ('Segoe UI Semibold', 10),
                              theme.hex_colour((200, 225, 150)), 'e')
@@ -2995,6 +3063,129 @@ class DebugPage:
         self.scene.itemconfigure(self.diag_status, text=text, fill=GOOD)
 
 
+class IniSwitches:
+    """lbppc.ini switches on a launcher page (merge M-R11): a checkbox per key, written at once (the game reads the
+    file at start; Insert in the game changes the same lines while it runs)."""
+
+    def __init__(self, launcher, status):
+        self.launcher, self.scene, self.status = launcher, launcher.scene, status
+        self.values = ini_values()
+        self.on = {}
+
+    def switch(self, key, x, y, title, default, tags=()):
+        self.on[key] = self.values.get(key, '1' if default else '0') == '1'
+        box = self.scene.image(f'ini:{key}:box', theme.checkbox(self.on[key]), x, y)
+        label = self.scene.image(f'ini:{key}:label', theme.text_image(title, 13, TEXT, 'Medium'), x + 30, y + 1)
+        for item in (box, label):
+            for tag in tags:
+                self.scene.addtag_withtag(tag, item)
+            self.scene.tag_bind(item, '<Button-1>', lambda _e: self.toggle(key))
+            self.scene.tag_bind(item, '<Enter>', lambda _e: self.scene.configure(cursor='hand2'))
+            self.scene.tag_bind(item, '<Leave>', lambda _e: self.scene.configure(cursor=''))
+        return box, label
+
+    def toggle(self, key):
+        self.on[key] = not self.on[key]
+        x, y = self.scene.coords(self.scene.images[f'ini:{key}:box'][0])
+        self.scene.image(f'ini:{key}:box', theme.checkbox(self.on[key]), x, y)
+        self.save(key, '1' if self.on[key] else '0')
+
+    def save(self, key, value):
+        try:
+            ini_set(key, value)
+        except OSError as error:
+            self.scene.itemconfigure(self.status, text=t('lbppc.ini could not be saved: {error}', error=error),
+                                     fill=ERROR)
+            return
+        text = t('Saved. Used the next time the game starts, or press Insert in the game.') if self.launcher.process \
+            else t('Saved.')
+        self.scene.itemconfigure(self.status, text=text, fill=GOOD)
+
+
+class ExtrasPage:
+    """The Extras page (merge M-R11): the counter, recording and reports, and the game's extras (trophies, the save
+    list with pictures, the menu's look). Names as the in-game menu's (launcher_options.py)."""
+
+    ROW = 34
+
+    def __init__(self, launcher, x, y, w, h):
+        self.launcher, self.scene = launcher, launcher.scene
+        scene = self.scene
+        before = set(scene.find_all())
+        half = (w - 40) // 2 - 10
+        right = x + 20 + half + 20
+        status_y = y + h - 22
+        self.status = launcher.text(x + 22, status_y, t('Insert in the game changes these while you play.'),
+                                    HINT_FONT, MUTED, 'w', width=w - 44)
+        self.ini = IniSwitches(launcher, self.status)
+
+        # Counter: the main items; the rest one click deeper (More counter items)
+        rows = max((len(LO.COUNTER_MAIN) + 1) // 2, (len(LO.COUNTER_MORE) + 1) // 2)
+        counter_h = 44 + rows * self.ROW + 26
+        scene.image('panel:counter', theme.panel(w, counter_h, t('Counter')), x, y)
+        for group, items in (('counter:main', LO.COUNTER_MAIN), ('counter:more', LO.COUNTER_MORE)):
+            per_column = (len(items) + 1) // 2
+            for index, (key, title, on) in enumerate(items):
+                cx, cy = (x + 20, right)[index // per_column], y + 44 + (index % per_column) * self.ROW
+                self.ini.switch(key, cx, cy, t(title), on, tags=(group,))
+        self.more_shown = False
+        self.more_link = launcher.text(x + w - 22, y + 18, t('More counter items'), ('Segoe UI Semibold', 10),
+                                       theme.hex_colour((200, 225, 150)), 'e')
+        scene.tag_bind(self.more_link, '<Button-1>', lambda _e: self.toggle_more())
+        scene.tag_bind(self.more_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
+        scene.tag_bind(self.more_link, '<Leave>', lambda _e: scene.configure(cursor=''))
+        launcher.text(x + 22, y + counter_h - 22, launcher.fit(t('Its corner, size and layout: in the game, Insert > '
+                                                                 'Counter.'), w - 44), HINT_FONT, MUTED, 'w')
+
+        # Recording and reports: two columns
+        ry = y + counter_h + 12
+        record_h = 44 + 2 * self.ROW + 26
+        scene.image('panel:recording', theme.panel(w, record_h, t('Recording and reports')), x, ry)
+        for column, items in ((x + 20, LO.RECORDING), (right, LO.REPORTS)):
+            for index, (key, title, on) in enumerate(items):
+                self.ini.switch(key, column, ry + 44 + index * self.ROW, t(title), on)
+        launcher.text(x + 22, ry + record_h - 22, launcher.fit(t('F9 starts and stops a video; reports are local '
+                                                                 'files you choose to send.'), w - 44),
+                      HINT_FONT, MUTED, 'w')
+
+        # The game's extras: switches on the left, the menu look on the right
+        gy = ry + record_h + 12
+        game_h = 44 + 2 * self.ROW + 26
+        scene.image('panel:extras', theme.panel(w, game_h, t('Game')), x, gy)
+        for index, (key, title, on) in enumerate(LO.GAME_EXTRAS):
+            self.ini.switch(key, x + 20, gy + 44 + index * self.ROW, t(title), on)
+        launcher.label('label:menu_style', right, gy + 42, t('Menu look'))
+        looks = [t(name) for name in LO.MENU_LOOKS]
+        try:
+            look = min(max(int(self.ini.values.get('menu_style', '0')), 0), len(looks) - 1)
+        except ValueError:
+            look = 0
+        self.look = tk.StringVar(value=looks[look])
+        box = ttk.Combobox(launcher, textvariable=self.look, values=looks, state='readonly', font=UI_FONT,
+                           style='Night.TCombobox')
+        box.bind('<<ComboboxSelected>>', lambda _e: (self.ini.save('menu_style', str(looks.index(self.look.get()))),
+                                                    launcher.selection_clear()))
+        scene.widget(box, right, gy + 64, half, 28)
+        self.items = [item for item in scene.find_all() if item not in before]
+        self.show_more(False)
+
+    def show_more(self, more):
+        self.more_shown = more
+        for group, shown in (('counter:main', not more), ('counter:more', more)):
+            for item in self.scene.find_withtag(group):
+                self.scene.itemconfigure(item, state='normal' if shown else 'hidden')
+        self.scene.itemconfigure(self.more_link, text=t('Main counter items') if more else t('More counter items'))
+
+    def toggle_more(self):
+        self.show_more(not self.more_shown)
+
+    def show(self, shown):
+        for item in self.items:
+            self.scene.itemconfigure(item, state='normal' if shown else 'hidden')
+        if shown:
+            self.show_more(self.more_shown)
+
+
 def tk_key_name(event):
     """input.ini's name for a Tk key press, or None."""
     if os.name == 'nt' and event.keycode in WINDOWS_KEYPAD:
@@ -3034,9 +3225,29 @@ class ControlsPage:
         if input_settings.MOUSE_SUPPORTED:
             self.mouse_panel(x, y, w, mouse_h, half, right)
 
+        # merge M-R11: Controllers (lbppc.ini, the in-game menu's Controls and Players pages' names): background input,
+        # the Create mouse, motion sensitivity. Each player's controller needs the connected ones: in the game.
+        cy0 = y + mouse_h + 12
+        pads_h = 44 + 2 * 38 + 26
+        scene.image('panel:pads', theme.panel(w, pads_h, t('Controllers')), x, cy0)
+        self.pads_status = launcher.text(x + 22, cy0 + pads_h - 22, launcher.fit(t(
+            'Each player\'s controller and the button details: in the game, Insert > Controls.'), w - 44),
+            HINT_FONT, MUTED, 'w')
+        self.ini = IniSwitches(launcher, self.pads_status)
+        for index, (key, title, on) in enumerate(LO.CONTROLS):
+            self.ini.switch(key, x + 20, cy0 + 44 + index * 38, t(title), on)
+        launcher.label('label:gyro', right, cy0 + 83, t('Motion sensitivity'))
+        try:
+            gyro = float(self.ini.values.get('gyro_sensitivity', '1'))
+        except ValueError:
+            gyro = 1.0
+        lo, hi = LO.GYRO_RANGE
+        self.gyro = Slider(scene, right + 160, cy0 + 93, half - 160, lo, hi, min(max(gyro, lo), hi),
+                           lambda value: self.ini.save('gyro_sensitivity', f'{value:.2f}'))
+
         # Buttons
-        by = y + mouse_h + 12
-        bh = h - mouse_h - 12
+        by = cy0 + pads_h + 12
+        bh = h - (by - y)
         scene.image('panel:buttons', theme.panel(w, bh, t('Buttons')), x, by)
         self.reset_link = launcher.text(x + w - 20, by + 21, t('Reset to defaults'), ('Segoe UI Semibold', 10),
                                         theme.hex_colour((200, 225, 150)), 'e')

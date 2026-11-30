@@ -88,7 +88,17 @@ int main() {
     std::fflush(stdout);
     assert(lost == 0);
 
-    // Never both: the frame rate limit turns frame generation off, frame generation turns the limit back to 30.
+    // merge M-R11 (the default): frame generation and the extra frames together, both choices kept.
+    std::ofstream(path) << "frame_gen=fsr3\nframe_rate_limit=60\n";
+    S::Load();
+    assert(!S::NeverBoth() && S::FrameRateLimit() == 60 && v.frame_gen == S::FrameGenFsr3);
+    S::SetFrameRateLimit(120);
+    assert(v.frame_gen == S::FrameGenFsr3 && S::FrameRateLimit() == 120);
+    assert(S::Apply("frame_gen", "dlss") && v.frame_gen == S::FrameGenDlss && v.frame_rate_limit == 120);
+
+    // Never both (LBPPC_60FPS_WITH_FG=0, their rule): the frame rate limit turns frame generation off, frame
+    // generation turns the limit back to 30.
+    SetEnv("LBPPC_60FPS_WITH_FG", "0");
     std::ofstream(path) << "frame_gen=fsr3\nframe_rate_limit=60\n";
     S::Load();
     assert(S::FrameRateLimit() == 30); // frame generation on: 30 + generated frames (run.py does the same)
@@ -110,6 +120,26 @@ int main() {
     S::Load();
     S::SetFrameRateLimit(144);
     assert(!S::FrameRateNeedsRestart() && S::FrameRateLimit() == 144);
+    // merge M-R11: a session started at 30 with frame generation keeps it until the restart; the file gets the new
+    // limit with frame generation off (never both at the next start).
+    std::ofstream(path) << "frame_gen=fsr3\nframe_rate_limit=30\n";
+    S::Load();
+    S::SetFrameRateLimit(60);
+    assert(S::FrameRateNeedsRestart() && v.frame_gen == S::FrameGenFsr3 && S::FrameRateLimit() == 30);
+    S::Save();
+    assert(Has(Read(path), "frame_gen=off") && Has(Read(path), "frame_rate_limit=60"));
+    S::SetFrameRateLimit(30); // back to the start mode: nothing to restart for, frame generation as it was
+    assert(!S::FrameRateNeedsRestart() && v.frame_gen == S::FrameGenFsr3);
+    S::Save();
+    assert(Has(Read(path), "frame_gen=fsr3"));
+    SetEnv("LBPPC_60FPS_WITH_FG", "");
+    // Together (the default): the restart keeps frame generation.
+    std::ofstream(path) << "frame_gen=fsr3\nframe_rate_limit=30\n";
+    S::Load();
+    S::SetFrameRateLimit(60);
+    assert(S::FrameRateNeedsRestart() && v.frame_gen == S::FrameGenFsr3 && S::FrameRateLimit() == 30);
+    S::Save();
+    assert(Has(Read(path), "frame_gen=fsr3") && Has(Read(path), "frame_rate_limit=60"));
 
     // A session override (run.py's LBPPC_FRAME_RATE_LIMIT) is never saved; the menu's later choice is.
     std::ofstream(path) << "frame_rate_limit=30\n";

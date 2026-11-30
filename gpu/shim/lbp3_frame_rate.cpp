@@ -162,12 +162,18 @@ Status Get() {
     const bool on = v.frame_rate_limit != BbSettings::FrameRateOriginal;
     const bool started_on = v.startup_frame_rate_limit != BbSettings::FrameRateOriginal &&
                             status != BbSettings::Lbp3FpsNotInstalled;
+    // merge M-R11: a session started above 30 whose runtime has not reported yet (the game's first passes, the
+    // loading screens before them) waits; "Applies after a restart" there read as if the choice was lost.
+    const bool before_first_pass = v.startup_frame_rate_limit != BbSettings::FrameRateOriginal &&
+                                   status == BbSettings::Lbp3FpsNotInstalled && !g_reported.load();
     using enum State;
     if (!on) {
         s.state = started_on ? OriginalNow : Original;
+    } else if (before_first_pass) {
+        s.state = Waiting;
     } else if (!started_on) {
         s.state = RestartNeeded;
-    } else if (v.ActiveFrameGen() != BbSettings::FrameGenOff) {
+    } else if (BbSettings::NeverBoth() && v.ActiveFrameGen() != BbSettings::FrameGenOff) {
         s.state = FrameGeneration;
     } else if (status == BbSettings::Lbp3FpsWaiting) {
         s.state = Waiting;

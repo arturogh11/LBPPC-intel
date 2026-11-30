@@ -74,6 +74,66 @@ class FrameRateEnvTest(unittest.TestCase):
             self.assertEqual(env['BB_VBLANK_HZ'], '60')
             self.assertEqual(env['BB_FPS_LIMIT'], '0')
 
+    def test_frame_generation_and_extra_frames_together(self):
+        # merge M-R11 (Ethan): both run; LBPPC_60FPS_WITH_FG=0 brings back their never-both rule.
+        for fg in ({'BB_FRAME_GEN': 'dlss'}, {}):
+            env = dict(fg, BB_VBLANK_HZ='0', BB_FPS_LIMIT='30')
+            line = frame_rate_env.apply(env, self.ini('frame_rate_limit=60\nframe_gen=fsr3\n'))
+            self.assertIn('extra frames on', line)
+            self.assertIn('frame generation', line)
+            self.assertEqual((env['LBPPC_FRAME_RATE_LIMIT'], env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT']), ('60', '60', '0'))
+        env = {'LBPPC_60FPS_WITH_FG': '0'}
+        self.assertIn('off while frame generation', frame_rate_env.apply(env, self.ini('frame_rate_limit=60\n'
+                                                                                        'frame_gen=fsr3\n')))
+        self.assertEqual(env['LBPPC_FRAME_RATE_LIMIT'], '30')
+        self.assertNotIn('LBPPC_60FPS', env)
+
+    def test_launcher_values_every_path(self):
+        # What the launcher always sends (its latency choice, the Debug page's switches as 0/1, online values) with
+        # each lbppc.ini: run.py's defaults must not be left to setdefault where the launcher already set a value.
+        launcher = {'BB_LOW_LATENCY': 'on', 'BB_VBLANK_HZ': '0', 'BB_FPS_LIMIT': '30', 'LBPPC_60FPS_SLOW_START': '0',
+                    'LBPPC_60FPS_SLOW_PC': '0', 'BB_FRAME_STATS': '1'}
+        off = dict(launcher, BB_LOW_LATENCY='off', BB_VBLANK_HZ='60', BB_FPS_LIMIT='-1')
+        for base in (launcher, off):
+            env = dict(base)
+            frame_rate_env.session(env, self.ini('frame_rate_limit=120\n'))
+            self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT'], env['LBPPC_FRAME_RATE_LIMIT']), ('60', '0', '120'))
+            self.assertEqual(env['BB_LOW_LATENCY'], base['BB_LOW_LATENCY'])
+            env = dict(base)
+            self.assertEqual(frame_rate_env.session(env, self.ini('frame_rate_limit=30\n')), '')
+            self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT']), (base['BB_VBLANK_HZ'], base['BB_FPS_LIMIT']))
+        # Online (the launcher signed in): 30, the launcher's pacing kept; beta.env's lift (run.py's environment).
+        env = dict(launcher, BB_SHADNET_NPID='player')
+        self.assertIn('online', frame_rate_env.session(env, self.ini('frame_rate_limit=60\n')))
+        self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT'], env['LBPPC_FRAME_RATE_LIMIT']), ('0', '30', '30'))
+        env = dict(launcher, BB_SHADNET_NPID='player', LBPPC_60FPS_ONLINE='1')
+        self.assertIn('extra frames on', frame_rate_env.session(env, self.ini('frame_rate_limit=60\n')))
+        self.assertEqual(env['BB_VBLANK_HZ'], '60')
+        # Slow-PC start rule from the Debug page ('1'), off as the launcher sends it ('0').
+        ini = self.ini('frame_rate_limit=60\n')
+        self.history(ini, 'gpu_id=\nwindows=20\nsteps_per_s=11.8\n')
+        env = dict(launcher)
+        self.assertIn('extra frames on', frame_rate_env.session(env, ini))
+        env = dict(launcher, LBPPC_60FPS_SLOW_START='1')
+        self.assertIn('started at 30', frame_rate_env.session(env, ini))
+        self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT']), ('0', '30'))
+
+    def test_restart_uses_the_saved_limit(self):
+        # The menu's Apply and restart: run.py sets the frame rate again from lbppc.ini over the first start's values.
+        base = {'BB_LOW_LATENCY': 'on', 'BB_VBLANK_HZ': '0', 'BB_FPS_LIMIT': '30'}
+        ini = self.ini('frame_rate_limit=30\n')
+        env = dict(base, OTHER='kept')
+        self.assertEqual(frame_rate_env.session(env, ini), '')
+        ini.write_text('frame_rate_limit=60\n', encoding='utf-8')
+        self.assertIn('limit 60', frame_rate_env.session(env, ini, base=base))
+        self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT'], env['LBPPC_60FPS'], env['OTHER']),
+                         ('60', '0', frame_rate_env.DEFAULT_MODE, 'kept'))
+        ini.write_text('frame_rate_limit=30\n', encoding='utf-8')
+        self.assertEqual(frame_rate_env.session(env, ini, base=base), '')
+        self.assertNotIn('LBPPC_60FPS', env)
+        self.assertNotIn('LBPPC_FRAME_RATE_LIMIT', env)
+        self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT']), ('0', '30'))
+
     def history(self, ini, text):
         (ini.parent / frame_rate_env.HISTORY).write_text(text, encoding='utf-8')
 

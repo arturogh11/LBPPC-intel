@@ -146,7 +146,9 @@ Useful reading: [docs/troubleshooting.md](docs/troubleshooting.md) (the log, lin
 
 ## Credits
 
-**sethlikepie** and **Emre_exe** are co-owners of LBPPC, with me. They made
+LBPPC is owned and made together by its team: **Ethan**, **sethlikepie** and **Emre_exe**.
+
+sethlikepie and Emre_exe made
 [LittleBigPlanet 3 PC](https://github.com/sethlikepie/littlebigplanet3-pc), the other PC port of LittleBigPlanet 3,
 which is being merged into LBPPC (version 0.1.1, commit `07cc7e7`; the plan is in
 [docs/merge/PLAN.md](docs/merge/PLAN.md)). Their port brought, among much else, its 60 FPS work, the in-game menu,

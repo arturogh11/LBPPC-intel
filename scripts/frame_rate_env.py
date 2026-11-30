@@ -86,9 +86,10 @@ def apply(env: dict, ini: Path) -> str:
         return f'Frame rate: limit {limit} kept at 30 online (60 fps waits for the co-op check)'
     if limit == 30 or env.get('LBPPC_60FPS') == '0':
         return ''
-    # Frame generation wins (their rule: never both); the game keeps LBPPC's 30 FPS pacing for it.
+    # Frame generation adds its frames between the drawn ones (merge M-R11, Ethan: both together). Their rule (never
+    # both; frame generation wins and the game keeps LBPPC's 30 FPS pacing) only with LBPPC_60FPS_WITH_FG=0.
     frame_gen = env.get('BB_FRAME_GEN') or read_key(ini, 'frame_gen', 'off')
-    if frame_gen != 'off':
+    if frame_gen != 'off' and env.get('LBPPC_60FPS_WITH_FG') == '0':
         env['LBPPC_FRAME_RATE_LIMIT'] = '30'
         return f'Frame rate: limit {limit} off while frame generation ({frame_gen}) is on'
     if env.get('LBPPC_60FPS_SLOW_START') == '1' and not env.get('LBPPC_FRAME_RATE_LIMIT'):
@@ -100,9 +101,32 @@ def apply(env: dict, ini: Path) -> str:
                     f'steps a second (under {SLOW_STEPS}; LBPPC_60FPS_SLOW_START)')
     env['LBPPC_FRAME_RATE_LIMIT'] = str(limit)
     env.setdefault('LBPPC_60FPS', DEFAULT_MODE)
+    with_fg = f', frame generation {frame_gen} too' if frame_gen != 'off' else ''
     # Assigned, not defaulted: the launcher always sets LBPPC's 30 FPS pacing (BB_VBLANK_HZ=0, BB_FPS_LIMIT=30 from
     # its latency setting), which would hold every second flip of a pass. LBPPC_FRAME_RATE_PACING=keep leaves them.
     if env.get('LBPPC_FRAME_RATE_PACING') != 'keep':
         env['BB_VBLANK_HZ'] = '60'
         env['BB_FPS_LIMIT'] = '0'
-    return f'Frame rate: limit {limit}, extra frames on (mode {env["LBPPC_60FPS"]})'
+    return f'Frame rate: limit {limit}, extra frames on (mode {env["LBPPC_60FPS"]}){with_fg}'
+
+
+# Every variable session() sets or reads that a start can change (merge M-R11: the menu's Apply and restart).
+SESSION_KEYS = ('LBPPC_FRAME_RATE_LIMIT', 'LBPPC_60FPS', 'LBPPC_60FPS_SLOW_STARTED', 'BB_VBLANK_HZ', 'BB_FPS_LIMIT',
+                'BB_LOW_LATENCY')
+
+
+def session(env: dict, ini: Path, base: dict = None) -> str:
+    """apply(), then LBPPC's 30 FPS pacing for what it left unset (low latency, a 480 Hz vblank, the 30 FPS limit).
+    With `base` (the environment before the first start's session()), the frame rate keys are taken from it first, so a
+    restart from the in-game menu (run.py) uses the frame rate the menu saved in lbppc.ini, not the first start's."""
+    if base is not None:
+        for name in SESSION_KEYS:
+            if name in base:
+                env[name] = base[name]
+            else:
+                env.pop(name, None)
+    line = apply(env, ini)
+    env.setdefault('BB_LOW_LATENCY', 'on')
+    env.setdefault('BB_VBLANK_HZ', '0')
+    env.setdefault('BB_FPS_LIMIT', '30')
+    return line

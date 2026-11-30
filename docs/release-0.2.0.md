@@ -1,0 +1,187 @@
+# LBPPC 0.2.0
+
+**Draft: not published**
+
+<!-- DRAFT for Ethan: check every line against the final 0.2.0 build and the 0.2.0-beta1 test results before
+     publishing, fill in the tester names, and delete this comment. -->
+
+LBPPC 0.2.0 is a big one. Two LittleBigPlanet 3 PC ports are now one program: LittleBigPlanet 3 PC has been merged
+into LBPPC. You get its features, a much bigger in-game menu, and every fix from the 0.1.6 betas (0.1.6 was never
+released on its own, so all of it is here).
+
+Nothing changes unless you want it to. The game still runs at 30 fps, as on the PS4, and the new extras are off until
+you turn them on.
+
+## Before you play
+
+- **Set the game up again once.** In the launcher, press **Set up...** next to the game folder and go through it
+  with your game (and 1.28 update) folder. The voice fixes below change files during setup.
+- **The first start is slower.** The shader cache is rebuilt once, so the first minutes may stutter. After that it is
+  back to normal.
+- Your settings and saves are kept in your `user` folder. Back it up before you update, to be safe.
+
+## What's new
+
+### The in-game menu
+
+Open it with **Insert** on the keyboard, or **L3 + R3** on a controller. New pages:
+
+- **Frame rate:** 30 (the original game, the default), 60, 120, match your display, or no limit. See "Higher frame
+  rates" below.
+- **Display:** display mode, window size, monitor and exclusive mode, changed while you play. These apply to the
+  running game; the launcher's Display settings still choose how the game starts.
+- **Camera:** free camera and teleport (offline only).
+- **Controls:** button mapping, and the mouse in Create mode.
+- **Players:** which controller is which player, the keyboard player, controllers that keep working while the game
+  is in the background, and motion sensitivity.
+- **Counter:** new items (GPU 3D engine, driver video memory, upscaler, your PC's total RAM), plus the counter's
+  corner, size, opacity and layout.
+- **Menu look:** LBPPC's look (the default), or three looks from LittleBigPlanet 3 PC.
+- **Trophies:** your trophy list with pictures. A notice shows in the corner when you earn one.
+- **Recording:** video recording (F9) and effect capture (F10).
+- **About:** the F12 bug report, Discord status, the save list with pictures, and the credits.
+
+The menu is in English for now.
+
+### Higher frame rates (beta, offline only)
+
+- Choose 60, 120, your display's rate or no limit on the **Frame rate** page. The game itself still steps 30 times a
+  second, so it plays at the right speed; the extra frames are drawn in between.
+- **A change from 30 to a higher rate applies after you restart the game.** The menu tells you when a restart is
+  needed.
+- **Frame generation works on top of it:** at 60 with FSR 3.1 or DLSS frame generation you get up to 120 frames a
+  second on a fast enough display. Frame rate and frame generation are two separate settings, in the launcher and in
+  the menu.
+- **Online, the game stays at 30** for now.
+- **Slow PCs:** if your PC can't keep up at 60, two rules on the launcher's **Debug** page can help: "Start slow PCs
+  at 30" and "Drop slow PCs to 30". Both are off by default.
+
+### Other new features
+
+All of these are **off by default**. Turn them on in the in-game menu or in the launcher (its Extras and Controls
+pages). You never need to edit a file.
+
+- **Create mode mouse:** point, click and scroll in Create mode with the mouse.
+- **Video recording (F9):** F9 starts and stops. Videos go to the `videos` folder in your LBPPC `user` folder.
+- **Effect capture (F10):** saves a capture of what the game drew, for bug reports. It goes to the `captures`
+  folder in your `user` folder.
+- **F12 bug report:** saves one zip of what the game was doing. It has no logs and no passwords, and a picture only
+  if you ask for one. Nothing is sent anywhere.
+- **Discord status from the game:** the game itself tells Discord where you are.
+- **Save list with pictures:** the game's save chooser shows your saves with pictures.
+- **Trophies** are on: you earn them in the game and see them on the Trophies page.
+
+### Coming from LittleBigPlanet 3 PC?
+
+The launcher can bring over your settings (`lbp3.ini`) and saves from an install of LittleBigPlanet 3 PC: in the
+launcher's save file list, choose **Import from LittleBigPlanet 3 PC...**.
+
+## Fixes
+
+### Crashes
+
+- **Create mode:** some tools and gadgets that draw lines or outlines closed the game (#40, #73, #74). They now
+  draw normally.
+- **Switching frame generation inside a level** (Off, FSR 3.1, DLSS) could close the game, most often going from DLSS
+  to Off.
+- **A crash right at boot**, a few seconds after the start.
+- **A rare crash in the game's event handling**, and a crash at start on some PCs.
+- **Intel HD 620/630** (#66, #53): the graphics driver's shader compiler could crash the game at the first gameplay.
+  The game now catches that crash and goes on; the effect it was building is left out.
+- **The game could stop with a graphics error a few seconds after opening the Trophies page.**
+- **A timing clash with NVIDIA Reflex while resizing the window.**
+
+### Picture
+
+- **Red and green picture** (#68, #82, #46): the shader cache could mix up two effects, and the picture then showed
+  red and green edges until the cache was deleted. The cache now checks every effect when it loads it and never saves
+  such a mix-up.
+- **Striped fog and glow** at 1440p, 4K and other resolutions above 1080p (#39).
+- **Pop-in** (#76): effects that appeared a moment late now wait a little (at most 8 ms a frame) until they are
+  ready, instead of being skipped.
+- **Missing effects** (#68): an effect that failed to build once stayed missing for the whole session. It is now
+  built again, and the effects in use are built first.
+- **Climbing and swinging objects that moved slower, then snapped** (#71, #38): with low latency on, a finished frame
+  could wait a few extra milliseconds before it reached the screen. Frames now reach the screen on time.
+
+### Frame generation
+
+- **The in-between frames are real in-between frames now**, with FSR 3.1 and DLSS. Before, they were almost copies of
+  the next frame, so motion did not look smoother. DLSS also got motion that was far too long.
+- **FSR 3.1 frame generation no longer pauses itself** after a single stutter, or all the time with V-Sync on a 60 Hz
+  screen. It now pauses only when the picture stays behind for 2 seconds.
+- **Cutscene black bars** no longer get huge wrong motion.
+
+### Voices
+
+- **French** (#41): in the US copy, French voices were missing or wrong. The characters now speak French.
+- **Portuguese:** the story characters now speak European Portuguese. A few lines from the character pack stay in
+  English.
+- **Spanish and other languages** (#35, #93): when your copy has no character recordings for your language, the
+  characters now speak English, with the text still in your language. Menus and tutorial videos keep the narrator in
+  your language, as on the PS4.
+
+### Online
+
+- **Stuck on "Connecting to the LittleBigPlanet 3 server"** (#91): when signing in failed at start (for example the
+  account was still signed in somewhere else, or the server was offline), the game waited for ever. It now goes on
+  offline, and signs in later when a retry works.
+- **"Error 6"** (#60): signing in could fail and stay stuck saying you were already signed in. The game and the
+  launcher's friends list now quietly try again for up to 90 seconds.
+- **Missing objects in community levels** (#72): when the server is missing a level's resources and your own game
+  files have them, the game now uses yours.
+- **Author names** (#57) are looked up much less often, so the game no longer waits on the server for names that
+  don't exist.
+
+### Launcher
+
+- **Friends list lock-out** (#80): after a wrong password, the friends list kept signing in with it, so the lock-out
+  never ended. It now waits until you change the account, the game closes, or you add or remove a friend.
+- **Split Google Drive downloads** (#84): when `eboot.bin` is missing because Google Drive split the download into
+  several zips, Set up now says which part you have. Extract all the parts into the same folder.
+- **Clearer game file check:** when something is wrong with your game files, the launcher says what and what to do.
+  Voices missing in a language other than English are only a note now.
+- **Save import** works when you choose the `00000001` folder itself, too.
+- **Clear shader cache** on the Debug page: if effects look broken, this deletes the shader cache, and the game
+  builds it again on the next start.
+- **Show / Hide** next to the password on the Online page.
+- **"Game exited with ..."**: when the game closes by itself, the log now ends with a code that tells us how it
+  ended. Please send a report (**Make a report**, at the bottom of the launcher) after every crash.
+
+### Linux
+
+- **Game files are found whatever their capital letters** (#52), so imported DLC shows up in the Popit.
+- **Wine / Proton** (#63): smoother timing.
+
+## Changes
+
+- The default frame rate is still 30. Frame generation keeps the setting you had. Dive In stays off, the game starts
+  with one local player, and Discord status from the game, recording and the F12 report are all off.
+- The in-game menu is bigger and has new pages (see above). LBPPC's own menu look stays the default.
+
+## Known issues
+
+These are still open. Reports help:
+
+- **Higher frame rates are a beta.** They work offline only, and slower PCs (laptops, built-in graphics) may not keep
+  up at 60. Try the slow-PC rules on the Debug page.
+- **Particles, smoke and gas in strong wind** (#43) can behave strangely.
+- **Climbing:** Sackboy can sometimes jump to another spot while climbing, and hop on some ground. The timing fix
+  above may help; tell us if it still happens.
+- **FSR 3.1 frame generation:** fast-moving things can show a little ghosting.
+- **Co-op:** a session can still end with "Connection has diverged" (#34), or get stuck joining a friend.
+- **Two players on one PC** (#45) is not supported yet.
+- **New launcher texts** are in English until they are translated.
+- **The save list with pictures** is new and has had little testing.
+
+## Credits
+
+LBPPC is owned and made together by its team: **Ethan**, **sethlikepie** and **Emre_exe**. LittleBigPlanet 3 PC
+(sethlikepie and Emre_exe's port) is merged in, under its GPL licence; its credits carry over: **sgdc3**,
+**FelipePrado0**, **cuesta4** and **IFreemz** (see the README).
+
+Thank you to the testers of the 0.1.6 and 0.2.0 betas, and to everyone who sent reports, screenshots and videos:
+<!-- names -->.
+
+LBPPC is also built on the work of the projects listed in the README's credits: bbport, the Bloodborne PC port,
+shadPS4 and shadNet, Awaken's online code, and Refresh.
