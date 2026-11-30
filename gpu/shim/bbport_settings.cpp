@@ -225,6 +225,9 @@ bool Set(Values& v, const std::string& key, const std::string& value) {
 }
 
 bool trophies_env_off = false;
+/// merge M-R12: a menu (the overlay's row, the game's Settings screen, the menu file) chose a frame rate limit this
+/// session, so Save writes it even when it is the start value again (30 -> 60 -> 30 left the file at 60 before).
+std::atomic<bool> frame_rate_chosen{false};
 
 /// merge M-R9: LittleBigPlanet 3 PC's performance overlay keys (their lbp3_settings.cpp): show_fps turns the overlay
 /// on, overlay_fps .. overlay_vram choose its items (fps, frame time, upscaler without any). As LBPPC's show_* rows:
@@ -360,6 +363,7 @@ void Load() {
         v.frame_rate_limit = NormalizeFrameRateLimit(std::atoi(limit));
     }
     v.startup_frame_rate_limit = v.frame_rate_limit;
+    frame_rate_chosen = false;
     // lbp3 (merge M-R7): run.py's 60-fps start-up rule started this session at 30 (LBPPC_60FPS_SLOW_START=1).
     if (const char* slow = std::getenv("LBPPC_60FPS_SLOW_STARTED"); slow && *slow) {
         v.slow_start_30 = true;
@@ -406,6 +410,7 @@ bool TrophiesOn() {
 void SetFrameRateLimit(int limit) {
     auto& v = Get();
     v.frame_rate_limit = NormalizeFrameRateLimit(limit);
+    frame_rate_chosen = true; // merge M-R12: saved even when back at the start value (30 -> 60 -> 30)
     // merge M-R11: a session started at 30 has no extra-frame hooks and LBPPC's 30 FPS pacing (run.py), so a limit
     // above 30 only applies after a restart (FrameRateNeedsRestart): the session keeps its start mode until then.
     // With their never-both rule (LBPPC_60FPS_WITH_FG=0) frame generation also stays on until that restart, and Save
@@ -689,7 +694,7 @@ void SaveOwn() {
     std::fprintf(file, "bloom=%d\nasync_shaders=%d\n", int(v.bloom.load()), int(v.async_shaders.load()));
     // lbp3 F119: only a limit the menu changed is written here; otherwise the file's own line is kept by Save (a
     // session override, LBPPC_FRAME_RATE_LIMIT or 30 online, never replaces the player's choice).
-    if (v.frame_rate_limit != v.startup_frame_rate_limit) {
+    if (frame_rate_chosen || v.frame_rate_limit != v.startup_frame_rate_limit) {
         std::fprintf(file, "frame_rate_limit=%d\n", v.frame_rate_limit.load());
     }
     std::fprintf(file, "mute_unfocused=%d\n", int(v.mute_unfocused.load()));

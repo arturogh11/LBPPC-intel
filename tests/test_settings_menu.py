@@ -1,0 +1,336 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""scripts/settings_menu.py and its half of scripts/quit_menu.py (merge M-R12, PR #31): the PC section added to
+LBP3's Settings script, on a synthetic script built here in the same layout (no game data). Checks the section's
+code (its lines, keys and branches), the two description functions' tests, that the original code is kept and each
+changed function points at its new copy, the shape checks that refuse another script, the line list against
+gpu/shim/bbport_game_menu.cpp, and the .farc / map edit that applies the two script edits each on its own."""
+import hashlib
+import re
+import struct
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import quit_menu  # noqa: E402
+import settings_menu as sm  # noqa: E402
+
+uleb = quit_menu.uleb
+NEED = ['ModalOverlayStateSettings.DoSectionHeading__Q5GooeyiiQ35ModalOverlayStateSettings.EInfoPanei',
+        'Gooey.StartFrame__', 'Gooey.SetFrameSizing__ff', 'Gooey.SetFrameLayout__ii', 'LAMS.Translate__i',
+        'Gooey.DoSpaceButtonNamed__iQ6StringQ21Gooey.EGooeyTextStyleQ23Gooey.EGooeyButtonStateif',
+        'Gooey.EndFrame__', 'ModalOverlayStateSettings.SetNeedsUpdate__', 'ModalOverlayStateSettings.DoSectionEnd__Q5Gooey',
+        'Gooey.SetFrameBorders__ff', 'Gooey.SetFrameHighlightStyle__i', 'Profile.IsSectionHeadingToggled__i',
+        'Gooey.DoCheckBoxLine__iQ6StringQ21Gooey.EGooeyTextStylefbi']
+GET, SET, LCb, LCi, EQi = sm.GET_OBJ_MEMBER, sm.SET_OBJ_MEMBER, sm.LCb, sm.LCi, sm.EQi
+NOP = sm.lci(500, 7)  # filler: a constant load into a register nothing reads
+RET_TYPE = 3 << 48     # a return-type field above the function index, kept by with_dest
+
+
+def ins(kind, dest=0, high=0):
+    return kind | (dest & 0xffff) << 16 | (high & 0xffffffff) << 32
+
+
+def display_code():
+    c = [NOP] * 276
+    c[9] = ins(sm.CALL, 244, 0)  # the Display heading (DoSectionHeading)
+    c[25] = ins(sm.RETURN)
+    c[82] = ins(SET, 148, 77)    # InfoPane = r148
+    return c
+
+
+def has_code():
+    c = [NOP] * 192
+    c[0] = ins(GET, 4, 55)
+    c[3] = ins(EQi, 256, 4 | 8 << 16)
+    c[140], c[141] = ins(LCb, 256, 1), ins(sm.RETURN, 0, 256)
+    return c
+
+
+def describe_code():
+    c = [NOP] * 1077
+    c[4] = ins(GET, 384, 55)
+    c[7] = ins(EQi, 1578, 384 | 390 << 16)
+    c[9] = ins(LCi, 400, 1234)
+    c[10] = sm.arg(0, 400, sm.T_INT)
+    c[11] = ins(sm.CALL, 404, 4) | RET_TYPE  # Translate
+    c[16] = ins(sm.CALL, -1 & 0xffff, 1)     # DoText (any reference here)
+    c[17] = ins(sm.RETURN)
+    return c
+
+
+def script(display=None, has=None, describe=None, need=NEED, filler=0):
+    """A synthetic script body in the layout quit_menu.script_of reads, and the code of its functions."""
+    names, types, refs = [], [], []
+
+    def name(text):
+        if text not in names:
+            names.append(text)
+        return names.index(text)
+    for full in need:
+        type_name, function = full.split('.', 1)
+        if type_name not in [names[t] for t in types]:
+            types.append(name(type_name))
+        refs.append(([names[t] for t in types].index(type_name), name(function)))
+    calls = [ins(sm.CALL, 10 + i, i) | RET_TYPE for i in range(len(refs))]
+    parts = {'calls': calls + [ins(sm.RETURN)] + [NOP] * filler, sm.FUNCTION: display or display_code(),
+             sm.HAS_DESCRIPTION: has or has_code(), sm.DESCRIBE: describe or describe_code()}
+    code, ranges = [], {}
+    for key, part in parts.items():
+        ranges[key] = (len(code), len(part))
+        code += part
+    out = bytearray()
+    out += uleb(len(b'synthetic') << 1) + b'synthetic'      # string
+    out += uleb(0) + b'\0'                                   # resource
+    out += b'\0\0'                                           # i16
+    out += uleb(len(types)) + b''.join(b'\0\0\0\0' + uleb(0) + b'\0' + uleb(t) for t in types)
+    out += uleb(0)                                           # field references
+    out += uleb(len(refs)) + b''.join(uleb(t) + uleb(n) for t, n in refs)
+    out += uleb(0) + uleb(0)                                 # fields, properties
+    out += uleb(len(parts))
+    for key in parts:
+        begin, count = ranges[key]
+        out += b'\0\0' + uleb(0) + uleb(name(key))
+        out += struct.pack('>HHHHHHHH', 0, 0, begin, count, begin, count, 0, 0) + uleb(0)
+    out += uleb(0)                                           # arguments
+    out += uleb(len(code)) + b''.join(uleb(c) for c in code)
+    out += uleb(len(code)) + b''.join(struct.pack('>H', 100 + i) for i in range(len(code)))
+    out += uleb(0)                                           # locals
+    pool, offsets = b'', []
+    for n in names:
+        offsets.append(len(pool))
+        pool += n.encode() + b'\0'
+    width = 2
+    out += uleb(len(offsets)) + bytes([width]) + bytes(
+        (o >> (8 * b)) & 0xff for b in range(width) for o in offsets)
+    out += uleb(len(pool)) + pool + b'TAIL'
+    return bytes(out), code
+
+
+def section_calls(code, call_names):
+    return [call_names[(c >> 32) & 0xffff] for c in code if sm.op(c) in (sm.CALL, sm.CALLVo)]
+
+
+class SettingsMenuTest(unittest.TestCase):
+    def edited(self, **kw):
+        body, code = script(**kw)
+        out = sm.edit(body, uleb, quit_menu.script_of)
+        self.assertIsNotNone(out)
+        return body, code, out, quit_menu.script_of(body), quit_menu.script_of(out)
+
+    def test_the_section_is_added_and_the_original_code_kept(self):
+        body, code, out, before, after = self.edited()
+        self.assertTrue(out.endswith(b'TAIL'))
+        self.assertEqual(after['code'][:len(code)], code)  # nothing before moves
+        self.assertEqual(len(after['lines']), len(after['code']))
+        old = {f['name']: f for f in before['functions']}
+        for f in after['functions']:
+            begin, count = f['ranges'][1]
+            o_begin, o_count = old[f['name']]['ranges'][1]
+            if f['name'] in (sm.FUNCTION, sm.HAS_DESCRIPTION, sm.DESCRIBE):
+                self.assertGreaterEqual(begin, len(code))
+                self.assertEqual(f['ranges'][2][1], count)  # one line number per instruction
+                # the copy of its own code ends the new code
+                self.assertEqual(after['code'][begin + count - o_count:begin + count], code[o_begin:o_begin + o_count])
+            else:
+                self.assertEqual((begin, count), (o_begin, o_count))
+
+    def section(self):
+        _, code, _, before, after = self.edited()
+        f = {x['name']: x for x in after['functions']}[sm.FUNCTION]
+        begin, count = f['ranges'][1]
+        section = after['code'][begin:begin + count - 276]
+        return section, after['code'][begin + count - 276:begin + count], before['call_names']
+
+    def test_lines_keys_and_calls(self):
+        section, display, call_names = self.section()
+        self.assertEqual(display, display_code())
+        calls = section_calls(section, call_names)
+        buttons = sm.LINES.count('button')
+        checks = sm.LINES.count('check')
+        self.assertEqual((buttons, checks), (3, 11))
+        self.assertEqual(calls.count(NEED[5]), buttons)          # DoSpaceButtonNamed
+        self.assertEqual(calls.count(NEED[12]), checks)          # DoCheckBoxLine
+        self.assertEqual(calls.count(NEED[11]), checks)          # IsSectionHeadingToggled
+        self.assertEqual(calls[0], NEED[0])                      # the heading first
+        self.assertEqual(calls[-1], NEED[8])                     # DoSectionEnd last, then the Display section
+        consts = [(c >> 32) & 0xffffffff for c in section if sm.op(c) == LCi]
+        for n, kind in enumerate(sm.LINES):
+            self.assertIn(sm.LABEL + n, consts)
+            self.assertIn(sm.ACTION + n, consts)
+            self.assertIn(sm.PANE + n, consts)
+            self.assertEqual(sm.CHECKED + n in consts, kind == 'check')
+            self.assertIn(sm.FIRST_ID + 1 + n, consts)
+        self.assertIn(sm.TITLE, consts)
+        self.assertIn(sm.PANE + len(sm.LINES), consts)
+        self.assertLess(sm.FIRST_ID + len(sm.LINES), 0x10000)
+        # calls keep their function reference and return type; only the result register changes
+        for c in section:
+            if sm.op(c) == sm.CALL:
+                self.assertEqual(c >> 48, 3)
+        # every branch stays inside the section or lands on its end (the DoSectionEnd call's arguments)
+        for at, c in enumerate(section):
+            if sm.op(c) in (sm.B, sm.BEZ):
+                target = at + struct.unpack('<i', struct.pack('<I', (c >> 32) & 0xffffffff))[0]
+                self.assertGreater(target, at)
+                self.assertLess(target, len(section))
+        # the description pane: each line under the cursor sets InfoPane with the Display section's own instruction
+        self.assertEqual(sum(1 for c in section if c == display_code()[82]), len(sm.LINES))
+
+    def test_description_functions(self):
+        _, code, _, before, after = self.edited()
+        f = {x['name']: x for x in after['functions']}
+        for name, original, flag in ((sm.HAS_DESCRIPTION, has_code(), 256), (sm.DESCRIBE, describe_code(), 1578)):
+            begin, count = f[name]['ranges'][1]
+            new = after['code'][begin:begin + count]
+            prologue = new[:count - len(original)]
+            self.assertEqual(new[len(prologue):], original)
+            bez = [i for i, c in enumerate(prologue) if sm.op(c) == sm.BEZ]
+            self.assertEqual(len(bez), 1)
+            target = bez[0] + ((prologue[bez[0]] >> 32) & 0xffffffff)
+            self.assertEqual(target, len(prologue))  # not one of ours: straight into the function's own code
+            self.assertEqual((prologue[bez[0]] >> 16) & 0xffff, flag)
+            self.assertEqual(sm.op(prologue[-1]), sm.RETURN)
+            self.assertIn(sm.PANE, [(c >> 32) & 0xffffffff for c in prologue if sm.op(c) == LCi])
+        begin, count = f[sm.DESCRIBE]['ranges'][1]
+        consts = [(c >> 32) & 0xffffffff for c in after['code'][begin:begin + 20] if sm.op(c) == LCi]
+        self.assertIn((sm.DESCRIPTION - sm.PANE) & 0xffffffff, consts)
+
+    def test_another_script_is_refused(self):
+        bad = display_code()
+        bad[82] = ins(SET, 149, 77)
+        for kw in ({'display': display_code()[:-1]}, {'display': bad}, {'has': has_code()[:-1]},
+                   {'describe': describe_code()[:-1]}):
+            body, _ = script(**kw)
+            self.assertIsNone(sm.edit(body, uleb, quit_menu.script_of), kw.keys())
+        body, _ = script(need=NEED[:-1])
+        with self.assertRaises(ValueError):
+            sm.edit(body, uleb, quit_menu.script_of)
+        body, _ = script(filler=0x10000 - 2000)  # the new code would not fit 16-bit ranges
+        self.assertIsNone(sm.edit(body, uleb, quit_menu.script_of))
+        self.assertIsInstance(quit_menu.settings_edit(script(display=display_code()[:-1])[0]), str)
+        self.assertIsInstance(quit_menu.settings_edit(script()[0]), bytes)
+
+    def test_lines_match_the_runtime(self):
+        cpp = (ROOT / 'gpu/shim/bbport_game_menu.cpp').read_text(encoding='utf-8')
+        table = cpp[cpp.index('const Line lines[] = {'):cpp.index('};', cpp.index('const Line lines[] = {'))]
+        kinds = ['check' if '&Values::' in entry else 'button'
+                 for entry in re.findall(r'\{"[^"]+",.*?(?:nullptr|&Values::\w+)\}', table, re.S)]
+        self.assertEqual(kinds, sm.LINES)
+        for name, value in (('Title', sm.TITLE), ('Label', sm.LABEL), ('Action', sm.ACTION),
+                            ('Description', sm.DESCRIPTION), ('Checked', sm.CHECKED)):
+            self.assertRegex(cpp, rf'constexpr int32_t {name} = 0x{value:08X};')
+        self.assertIn(f'static_assert(Lines == {len(sm.LINES)}', cpp)
+
+
+def resource(body):
+    packed = quit_menu.chunks(body)
+    return b'FSHb' + b'\0\0\x03\xf9' + struct.pack('>I', 18 + len(packed)) + b'\0' * 6 + packed + b'DEPS'
+
+
+def guid_map(entries):
+    out = struct.pack('>II', 0x3e2, len(entries))
+    for path, data in entries:
+        out += struct.pack('>H', len(path)) + path + b'DATE' + struct.pack('>I', len(data)) + \
+            hashlib.sha1(data).digest() + struct.pack('>I', 1000 + len(out))
+    return out
+
+
+def unpack(res):
+    count, = struct.unpack_from('>H', res, 20)
+    data, body = 22 + 4 * count, b''
+    for i in range(count):
+        packed, _ = struct.unpack_from('>HH', res, 22 + 4 * i)
+        body += zlib.decompress(res[data:data + packed])
+        data += packed
+    return body
+
+
+class ScriptEditsTest(unittest.TestCase):
+    """quit_menu.script_edits on a synthetic patch_001.farc and map: both edits, or each one alone."""
+
+    def game(self, pause=b'pause menu body', settings=None):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        game = Path(folder.name)
+        (game / 'output').mkdir()
+        settings = settings if settings is not None else script()[0]
+        files = [(quit_menu.SCRIPT_PATH, resource(pause)), (quit_menu.SETTINGS_PATH, resource(settings)),
+                 (b'gamedata/other.bin', b'other data')]
+        data, table = b'', []
+        for _, res in files:
+            table.append(hashlib.sha1(res).digest() + struct.pack('>II', len(data), len(res)))
+            data += res
+        table.sort()
+        (game / quit_menu.FARC).write_bytes(data + b''.join(table) + struct.pack('>I4s', len(table), b'FARC'))
+        (game / quit_menu.MAP).write_bytes(guid_map(files))
+        return game, files
+
+    def apply(self, game, quit_sha1, quit_change=None):
+        old = quit_menu.SCRIPT_SHA1, quit_menu.quit_edit
+        quit_menu.SCRIPT_SHA1 = quit_sha1
+        if quit_change:
+            quit_menu.quit_edit = quit_change
+        try:
+            return quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes())
+        finally:
+            quit_menu.SCRIPT_SHA1, quit_menu.quit_edit = old
+
+    def check(self, game, files, farc_edit, map_patches, want):
+        name, size, cut, tail, patches = farc_edit
+        farc = (game / quit_menu.FARC).read_bytes()
+        self.assertEqual((name, size, patches), (quit_menu.FARC, len(farc), []))
+        shown = farc[:cut] + tail
+        count, tag = struct.unpack('>I4s', shown[-8:])
+        self.assertEqual((tag, count), (b'FARC', len(files) + len(want)))
+        table = [shown[len(shown) - 8 - count * 28 + 28 * i:][:28] for i in range(count)]
+        self.assertEqual(table, sorted(table))
+        by_hash = {e[:20]: struct.unpack('>II', e[20:]) for e in table}
+        guid = bytearray((game / quit_menu.MAP).read_bytes())
+        self.assertEqual(len(map_patches), len(want))
+        for (where, data), body in zip(map_patches, want):
+            guid[where:where + len(data)] = data
+            new_size, sha1 = struct.unpack('>I', data[:4])[0], data[4:]
+            offset, length = by_hash[sha1]
+            res = shown[offset:offset + length]
+            self.assertEqual((hashlib.sha1(res).digest(), len(res), new_size), (sha1, length, length))
+            self.assertEqual(unpack(res), body)
+            self.assertTrue(res.endswith(b'DEPS'))
+        for _, res in files:  # the game's own files stay where they were
+            offset, length = by_hash[hashlib.sha1(res).digest()]
+            self.assertEqual(shown[offset:offset + length], res)
+
+    def test_both_edits(self):
+        game, files = self.game()
+        farc_edit, patches = self.apply(game, hashlib.sha1(files[0][1]).digest(), lambda body: body + b' + quit')
+        settings = sm.edit(script()[0], uleb, quit_menu.script_of)
+        self.check(game, files, farc_edit, patches, [b'pause menu body + quit', settings])
+
+    def test_each_on_its_own(self):
+        game, files = self.game()
+        # the pause menu is not the 1.28 one: the PC section still goes in
+        farc_edit, patches = self.apply(game, b'\0' * 20)
+        self.check(game, files, farc_edit, patches, [sm.edit(script()[0], uleb, quit_menu.script_of)])
+        # Quit Game's edit fails with an exception: the same
+        def boom(body):
+            raise IndexError('synthetic')
+        farc_edit, patches = self.apply(game, hashlib.sha1(files[0][1]).digest(), boom)
+        self.assertEqual(len(patches), 1)
+        # the Settings script is not the one the section was made for: Quit Game still goes in
+        game, files = self.game(settings=script(display=display_code()[:-1])[0])
+        farc_edit, patches = self.apply(game, hashlib.sha1(files[0][1]).digest(), lambda body: body + b'!')
+        self.check(game, files, farc_edit, patches, [b'pause menu body!'])
+        # neither
+        self.assertEqual(self.apply(game, b'\0' * 20), (None, []))
+
+    def test_settings_switch(self):
+        game, files = self.game()
+        farc_edit, patches = quit_menu.script_edits(game, (game / quit_menu.MAP).read_bytes(), settings=False)
+        self.assertEqual((farc_edit, patches), (None, []))  # the synthetic pause menu is not the 1.28 one
+
+
+if __name__ == '__main__':
+    unittest.main()

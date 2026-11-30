@@ -1117,3 +1117,78 @@ m10-fg and the FG switches by m11-live.
 - Process note: two diagnosis starts of the launcher (empty-log hunt) were made without the 5-minute idle wait (the
   PC was idle > 90 min, no LBPPC process at the second); the screenshot tool once started run.py's preparation in
   its own scratch folder (no game) while M-R12's game ran; the tools now open the launcher without --play.
+## M-R12 (2026-11-29/30): PR #31 (Emre_exe), PC settings inside LBP3's own Settings screen
+
+Worker M-R12, branch `pr31-in-game-settings` from `merge-lbp3pc-b4` at `b69d64f` (worktree LBPPC-merge-pr31). Local
+commits only, nothing pushed, nothing written on GitHub. Not merged into merge-lbp3pc-b4 (the coordinator does that
+after M-R11).
+
+Commits:
+- `7f920e0`, `c63ff7f` (author EmreO33): the PR's two commits, cherry-picked. Only conflict: scripts/quit_menu.py
+  (the merge's prepare had grown the voice fixes and the map rebuild). Resolved by keeping the merge's prepare and
+  putting the PR's per-script machinery (script_of, load_script, repack, quit_edit, settings_edit) under one
+  `script_edits(game, guid_map)` that returns the .farc edit and map patches the merged prepare already writes.
+  The other four files are byte-identical to the PR's head (`beac19d`).
+- `efc992f` (ours): the section on the merged settings. Every line is a BbSettings value the overlay and the launcher
+  use (same lbppc.ini key), under the overlay's own name; Frame rate (30 (original) / 60 / 120 / Match display /
+  Unlimited) through SetFrameRateLimit + ForgetSlowStart as the overlay's row, "(after a restart)" when a session
+  started at 30 leaves 30, "30 (online)" and no change online; counter row Upscaler added. Frame generation and the
+  frame rate are separate lines (a frame generation press only calls SelectFrameGen; whatever rule M-R11 leaves in
+  SetFrameRateLimit / FrameRateLimit applies here too). Each script edit applies on its own (an exception in one leaves
+  the other); `LBPPC_GAME_SETTINGS=0` leaves the Settings screen unchanged. game-menu-test, tests/test_settings_menu.py,
+  both in the CI lists. clash_check.py: the new hook in OURS_RUNTIME; the three anim_step_install addresses removed
+  (gone since X1: the check stopped on them as stale).
+- `8c58c42` (ours, shared code, FOUND IN THE LAUNCH): Save wrote frame_rate_limit only when it differed from the start
+  value, else kept the file's line, which by then was the menu's last other choice: 30 -> 60 -> 30 left 60 in the file.
+  Also true of the overlay's row. Now a SetFrameRateLimit choice is always written (session overrides still never).
+  Touches bbport_settings.cpp, which M-R11 also edits (3 small hunks: a static flag, Load, SetFrameRateLimit, Save).
+- `345ca42` (ours): design-review names: "Frame rate"; player-facing lines only: 3 buttons (Frame generation,
+  Multiplier, Frame rate) + 11 check boxes (Fit to display refresh, FPS, Frame times, Render latency, VRAM, GPU usage,
+  CPU usage, RAM usage, Frame time graph, Upscaler, Mute when the game is in the background). Colour-coded values and
+  Graph the game's own frames (in the PR) stay on the overlay's Counter page only. Log lines (no pictures needed):
+  "Quit Game: shown in the pause menu" (once), "Quit Game: pressed once", the PC section shown (once), "cursor on <line>"
+  on each move. `LBPPC_TRANSLATE_TRACE=1` (diagnostic, off): distinct LAMS.Translate keys per half second, a line on
+  change. Keys that are not the section's leave the menu code before its lock (every game text lookup passes it).
+- `bb0d8db`: the trace's lock as a pthread mutex (SRWLOCK broke the Linux build; caught by the WSL rerun).
+
+Checks against the patch machinery:
+- Script edits: the US copy gets both ("Quit Game: added ... 31,107 bytes", "PC settings: added ... 28,480 bytes");
+  file_edits.bin checked offline the way the game looks scripts up (map path -> hash -> .farc table -> resource with
+  that hash, table sorted): both scripts found and valid, the voice map rebuild (1,073 patches, rebuilt tail) keeps
+  them. The Settings script has no fixed hash in the PR (shape checks only); Quit Game keeps its 1.28 hash check.
+- Hook `0x82304b` (call to `0x7d6d20` inside Profile.IsSectionHeadingToggled): CLASH.md "PR #31 hook". clash_check
+  (their tree) gives the 3 known hits only; ours-vs-ours 0 overlaps with 730 red-zone, 3,373 exact-math and the
+  run-time ranges, no literal of the merged tree's 60 fps / ported code near it; rel32 call intact in the eboot and
+  the linked image; the callee takes the key in edi and returns a byte (disassembly), as the stub assumes. Online:
+  the stub returns the game's own answer for every other key, exact math's byte checks are far away: no effect on
+  sessions. EU copy: none on this PC. Note: quit_menu_install exits the game on any eboot but US 1.28, so an EU copy
+  does not start with this build at all (older than the PR).
+- 60 fps code: no shared address; the frame rate line only calls the settings API (no hook of its own).
+
+Tests: C++ 36 of 38 targets (fsr-driver-test fixture args, shared-graphics-overlay-test: known); srt-walker / taa pass
+plainly. game-menu-test (new): every line, its lbppc.ini key, check box answers, frame rate cycle incl. one session
+back to 30, online, keys not ours. Python 11 of 12 files pass (test_launcher_input "mouse settings", known);
+test_settings_menu.py 8 tests on a synthetic script (section code, keys and branches, description functions, shape
+refusals, 16-bit limit, lines vs the C++ table, .farc / map edit with each edit alone). Runtime C tests (mp3,
+videodec, env-compat, trophies, file-edits) pass. WSL (own copy ~/lbppc-m12, gcc-14, -j4): build 0 errors, 0
+warnings in the touched files; build.sh --test all but runtime-test posix_mutexes (known); game-menu-test passes.
+
+Launches (US copy, RTX 4090, scripted pad through run.py as the launcher starts it, M-R10's way: my copy of mdrive,
+logs only, frame dumps deleted unviewed; waited for M-R11's runs to end each time; lbppc.ini backed up and restored,
+hash 8C9EB9F6 after every run). Route: pod, pause, down twice = Settings (down once = Quit Game; found with the trace in
+m12-exp1/exp2), down to the PC heading by the cursor log, every line pressed.
+- m12-pc5 / m12-pc6 (final names): all 14 lines reached; each press logged and changed lbppc.ini: frame_gen off -> fsr3
+  -> off (no DLSS frame generation offered in this session, as the overlay's rule: dlssg_max_multiplier), Multiplier no
+  change (2x only without DLSS), frame_rate_limit 60 -> 120 -> 0 -> -1 -> 30 ("(after a restart)" shown), each check
+  box 0 -> 1 -> 0 under its key. No script error or new error line in the log; no exit or fault.
+- m12-pc3 found the frame-rate save bug (`8c58c42`; pc5/pc6 end on 30).
+- Clean close: m12-pc4, Quit Game from the pause menu: "Runtime: Quit Game chosen", run.py exit 0. After a Settings
+  visit (pc5, pc6) the scripted route did not find Quit Game again (the menu seems to reopen on the last button; the
+  driver never presses one up from an unknown place, Take Photo could be there), so those two were closed by the
+  driver.
+- Not run: EU (no copy); a card with DLSS frame generation; the frame rate line online (unit-tested only).
+
+For Emre (PR findings): (1) the section's labels, presses and descriptions are fine on the merged tree; (2) the
+Settings script had no version check beyond its shapes (kept; a hash like Quit Game's would be stricter); (3) the
+frame-rate save bug above is not his, but his section showed it. For Ethan: label widths ("Frame rate: Match display
+(after a restart)", "Mute when the game is in the background") need eyes; whether to keep Upscaler on this screen.

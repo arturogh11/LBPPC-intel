@@ -1590,12 +1590,56 @@ static DWORD WINAPI quit_menu_thread(void *unused) {
     bbgpu_request_quit();
     return 0;
 }
+/* merge M-R12 (diagnostics, LBPPC_TRANSLATE_TRACE=1): which texts the menus show, without pictures. Per half second, the
+ * number of distinct LAMS.Translate keys asked and an order-free signature of them; a line when that changes (a screen
+ * opened or closed, the cursor moved onto a line with its own text). Keys and counts only. */
+static int translate_trace=-1;
+static pthread_mutex_t translate_trace_lock=PTHREAD_MUTEX_INITIALIZER;
+static void translate_trace_note(int32_t key, LONG64 now) {
+    static uint32_t seen[512];
+    static LONG64 window;
+    static unsigned count, last_count;
+    static uint32_t signature, last_signature;
+    pthread_mutex_lock(&translate_trace_lock);
+    if (now/500!=window) {
+        if (window && (count!=last_count || signature!=last_signature)) {
+            printf("Translate trace: %u keys, set %08x\n",count,signature);
+            fflush(stdout);
+        }
+        last_count=count; last_signature=signature;
+        count=0; signature=0; window=now/500;
+        memset(seen,0,sizeof(seen));
+    }
+    const uint32_t k=(uint32_t)key|1u; /* 0 marks an empty slot */
+    for (uint32_t i=(k*2654435761u)>>23, probes=0; probes<512; i=(i+1)&511, ++probes) {
+        if (seen[i]==k) break;
+        if (!seen[i]) { seen[i]=k; ++count; signature^=k*2654435761u; break; }
+    }
+    pthread_mutex_unlock(&translate_trace_lock);
+}
 static ABI const uint16_t *quit_menu_translate(int32_t key) {
     static const uint16_t label[]=u"Quit Game", confirm[]=u"Press again to quit", empty[]=u"";
     const LONG64 now=(LONG64)GetTickCount64();
-    if (key==QUIT_LABEL) return quit_armed_until>now ? confirm : label;
+    if (translate_trace) {
+        if (translate_trace<0) { const char *t=getenv("LBPPC_TRANSLATE_TRACE"); translate_trace=t && t[0]=='1'; }
+        if (translate_trace) translate_trace_note(key,now);
+    }
+    /* The PC section of the Settings screen (scripts/settings_menu.py) asks through the same lookup. */
+    const uint16_t *pc_settings=bbgpu_settings_menu_text(key);
+    if (pc_settings) return pc_settings;
+    if (key==QUIT_LABEL) {
+        /* merge M-R12: once a session, so a log shows the pause menu with the edited script was drawn (the menu asks
+         * for its texts when it lays itself out, not every frame: openings cannot be counted from here). */
+        static volatile LONG shown;
+        if (!InterlockedExchange(&shown,1)) { puts("Quit Game: shown in the pause menu"); fflush(stdout); }
+        return quit_armed_until>now ? confirm : label;
+    }
     if (key!=QUIT_ACTION) return quit_menu_lookup(key);
-    if (quit_armed_until<=now) quit_armed_until=now+3000;
+    if (quit_armed_until<=now) {
+        quit_armed_until=now+3000;
+        puts("Quit Game: pressed once (a second press within 3 s quits)");
+        fflush(stdout);
+    }
     else if (!InterlockedExchange(&quit_started,1)) CloseHandle(CreateThread(NULL,0,quit_menu_thread,NULL,0,NULL));
     return empty;
 }
@@ -1617,6 +1661,28 @@ static void quit_menu_install(void) {
     const uint64_t target=(uint64_t)(uintptr_t)quit_menu_translate;
     s[0]=0xff; s[1]=0x25; memset(s+2,0,4); memcpy(s+6,&target,8);
     quit_menu_lookup=(ABI const uint16_t *(*)(int32_t))(uintptr_t)(image+lookup);
+    rel=(int32_t)((intptr_t)s-(intptr_t)(image+site+5));
+    memcpy(image+site+1,&rel,4);
+}
+/* lbppc: the check boxes of the Settings screen's PC section (scripts/settings_menu.py) ask the script native
+ * Profile.IsSectionHeadingToggled (0x823040) whether they are ticked, with keys of ours; its lookup (0x7d6d20, a
+ * section heading's key to whether the player opened it) answers them here. */
+static ABI unsigned char (*pc_settings_toggled)(int32_t key);
+static ABI unsigned char pc_settings_checked(int32_t key) {
+    const int checked=bbgpu_settings_menu_checked(key);
+    return checked>=0 ? checked!=0 : pc_settings_toggled(key);
+}
+static void pc_settings_checked_install(void) {
+    const uint64_t site=0x82304b, lookup=0x7d6d20;
+    int32_t rel;
+    memcpy(&rel,image+site+1,4);
+    if (image[site]!=0xe8 || site+5+(int64_t)rel!=lookup) { fputs("PC settings: check boxes not added\n",stderr); return; }
+    unsigned char *s=near_image_alloc();
+    if (!s) { fputs("PC settings: no memory near the image\n",stderr); return; }
+    /* jmp [rip+0] to pc_settings_checked */
+    const uint64_t target=(uint64_t)(uintptr_t)pc_settings_checked;
+    s[0]=0xff; s[1]=0x25; memset(s+2,0,4); memcpy(s+6,&target,8);
+    pc_settings_toggled=(ABI unsigned char (*)(int32_t))(uintptr_t)(image+lookup);
     rel=(int32_t)((intptr_t)s-(intptr_t)(image+site+5));
     memcpy(image+site+1,&rel,4);
 }
@@ -3445,6 +3511,7 @@ int main(int argc, char **argv) {
     language_install();
     voice_fallback_install();
     quit_menu_install();
+    pc_settings_checked_install();
     friend_log_install();
     net_log_install();
     lbp2_log_install();
