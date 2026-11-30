@@ -2242,6 +2242,8 @@ MenuRows::Values MenuValues() {
     v.mouse_create = s.mouse_create;
     const char* offline_only = std::getenv("LBPPC_MOUSE_FREECAM_OFFLINE_ONLY");
     v.mouse_freecam_offline_only = offline_only && offline_only[0] == '1';
+    const char* mouse_online = std::getenv("LBPPC_MOUSE_ONLINE");
+    v.mouse_online = mouse_online && mouse_online[0] == '1';
     v.trophies_forced_off = trophies && trophies[0] == '0';
     v.motion_sensors_off = sensors && sensors[0] == '0';
     v.recording_active = Lbp3Record::GetStatus().active;

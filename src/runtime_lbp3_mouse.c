@@ -763,6 +763,14 @@ void lbp3_mouse_before_sim(unsigned char *image, uint64_t game) {
     if (off < 0) {
         const char *e = getenv("LBP3_MOUSE");
         off = e && *e == '0';
+        { /* lbppc (M-R17): the mouse writes the cursor into this PC's game only, which can put lockstep co-op out of
+           * step: offline only unless LBPPC_MOUSE_ONLINE=1 (a co-op test). */
+            const char *npid = getenv("BB_SHADNET_NPID"), *flag = getenv("BB_ONLINE"), *allow = getenv("LBPPC_MOUSE_ONLINE");
+            if (!off && ((npid && *npid) || (flag && flag[0] == '1')) && !(allow && allow[0] == '1')) {
+                off = 1;
+                printf("LBP3: MOUSE offline only (LBPPC_MOUSE_ONLINE=1 allows it online for a co-op test)\n");
+            }
+        }
         e = getenv("LBP3_MOUSEDBG");
         dbg = e ? atoi(e) : 0;
         e = getenv("LBP3_MOUSE_ANYMODE"); /* diagnostics: move the cursor in every poppet mode */

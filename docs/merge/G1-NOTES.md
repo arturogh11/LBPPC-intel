@@ -1597,6 +1597,13 @@ commits only; no game launched (Ethan was playing), no game picture viewed; menu
   step on one PC, and teleport moves Sackboy with the game's own TeleportSackthings from the host; online steps in
   lockstep (probe.c "The game diverged"), so these can put co-op out of step. PLAN row 31 had this as A/B A8. Needs a
   co-op test before 0.2.0 ships.
+- **Online default narrowed (for beta1, safety):** only the free camera works online by default (drawing only; Pause
+  still ignored online). The Create mouse and teleport are offline only unless `LBPPC_MOUSE_ONLINE=1` (beta.env,
+  commented: "co-op test: Create mouse and teleport online"): runtime_lbp3_mouse.c turns the mouse off online,
+  runtime_lbp3_60fps.c `tp_online_blocked` refuses teleport requests online, frame_rate_env.create_mouse no longer
+  installs the hooks for the mouse online (logs "offline only for now"), menu rows grey Mouse in Create / Teleport
+  ("Offline for now: online it could put co-op out of step."), launcher greys the mouse switch ("Offline for now").
+  `LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1` still makes all three offline only.
 - **Motion blur on Sackboy's idle (investigated, nothing changed):** likely causes, in order: (1) DLSS frame
   generation interpolating skinned animation: object motion vectors come from object matrices, not per-bone skinning,
   so a breathing / swaying Sackboy is blended along wrong vectors; (2) the 60 fps mode 23 interpolating bones between

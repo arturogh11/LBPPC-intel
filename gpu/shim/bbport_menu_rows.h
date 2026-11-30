@@ -64,8 +64,11 @@ struct Values {
     bool create_hooks = false;            ///< the session has the Create / free camera hooks (Lbp3Freecam supported)
     bool mouse_create = false;            ///< lbppc.ini mouse_create (the hooks go in at the next start when on)
     /// M-R17: LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1, the rule before 0.2.0: the Create mouse, the free camera and
-    /// teleport off online (they are on online by default since 0.2.0, Ethan).
+    /// teleport off online (the free camera is on online by default since 0.2.0, Ethan).
     bool mouse_freecam_offline_only = false;
+    /// M-R17: LBPPC_MOUSE_ONLINE=1 (co-op test): the Create mouse and teleport online too. They write positions into
+    /// this PC's game only, which can put lockstep co-op out of step, so they are offline only by default.
+    bool mouse_online = false;
     bool trophies_forced_off = false;     ///< LBPPC_TROPHIES=0
     bool motion_sensors_off = false;      ///< LBPPC_MOTION_SENSORS=0
     bool recording_active = false;        ///< a video is being recorded

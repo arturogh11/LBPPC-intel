@@ -3678,12 +3678,13 @@ class ControlsPage:
     # Mouse
 
     def refresh(self):
-        """The Create mode mouse runs online too since 0.2.0 (M-R17, Ethan); LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1
-        (beta.env) keeps it offline only, as before."""
-        offline_only = (os.environ.get('LBPPC_MOUSE_FREECAM_OFFLINE_ONLY') or
-                        beta_env().get('LBPPC_MOUSE_FREECAM_OFFLINE_ONLY')) == '1'
-        online = hasattr(self.launcher, 'online') and self.launcher.online.get() and offline_only
-        self.ini.set_enabled('mouse_create', t('Off online, as the free camera') if online else None)
+        """The Create mode mouse is offline only for now (M-R17: it could put co-op out of step);
+        LBPPC_MOUSE_ONLINE=1 (beta.env, a co-op test) allows it online unless LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1."""
+        def switch(name):
+            return os.environ.get(name) or beta_env().get(name)
+        allowed = switch('LBPPC_MOUSE_ONLINE') == '1' and switch('LBPPC_MOUSE_FREECAM_OFFLINE_ONLY') != '1'
+        online = hasattr(self.launcher, 'online') and self.launcher.online.get() and not allowed
+        self.ini.set_enabled('mouse_create', t('Offline for now') if online else None)
 
     def mouse_panel(self, x, y, w, mouse_h, half, right):
         launcher, scene = self.launcher, self.scene

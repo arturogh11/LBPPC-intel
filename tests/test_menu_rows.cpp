@@ -93,12 +93,21 @@ static void States() {
     assert(R::RestartNote(v) == "Mouse in Create mode: after a restart");
     v.create_hooks = true;
     assert(R::StatusOf(R::MouseCreate, v).state == R::State::Live && R::RestartNote(v).empty());
-    // M-R17 (Ethan): online too; LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 greys it online, as before.
+    // M-R17: the free camera online too; the Create mouse and teleport offline only unless LBPPC_MOUSE_ONLINE=1;
+    // LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 greys all of them online, as before.
     v.online = true;
-    assert(R::StatusOf(R::MouseCreateSpeed, v).state == R::State::Live);
     assert(R::StatusOf(R::FreeCamera, v).state == R::State::Live);
+    assert(R::StatusOf(R::MouseCreateSpeed, v).text == "Offline for now: online it could put co-op out of step.");
+    assert(R::StatusOf(R::Teleport, v).state == R::State::Greyed);
+    v.create_hooks = false;
+    assert(R::RestartNote(v).empty()); // offline only: nothing waits for a restart
+    v.create_hooks = true;
+    v.mouse_online = true;
+    assert(R::StatusOf(R::MouseCreateSpeed, v).state == R::State::Live);
+    assert(R::StatusOf(R::Teleport, v).state == R::State::Live);
     v.mouse_freecam_offline_only = true;
-    assert(R::StatusOf(R::MouseCreateSpeed, v).text == "Off online (LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1).");
+    assert(R::StatusOf(R::FreeCamera, v).state == R::State::Greyed);
+    assert(R::StatusOf(R::MouseCreateSpeed, v).state == R::State::Greyed);
     assert(R::StatusOf(R::Teleport, v).state == R::State::Greyed);
     v.create_hooks = false;
     assert(R::RestartNote(v).empty()); // off online: nothing waits for a restart

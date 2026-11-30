@@ -7124,6 +7124,27 @@ static void tpg_arm(uint64_t cr, int on) {
 #else
 static void tpg_arm(uint64_t cr, int on) { (void)cr; (void)on; }
 #endif
+/* lbppc (M-R17): the free camera runs online too (Ethan). Its "Pause the game" skips this machine's simulation steps,
+ * which online would leave it behind the other players' (online steps in lockstep): never online. */
+static int fc_session_online(void) {
+    static int online = -1;
+    if (online < 0) {
+        const char *npid = getenv("BB_SHADNET_NPID"), *flag = getenv("BB_ONLINE");
+        online = (npid && *npid) || (flag && flag[0] == '1');
+    }
+    return online;
+}
+/* lbppc (M-R17): teleport writes Sackboy's position into this PC's game only, which can put lockstep co-op out of
+ * step: refused online unless LBPPC_MOUSE_ONLINE=1 (a co-op test; runtime_lbp3_mouse.c does the same for the mouse). */
+static int tp_online_blocked(void) {
+    static int blocked = -1;
+    if (blocked < 0) {
+        const char *allow = getenv("LBPPC_MOUSE_ONLINE");
+        blocked = fc_session_online() && !(allow && allow[0] == '1');
+        if (blocked) printf("Teleport: offline only (LBPPC_MOUSE_ONLINE=1 allows it online for a co-op test)\n");
+    }
+    return blocked;
+}
 static void tp_before_sim(uint64_t game) {
     if (!tp.checked) { tp.checked = 1; const char *v = getenv("LBP3_TELEPORT_DEBUG"); tp.debug = v && (*v == '1' || *v == '2'); tp.debug2 = v && *v == '2'; }
     if (!game) return;
@@ -7166,6 +7187,10 @@ static void tp_before_sim(uint64_t game) {
     Lbp3TeleportRequest rq;
     if (!lbp3gpu_teleport_take(&rq)) return;
     char text[256];
+    if (tp_online_blocked()) {
+        snprintf(text, sizeof(text), "%s: teleport is offline only for now", rq.what);
+        ++tp.refused; lbp3gpu_teleport_result(text); return;
+    }
     if (!found || !rep.valid) {
         snprintf(text, sizeof(text), "%s: no Sackboy in a loaded level", rq.what);
         ++tp.refused; lbp3gpu_teleport_result(text); return;
@@ -7256,16 +7281,6 @@ static void tp_before_sim(uint64_t game) {
     tp.trace_until = now_ms() + 4000.0;
     tp_guard_thing = pl.thing; tp_guard_until = now_ms() + tp_guard_ms; tp_guard_level = RD64(game + 0x70); tp_guard_blocked = 0;
     if (tp.debug2 && !tp.guard_on) { tpg_arm(cr, 1); tp.guard_on = 1; }
-}
-/* lbppc (M-R17): the free camera runs online too (Ethan). Its "Pause the game" skips this machine's simulation steps,
- * which online would leave it behind the other players' (online steps in lockstep): never online. */
-static int fc_session_online(void) {
-    static int online = -1;
-    if (online < 0) {
-        const char *npid = getenv("BB_SHADNET_NPID"), *flag = getenv("BB_ONLINE");
-        online = (npid && *npid) || (flag && flag[0] == '1');
-    }
-    return online;
 }
 static ABI void lbp3_sim_step_hook(uint64_t game, uint64_t frames, uint32_t flag) {
     tp_before_sim(game); /* lbp3: F86 TELEPORT */
@@ -10920,8 +10935,8 @@ void runtime_lbp3_60fps_install(unsigned char *image, uint64_t size) {
     }
     /* lbppc (merge steps S1/X1, online guard): since 0.2.0 an online session (signed in to shadNet, or BB_ONLINE=1)
      * installs the 60 fps passes as offline (Ethan's co-op test at 60 fps: "works like a charm"). M-R17 (Ethan): the
-     * free camera, teleport and Create mouse run online too (the free camera's Pause never does: lbp3_sim_step_hook);
-     * LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 makes run.py (scripts/frame_rate_env.py) set LBPPC_FREECAM=0 online, the rule
+     * free camera runs online too (its Pause never does: lbp3_sim_step_hook); teleport and the Create mouse stay offline
+     * only unless LBPPC_MOUSE_ONLINE=1 (tp_online_blocked, runtime_lbp3_mouse.c); LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 makes run.py (scripts/frame_rate_env.py) set LBPPC_FREECAM=0 online, the rule
      * before. LBPPC_60FPS_ONLINE=0 brings back the whole guard: nothing of this file online. */
     {
         const char *npid = getenv("BB_SHADNET_NPID"), *online = getenv("BB_ONLINE"), *opt_out = getenv("LBPPC_60FPS_ONLINE");

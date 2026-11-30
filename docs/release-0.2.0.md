@@ -39,7 +39,7 @@ Settings**, under Quit Game (Circle or Esc brings you back to the pause menu). T
   corner, size, opacity and layout. The stats show while this page is open, so you see each change at once.
 - **Game:** your trophy list with pictures (a notice shows in the corner when you earn one), the save list with
   pictures, Discord status, mute in the background, and the menu look.
-- **Capture:** video recording (F9), the free camera and teleport (online too), and, for bug hunting, the F12 bug
+- **Capture:** video recording (F9), the free camera (online too) and teleport (offline for now), and, for bug hunting, the F12 bug
   report and effect capture (F10).
 - **About:** the version and the credits.
 
@@ -82,7 +82,8 @@ The menu is in English for now.
 All of these are **off by default**. Turn them on in the in-game menu or in the launcher (its Extras and Controls
 pages). You never need to edit a file.
 
-- **Create mode mouse:** point, click and scroll in Create mode with the mouse, online too.
+- **Create mode mouse:** point, click and scroll in Create mode with the mouse (offline for now: online it
+  could put co-op out of step).
 - **Video recording (F9):** F9 starts and stops. Videos go to the `videos` folder in your LBPPC `user` folder.
 - **Effect capture (F10):** saves a capture of what the game drew, for bug reports. It goes to the `captures`
   folder in your `user` folder.

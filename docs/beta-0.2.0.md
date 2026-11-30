@@ -51,9 +51,11 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   in-game menu (the one Insert or L3 + R3 opens) with every PC setting in it; close it with Circle or Esc and you are
   back in the pause menu. The game's own Settings screen is as the game has it. The same settings as the launcher (a
   change in one shows in the other).
-- **Create mode mouse** (off): point, click and scroll in Create mode with the mouse, online too. The free camera and
-  teleport work online too (the free camera's Pause stays off online). If co-op goes out of step with them,
-  `LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1` in `beta.env` makes them offline only again; please tell us.
+- **Create mode mouse** (off): point, click and scroll in Create mode with the mouse; offline for now. The free camera
+  works online too (its Pause stays off online). The mouse and teleport stay offline only: they move the cursor and
+  Sackboy on your PC only, which could put co-op out of step. For a co-op test of them, remove the `#` in front of
+  `LBPPC_MOUSE_ONLINE=1` in `beta.env` on both PCs. If co-op goes out of step with the free camera,
+  `LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1` makes it offline only again; please tell us.
 - **Trophies** (on): earned in the game, shown in the corner and listed on the Trophies page. For names,
   descriptions and grades, paste your own PS4 trophy key under Extras > Menus and trophies > **Trophy key** and press
   Save (a shadPS4 `keys.json` beside `lbppc.ini` works too). The line beside it says what the key does: "Trophy
@@ -201,9 +203,10 @@ LBPPC, Blueprint and Plain.
 ### Create mode mouse
 - [ ] Controls page: turn on **Mouse in Create mode** (also on the launcher's Controls page). In Create mode, point at
       things, click, use the wheel, point at the Popit menus. What works, what doesn't?
-- [ ] Online co-op in Create (both PCs on this beta): use the mouse to move the cursor and place things, and fly the
-      free camera. Does the other player see the same (where things land, your Popit cursor)? Any "out of step"
-      message or a player dropped? Tell us either way.
+- [ ] Online co-op (both PCs on this beta): fly the free camera. Does play stay in step for both players?
+- [ ] Co-op test (only if you are up for it): `LBPPC_MOUSE_ONLINE=1` in `beta.env` on both PCs, then in Create use the
+      mouse to move the cursor and place things, and try teleport. Does the other player see the same (where things
+      land, your Popit cursor, where Sackboy is)? Any "out of step" message or a player dropped? Tell us either way.
 
 ### Recording, F12 report, Discord, save list (all off by default)
 - [ ] Recording page: turn on **Video recording (F9)**, press F9, play a bit, F9 again. Does the video play? Sound?
@@ -246,7 +249,7 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Two controllers: player choice sticks; Players on this PC = 2 adds a second Sackboy
 - [ ] Create mode: paint with the advanced colour selector, change the background, open the Popit on the moon (#104,
       #40, #74): no crash? Do outlines look closed?
-- [ ] Create mode mouse, offline and online; the free camera online
+- [ ] Create mode mouse offline; the free camera online (mouse and teleport online: only as a co-op test)
 - [ ] Recording (F9), F12 report, Discord status, save list
 - [ ] Co-op at 60 (two PCs, the default), reports from both players
 - [ ] Anything worse than beta 4

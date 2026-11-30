@@ -83,13 +83,19 @@ Status MotionStatus(const Values& v) {
     }
     return {State::Live, "Applies at once."};
 }
-// M-R17 (Ethan): on online too; LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 keeps them offline only, as before 0.2.0.
+// M-R17 (Ethan): the free camera works online too; LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 keeps it offline only, as
+// before 0.2.0.
 bool OffOnline(const Values& v) {
     return v.online && v.mouse_freecam_offline_only;
 }
+// M-R17: the Create mouse and teleport write positions into this PC's game only (lockstep co-op can go out of step):
+// offline only unless LBPPC_MOUSE_ONLINE=1 (a co-op test).
+bool MouseOffOnline(const Values& v) {
+    return v.online && (v.mouse_freecam_offline_only || !v.mouse_online);
+}
 Status MouseCreateStatus(const Values& v) {
-    if (OffOnline(v)) {
-        return {State::Greyed, "Off online (LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1)."};
+    if (MouseOffOnline(v)) {
+        return {State::Greyed, "Offline for now: online it could put co-op out of step."};
     }
     if (!v.create_hooks) {
         return {State::AfterRestart, "After a restart: the Create hooks go in when the game starts with it on."};
@@ -134,6 +140,12 @@ Status CameraStatus(const Values& v) {
         return {State::Greyed, "Not on in this session."};
     }
     return {State::Live, "Applies at once."};
+}
+Status TeleportStatus(const Values& v) {
+    if (MouseOffOnline(v)) {
+        return {State::Greyed, "Offline for now: online it could put co-op out of step."};
+    }
+    return CameraStatus(v);
 }
 Status ReportStatus(const Values&) {
     return {State::Live, "The report is a file on this PC; nothing is sent."};
@@ -250,7 +262,7 @@ const Row Rows[RowCount] = {
     {FreeCamera, PageCapture, "Free camera (F7)",
      "Fly the camera anywhere for screenshots and videos, and hide the HUD (F6).", CameraStatus},
     {Teleport, PageCapture, "Teleport",
-     "Four places per level to send Sackboy back to (F2 to F5; Shift saves).", CameraStatus},
+     "Four places per level to send Sackboy back to (F2 to F5; Shift saves).", TeleportStatus},
     {EffectCapture, PageCapture, "Effect capture (F10)",
      "For finding drawing bugs: F10 saves the next frames' draw lists and small pictures of them on this PC.", Live},
     {BugReport, PageCapture, "Save a bug report",
@@ -347,7 +359,7 @@ std::string RestartNote(const Values& values) {
     if (values.frame_rate_restart && !values.frame_rate_fixed_online) {
         add("Frame rate: after a restart");
     }
-    if (values.mouse_create && !values.create_hooks && !OffOnline(values)) {
+    if (values.mouse_create && !values.create_hooks && !MouseOffOnline(values)) {
         add("Mouse in Create mode: after a restart");
     }
     if (values.other_restart) {
