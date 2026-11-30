@@ -81,6 +81,9 @@ public:
         std::vector<u32> tcs{};
         std::vector<u32> tes{};
         std::vector<u32> fragment{};
+        /// lbppc-intel: rect list geometry shader, the fallback when the driver faults on the
+        /// tessellation path (not serialized; made again when the pipeline is made).
+        std::vector<u32> rect_gs{};
 
         void Serialize(Serialization::Archive& ar) const;
         bool Deserialize(Serialization::Archive& ar);

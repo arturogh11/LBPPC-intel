@@ -921,14 +921,32 @@ void Translator::V_CVT_F32_U32(const GcnInst& inst) {
     SetDst(inst.dst[0], ir.ConvertUToF(32, 32, src0));
 }
 
+// lbppc-intel: GCN's float to integer conversions saturate (below range: the minimum, above: the
+// maximum, NaN: 0). SPIR-V's OpConvertFToU/FToS leave out-of-range values undefined: NVIDIA and
+// AMD drivers happen to saturate, Intel's wraps them, so a slightly negative colour became 0xFFFFFFFF
+// (green/pink specks in the dark parts of videos) and an overbright one wrapped to dark (rainbow
+// rings around the Pod's glows). The clamp gives GCN's results on every driver.
+static IR::F32 SaturateForU32(IR::IREmitter& ir, const IR::F32& value) {
+    // 4294967040 is the largest float below 2^32.
+    const IR::F32 clamped{ir.FPClamp(value, ir.Imm32(0.0f), ir.Imm32(4294967040.0f))};
+    return IR::F32{ir.Select(ir.FPIsNan(value), ir.Imm32(0.0f), clamped)};
+}
+
+static IR::F32 SaturateForS32(IR::IREmitter& ir, const IR::F32& value) {
+    // 2147483520 is the largest float below 2^31.
+    const IR::F32 clamped{
+        ir.FPClamp(value, ir.Imm32(-2147483648.0f), ir.Imm32(2147483520.0f))};
+    return IR::F32{ir.Select(ir.FPIsNan(value), ir.Imm32(0.0f), clamped)};
+}
+
 void Translator::V_CVT_U32_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    SetDst(inst.dst[0], ir.ConvertFToU(32, src0));
+    SetDst(inst.dst[0], ir.ConvertFToU(32, SaturateForU32(ir, src0)));
 }
 
 void Translator::V_CVT_I32_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    SetDst(inst.dst[0], ir.ConvertFToS(32, src0));
+    SetDst(inst.dst[0], ir.ConvertFToS(32, SaturateForS32(ir, src0)));
 }
 
 void Translator::V_CVT_F16_F32(const GcnInst& inst) {
@@ -964,12 +982,14 @@ void Translator::V_CVT_F32_F16(const GcnInst& inst) {
 
 void Translator::V_CVT_RPI_I32_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    SetDst(inst.dst[0], ir.ConvertFToI(32, true, ir.FPFloor(ir.FPAdd(src0, ir.Imm32(0.5f)))));
+    SetDst(inst.dst[0],
+           ir.ConvertFToI(32, true,
+                          SaturateForS32(ir, ir.FPFloor(ir.FPAdd(src0, ir.Imm32(0.5f))))));
 }
 
 void Translator::V_CVT_FLR_I32_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    SetDst(inst.dst[0], ir.ConvertFToI(32, true, ir.FPFloor(src0)));
+    SetDst(inst.dst[0], ir.ConvertFToI(32, true, SaturateForS32(ir, ir.FPFloor(src0))));
 }
 
 void Translator::V_CVT_OFF_F32_I4(const GcnInst& inst) {

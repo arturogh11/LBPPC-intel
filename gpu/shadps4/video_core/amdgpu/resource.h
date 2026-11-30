@@ -269,6 +269,14 @@ struct Image {
     }
 
     NumberConversion GetNumberConversion() const noexcept {
+        // lbppc-intel: an sRGB texture whose format the GPU cannot sample as sRGB (R8/R8G8 on
+        // Intel Gen9) is made in the matching Unorm format (Instance::GetSupportedFormat); the
+        // shader then decodes the gamma itself, which the GPU would otherwise have done.
+        if (NumberFormat(num_format) == NumberFormat::Srgb &&
+            ((DataFormat(data_format) == DataFormat::Format8 && g_srgb8_emulated) ||
+             (DataFormat(data_format) == DataFormat::Format8_8 && g_srgb8_8_emulated))) {
+            return NumberConversion::SrgbToNorm;
+        }
         return MapNumberConversion(NumberFormat(num_format), DataFormat(data_format));
     }
 

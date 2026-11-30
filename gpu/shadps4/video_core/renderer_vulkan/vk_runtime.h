@@ -115,6 +115,14 @@ public:
     }
 
 private:
+    /// lbppc-intel: copies out of the sparse game memory arena by a compute shader (transfer
+    /// reads of it return zeros on Intel's Gen9 Windows driver). False when it cannot (unaligned).
+    bool CopyBufferCompute(const VideoCore::Buffer* src, const VideoCore::Buffer* dst,
+                           std::span<const vk::BufferCopy> copies);
+    vk::UniqueDescriptorSetLayout copy_desc_layout;
+    vk::UniquePipelineLayout copy_pipeline_layout;
+    vk::UniquePipeline copy_pipeline;
+
     void (*image_access_hook)(void*) = nullptr;
     void* image_access_context = nullptr;
     const Instance& instance;

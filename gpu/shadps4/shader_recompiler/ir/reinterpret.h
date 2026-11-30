@@ -125,6 +125,13 @@ inline F32 ApplyWriteNumberConversion(IREmitter& ir, const F32& value,
             ir.FPMul(clamped, ir.Imm32(static_cast<float>(std::numeric_limits<u32>::max())));
         return ir.BitCast<F32>(U32{ir.ConvertFToU(32, unnormalized)});
     }
+    case AmdGpu::NumberConversion::SrgbToNorm: {
+        // lbppc-intel: linear to gamma, for an emulated sRGB image written by a shader.
+        const F32 a = ir.FPSub(ir.FPMul(ir.FPPow(value, ir.Imm32(1.0f / 2.4f)), ir.Imm32(1.055f)),
+                               ir.Imm32(0.055f));
+        const F32 b = ir.FPMul(value, ir.Imm32(12.92f));
+        return IR::F32{ir.Select(ir.FPGreaterThan(value, ir.Imm32(0.0031308f)), a, b)};
+    }
     default:
         UNREACHABLE();
     }

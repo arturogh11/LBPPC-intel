@@ -314,6 +314,11 @@ constexpr CompMapping RemapSwizzle(const DataFormat format, const CompMapping sw
     }
 }
 
+/// lbppc-intel: set by the Vulkan instance when the GPU cannot sample R8 / R8G8 sRGB textures
+/// (Intel Gen9): those textures then decode their gamma in the shader (Image::GetNumberConversion).
+inline bool g_srgb8_emulated = false;
+inline bool g_srgb8_8_emulated = false;
+
 constexpr NumberConversion MapNumberConversion(const NumberFormat num_fmt,
                                                const DataFormat data_fmt) {
     switch (num_fmt) {

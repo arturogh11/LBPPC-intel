@@ -259,6 +259,31 @@ public:
         return vk13_features.subgroupSizeControl && vk13_props.maxSubgroupSize >= 64;
     }
 
+    /// lbppc-intel: the subgroup size to require for a shader stage, or 0 to leave it to the
+    /// driver. 64 (GCN's wave) where the GPU can; otherwise the size the shaders were compiled
+    /// for (SubgroupSize(), profile.subgroup_size). Intel picks SIMD8/16/32 per shader unless told,
+    /// so the wave64 lowering's lane maths assumed 32 lanes the shader did not have.
+    /// BB_SUBGROUP_LOCK=0 turns the lock off.
+    u32 RequiredSubgroupSize(vk::ShaderStageFlagBits stage) const {
+        if (IsSubgroupSize64Supported()) {
+            return 64;
+        }
+        static const bool off = [] {
+            const char* env = std::getenv("BB_SUBGROUP_LOCK");
+            return env && env[0] == '0';
+        }();
+        if (off || !vk13_features.subgroupSizeControl ||
+            !(vk13_props.requiredSubgroupSizeStages & stage)) {
+            return 0;
+        }
+        const u32 size = vk11_props.subgroupSize;
+        if (size < vk13_props.minSubgroupSize || size > vk13_props.maxSubgroupSize ||
+            vk13_props.minSubgroupSize == vk13_props.maxSubgroupSize) {
+            return 0;
+        }
+        return size;
+    }
+
     /// Returns true when VK_KHR_workgroup_memory_explicit_layout is supported.
     bool IsWorkgroupMemoryExplicitLayoutSupported() const {
         return workgroup_memory_explicit_layout &&

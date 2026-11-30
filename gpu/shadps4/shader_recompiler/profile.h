@@ -50,6 +50,8 @@ struct Profile {
     /// bbport: NVIDIA without fragment shader barycentrics (Pascal and older).
     bool needs_integer_interpolation_fix{};
     bool needs_lds_barriers{};
+    /// lbppc-intel: min/max/clamp return the non-NaN operand, as GCN's v_min/v_max/clamp do.
+    bool needs_nan_safe_minmax{};
     bool needs_buffer_offsets{};
     bool needs_unorm_fixup{};
     bool needs_clip_distance_emulation{};

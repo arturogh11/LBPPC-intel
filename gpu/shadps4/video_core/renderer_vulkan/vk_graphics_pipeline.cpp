@@ -9,6 +9,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv_discard_frag.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_quad_rect.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+#include "video_core/renderer_vulkan/vk_driver_guard.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -103,8 +104,17 @@ GraphicsPipeline::GraphicsPipeline(
         }
     }
 
+    // lbppc-intel: made on every path, including pipelines loaded from the disk cache (the
+    // geometry shader is not stored there), so the fallback is always available.
+    if ((is_rect_list || is_quad_list) && !infos[u32(Shader::SwStage::TessellationControl)] &&
+        !infos[u32(Shader::SwStage::Geometry)] && DriverGuardWanted(instance)) {
+        sdata.rect_gs = Shader::Backend::SPIRV::EmitAuxilaryTessShader(
+            is_quad_list ? AuxShaderType::QuadListGS : AuxShaderType::RectListGS,
+            runtime_infos[u32(Shader::SwStage::Fragment)].hw.fs);
+    }
+
     if (deferred) {
-        deferred_build = std::make_unique<DeferredBuild>(pipeline_cache, sdata, clip_discard);
+        deferred_build =std::make_unique<DeferredBuild>(pipeline_cache, sdata, clip_discard);
         built.store(false, std::memory_order_release);
         return;
     }
@@ -270,13 +280,26 @@ void GraphicsPipeline::Build(vk::PipelineCache pipeline_cache, const Serializati
             .module = CompileSPV(sdata.fragment, instance.GetDevice()),
             .pName = "main",
         });
+    } else if (DriverGuardWanted(instance) && !std::getenv("LBPPC_NO_EMPTY_FS")) {
+        // lbppc-intel: Intel's Gen9 compiler faults on some vertex-only pipelines (the game's
+        // depth-only clear draws); that draw was then skipped and the depth buffer never cleared,
+        // so every later 3D draw failed its depth test. An empty fragment shader avoids the fault.
+        static const std::vector<u32> empty_fs =
+            Shader::Backend::SPIRV::EmitDiscardFragmentShader({});
+        shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
+            .stage = vk::ShaderStageFlagBits::eFragment,
+            .module = CompileSPV(empty_fs, instance.GetDevice()),
+            .pName = "main",
+        });
     }
 
-    const vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup_size_ci = {
-        .requiredSubgroupSize = 64,
-    };
-    for (auto& stage : shader_stages) {
-        stage.pNext = instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr;
+    // lbppc-intel: per stage, only where the driver allows requiring a size (Intel: compute only).
+    std::array<vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo, 8> subgroup_size_cis{};
+    for (size_t i = 0; i < shader_stages.size() && i < subgroup_size_cis.size(); ++i) {
+        auto& stage = shader_stages[i];
+        const u32 required = instance.RequiredSubgroupSize(stage.stage);
+        subgroup_size_cis[i].requiredSubgroupSize = required;
+        stage.pNext = required != 0 ? &subgroup_size_cis[i] : nullptr;
     }
 
     const auto depth_format =
@@ -450,8 +473,76 @@ void GraphicsPipeline::Build(vk::PipelineCache pipeline_cache, const Serializati
         .layout = *pipeline_layout,
     };
 
-    auto [pipeline_result, pipe] =
-        device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+    vk::Result pipeline_result = vk::Result::eErrorUnknown;
+    vk::UniquePipeline pipe;
+    // lbppc-intel: Intel's Gen9 driver can crash compiling some pipelines (vk_driver_guard.h).
+    std::string stage_list;
+    for (const auto& s : shader_stages) {
+        stage_list += vk::to_string(s.stage) + " ";
+    }
+    const std::string guard_name = fmt::format(
+        "{} [stages {}colors {} depth {} stencil {} samples {} prim {} rast {}]", debug_str,
+        stage_list, key.num_color_attachments, vk::to_string(pipeline_rendering_ci.depthAttachmentFormat),
+        vk::to_string(pipeline_rendering_ci.stencilAttachmentFormat),
+        vk::to_string(sdata.multisampling.rasterizationSamples), u32(key.prim_type),
+        vk::to_string(raster_chain.get().polygonMode));
+    // lbppc-intel: on Intel's Windows driver the tessellation path for rect lists either faults
+    // in the compiler or, when it builds, draws wrongly (the Pod stayed black); a geometry shader
+    // makes the same rectangle. LBPPC_RECT_TESS=1 tries tessellation first again.
+    static const bool rect_tess_first = std::getenv("LBPPC_RECT_TESS") != nullptr;
+    static const bool quad_tess = std::getenv("LBPPC_QUAD_TESS") != nullptr;
+    const bool gs_first = !sdata.rect_gs.empty() &&
+                          ((is_rect_list && !rect_tess_first) || (is_quad_list && !quad_tess));
+    if (gs_first || !GuardedDriverCall(instance, "graphics", guard_name, [&] {
+            auto [result, made] = device.createGraphicsPipelineUnique(pipeline_cache, pipeline_info);
+            pipeline_result = result;
+            pipe = std::move(made);
+        })) {
+        // lbppc-intel: the driver faults on some rect list pipelines (their tessellation path);
+        // build the rectangle with a geometry shader instead.
+        if (!(is_rect_list || is_quad_list) || sdata.rect_gs.empty()) {
+            std::printf("Driver guard: no fallback for %s (rect list %u)\n", debug_str.c_str(),
+                        u32(is_rect_list));
+            std::fflush(stdout);
+            return;
+        }
+        boost::container::static_vector<vk::PipelineShaderStageCreateInfo, MaxShaderStages>
+            gs_stages;
+        for (const auto& s : shader_stages) {
+            if (s.stage != vk::ShaderStageFlagBits::eTessellationControl &&
+                s.stage != vk::ShaderStageFlagBits::eTessellationEvaluation) {
+                gs_stages.push_back(s);
+            }
+        }
+        gs_stages.insert(gs_stages.begin() + 1,
+                         vk::PipelineShaderStageCreateInfo{
+                             .stage = vk::ShaderStageFlagBits::eGeometry,
+                             .module = CompileSPV(sdata.rect_gs, instance.GetDevice()),
+                             .pName = "main",
+                         });
+        const vk::PipelineInputAssemblyStateCreateInfo gs_assembly = {
+            .topology = is_quad_list ? vk::PrimitiveTopology::eLineListWithAdjacency
+                                     : vk::PrimitiveTopology::eTriangleList,
+        };
+        auto gs_info = pipeline_info;
+        gs_info.stageCount = static_cast<u32>(gs_stages.size());
+        gs_info.pStages = gs_stages.data();
+        gs_info.pInputAssemblyState = &gs_assembly;
+        gs_info.pTessellationState = nullptr;
+        if (!GuardedDriverCall(instance, "graphics (rect list geometry shader)", guard_name, [&] {
+                auto [result, made] = device.createGraphicsPipelineUnique(pipeline_cache, gs_info);
+                pipeline_result = result;
+                pipe = std::move(made);
+            })) {
+            return;
+        }
+        static std::atomic<u32> gs_built{0};
+        if (!gs_first || gs_built.fetch_add(1) < 3) {
+            std::printf("Driver guard: built %s with a geometry shader instead (%s)\n",
+                        debug_str.c_str(), vk::to_string(pipeline_result).c_str());
+            std::fflush(stdout);
+        }
+    }
     // bbport: a driver that cannot build one pipeline (ErrorUnknown on some AMD drivers) stopped
     // the game here; the pipeline stays empty instead and the draws that use it are skipped.
     if (pipeline_result != vk::Result::eSuccess) {

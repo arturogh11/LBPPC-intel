@@ -39,42 +39,51 @@ Id EmitFPFma64(EmitContext& ctx, IR::Inst* inst, Id a, Id b, Id c) {
     return Decorate(ctx, inst, ctx.OpFma(ctx.F64[1], a, b, c));
 }
 
+// lbppc-intel: NaN-safe min/max (GCN returns the non-NaN operand; FMin/FMax leave it
+// undefined, and Intel returns NaN): Profile::needs_nan_safe_minmax.
+static Id Min(EmitContext& ctx, Id type, Id a, Id b) {
+    return ctx.profile.needs_nan_safe_minmax ? ctx.OpNMin(type, a, b) : ctx.OpFMin(type, a, b);
+}
+static Id Max(EmitContext& ctx, Id type, Id a, Id b) {
+    return ctx.profile.needs_nan_safe_minmax ? ctx.OpNMax(type, a, b) : ctx.OpFMax(type, a, b);
+}
+
 Id EmitFPMax32(EmitContext& ctx, Id a, Id b) {
-    return ctx.OpFMax(ctx.F32[1], a, b);
+    return Max(ctx, ctx.F32[1], a, b);
 }
 
 Id EmitFPMax64(EmitContext& ctx, Id a, Id b) {
-    return ctx.OpFMax(ctx.F64[1], a, b);
+    return Max(ctx, ctx.F64[1], a, b);
 }
 
 Id EmitFPMin32(EmitContext& ctx, Id a, Id b) {
-    return ctx.OpFMin(ctx.F32[1], a, b);
+    return Min(ctx, ctx.F32[1], a, b);
 }
 
 Id EmitFPMin64(EmitContext& ctx, Id a, Id b) {
-    return ctx.OpFMin(ctx.F64[1], a, b);
+    return Min(ctx, ctx.F64[1], a, b);
 }
 
 Id EmitFPMinTri32(EmitContext& ctx, Id a, Id b, Id c) {
     if (ctx.profile.supports_trinary_minmax) {
         return ctx.OpFMin3AMD(ctx.F32[1], a, b, c);
     }
-    return ctx.OpFMin(ctx.F32[1], a, ctx.OpFMin(ctx.F32[1], b, c));
+    return Min(ctx, ctx.F32[1], a, Min(ctx, ctx.F32[1], b, c));
 }
 
 Id EmitFPMaxTri32(EmitContext& ctx, Id a, Id b, Id c) {
     if (ctx.profile.supports_trinary_minmax) {
         return ctx.OpFMax3AMD(ctx.F32[1], a, b, c);
     }
-    return ctx.OpFMax(ctx.F32[1], a, ctx.OpFMax(ctx.F32[1], b, c));
+    return Max(ctx, ctx.F32[1], a, Max(ctx, ctx.F32[1], b, c));
 }
 
 Id EmitFPMedTri32(EmitContext& ctx, Id a, Id b, Id c) {
     if (ctx.profile.supports_trinary_minmax) {
         return ctx.OpFMid3AMD(ctx.F32[1], a, b, c);
     }
-    const Id mmx{ctx.OpFMin(ctx.F32[1], ctx.OpFMax(ctx.F32[1], a, b), c)};
-    return ctx.OpFMax(ctx.F32[1], ctx.OpFMin(ctx.F32[1], a, b), mmx);
+    const Id mmx{Min(ctx, ctx.F32[1], Max(ctx, ctx.F32[1], a, b), c)};
+    return Max(ctx, ctx.F32[1], Min(ctx, ctx.F32[1], a, b), mmx);
 }
 
 Id EmitFPMul32(EmitContext& ctx, IR::Inst* inst, Id a, Id b) {
@@ -158,6 +167,10 @@ Id EmitFPSaturate64(EmitContext& ctx, Id value) {
 }
 
 Id EmitFPClamp32(EmitContext& ctx, Id value, Id min_value, Id max_value) {
+    if (ctx.profile.needs_nan_safe_minmax) {
+        // GCN's clamp turns NaN into the lower bound.
+        return Min(ctx, ctx.F32[1], Max(ctx, ctx.F32[1], value, min_value), max_value);
+    }
     return ctx.OpFClamp(ctx.F32[1], value, min_value, max_value);
 }
 

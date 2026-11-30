@@ -5,6 +5,7 @@
 
 #include "shader_recompiler/info.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
+#include "video_core/renderer_vulkan/vk_driver_guard.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
@@ -21,11 +22,12 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
     info = &info_;
     const auto debug_str = GetDebugString();
 
+    const u32 required_subgroup = instance.RequiredSubgroupSize(vk::ShaderStageFlagBits::eCompute);
     const vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup_size_ci = {
-        .requiredSubgroupSize = 64,
+        .requiredSubgroupSize = required_subgroup,
     };
     const vk::PipelineShaderStageCreateInfo shader_ci = {
-        .pNext = instance.IsSubgroupSize64Supported() ? &subgroup_size_ci : nullptr,
+        .pNext = required_subgroup != 0 ? &subgroup_size_ci : nullptr,
         .stage = vk::ShaderStageFlagBits::eCompute,
         .module = module,
         .pName = "main",
@@ -106,8 +108,17 @@ ComputePipeline::ComputePipeline(const Instance& instance, Scheduler& scheduler,
         .stage = shader_ci,
         .layout = *pipeline_layout,
     };
-    auto [pipeline_result, pipe] =
-        instance.GetDevice().createComputePipelineUnique(pipeline_cache, compute_pipeline_ci);
+    vk::Result pipeline_result = vk::Result::eErrorUnknown;
+    vk::UniquePipeline pipe;
+    // lbppc-intel: Intel's Gen9 driver can crash compiling some pipelines (vk_driver_guard.h).
+    if (!GuardedDriverCall(instance, "compute", debug_str, [&] {
+            auto [result, made] =
+                instance.GetDevice().createComputePipelineUnique(pipeline_cache, compute_pipeline_ci);
+            pipeline_result = result;
+            pipe = std::move(made);
+        })) {
+        return;
+    }
     // bbport: as for graphics pipelines, a driver failure skips its dispatches.
     if (pipeline_result != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "Failed to create compute pipeline {}: {}; its dispatches are skipped",

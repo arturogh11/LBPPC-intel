@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
+
 #include "shader_recompiler/frontend/translate/translate.h"
 #include "shader_recompiler/profile.h"
 
@@ -116,7 +118,23 @@ void Translator::V_INTERP_MOV_F32(const GcnInst& inst) {
         }
         SetDst(inst.dst[0], result);
     } else {
-        interp.primary = Qualifier::Flat;
+        // lbppc-intel: without barycentrics (Intel Gen9, older NVIDIA) one input per attribute
+        // carries one interpolation. A shader that reads one channel of an attribute with
+        // v_interp_mov (P0) and interpolates another with v_interp_p1/p2 made the whole attribute
+        // flat, whichever came last: texture coordinates and colours then held one value per
+        // triangle (text gone, quads split along the diagonal, the scene black). An attribute
+        // interpolated anywhere stays interpolated; P0 then reads the interpolated value, the
+        // same across the triangle when the vertices agree (what P0 reads are usually per-object
+        // values). BB_INTERP_MOV_FLAT=1 brings back the old behaviour.
+        static const bool old_flat = [] {
+            const char* env = std::getenv("BB_INTERP_MOV_FLAT");
+            return env && env[0] == '1';
+        }();
+        const bool interpolated = interp.primary == Qualifier::Smooth ||
+                                  interp.primary == Qualifier::NoPerspective;
+        if (old_flat || !interpolated) {
+            interp.primary = Qualifier::Flat;
+        }
         SetDst(inst.dst[0], ir.GetAttribute(attrib, inst.control.vintrp.chan));
     }
 }

@@ -198,6 +198,138 @@ struct QuadRectListEmitter : public Sirit::Module {
         OpFunctionEnd();
     }
 
+    /// lbppc-intel: emits a geometry shader that expands each rect list triangle into the
+    /// rectangle (a 4-vertex strip), the same corners the RectList TCS + passthrough TES make.
+    void EmitRectListGS() {
+        AddCapability(spv::Capability::Shader);
+        AddCapability(spv::Capability::Geometry);
+        const Id void_function{TypeFunction(void_id)};
+        main = OpFunction(void_id, spv::FunctionControlMask::MaskNone, void_function);
+        AddExecutionMode(main, spv::ExecutionMode::Triangles);
+        AddExecutionMode(main, spv::ExecutionMode::OutputTriangleStrip);
+        AddExecutionMode(main, spv::ExecutionMode::OutputVertices, 4U);
+        AddExecutionMode(main, spv::ExecutionMode::Invocations, 1U);
+
+        const Id in_block_array{TypeArray(gl_per_vertex_type, Constant(uint_id, 3U))};
+        gl_in = AddInput(in_block_array);
+        const Id in_vec4_arr{TypeArray(vec4_id, Constant(uint_id, 3U))};
+        for (int i = 0; i < fs_info.num_inputs; i++) {
+            const auto& input = fs_info.inputs[i];
+            if (input.IsDefault()) {
+                continue;
+            }
+            inputs.emplace_back(AddInput(in_vec4_arr));
+            Decorate(inputs.back(), spv::Decoration::Location, input.param_index);
+            outputs.emplace_back(AddOutput(vec4_id));
+            Decorate(outputs.back(), spv::Decoration::Location, input.param_index);
+        }
+        gl_per_vertex = AddOutput(gl_per_vertex_type);
+        AddEntryPoint(spv::ExecutionModel::Geometry, main, "main", interfaces);
+        AddLabel(OpLabel());
+
+        const Id input_vec4{TypePointer(spv::StorageClass::Input, vec4_id)};
+        const Id output_vec4{TypePointer(spv::StorageClass::Output, vec4_id)};
+
+        std::array<Id, 3> pos;
+        for (int i = 0; i < 3; i++) {
+            pos[i] = OpLoad(vec4_id, OpAccessChain(input_vec4, gl_in, Int(i), int_zero));
+        }
+        std::array<Id, 3> point_coord_equal;
+        for (int i = 0; i < 3; i++) {
+            const Id pos_l_xy{OpVectorShuffle(vec2_id, pos[i], pos[i], 0, 1)};
+            const Id pos_r_xy{OpVectorShuffle(vec2_id, pos[(i + 1) % 3], pos[(i + 1) % 3], 0, 1)};
+            point_coord_equal[i] = OpFOrdEqual(bvec2_id, pos_l_xy, pos_r_xy);
+        }
+        std::array<Id, 3> bary_coord;
+        std::array<Id, 3> is_edge_vertex;
+        for (int i = 0; i < 3; i++) {
+            const Id xy_equal{
+                OpLogicalAnd(bool_id, OpCompositeExtract(bool_id, point_coord_equal[i], 0),
+                             OpCompositeExtract(bool_id, point_coord_equal[(i + 2) % 3], 1))};
+            const Id yx_equal{
+                OpLogicalAnd(bool_id, OpCompositeExtract(bool_id, point_coord_equal[i], 1),
+                             OpCompositeExtract(bool_id, point_coord_equal[(i + 2) % 3], 0))};
+            is_edge_vertex[i] = OpLogicalOr(bool_id, xy_equal, yx_equal);
+            bary_coord[i] = OpSelect(float_id, is_edge_vertex[i], float_min_one, float_one);
+        }
+        const auto interpolate = [&](Id v0, Id v1, Id v2) {
+            const Id p0{OpVectorTimesScalar(vec4_id, v0, bary_coord[0])};
+            const Id p1{OpVectorTimesScalar(vec4_id, v1, bary_coord[1])};
+            const Id p2{OpVectorTimesScalar(vec4_id, v2, bary_coord[2])};
+            return OpFAdd(vec4_id, p0, OpFAdd(vec4_id, p1, p2));
+        };
+        Id vertex_index{OpSelect(int_id, is_edge_vertex[2], Int(2), Int(0))};
+        vertex_index = OpSelect(int_id, is_edge_vertex[1], Int(1), vertex_index);
+
+        // Quad corners 0..3 as the TES numbers them (0 and 3 are opposite), as a strip 0,1,2,3.
+        for (int k = 0; k < 3; k++) {
+            const Id index{OpSMod(int_id, OpIAdd(int_id, vertex_index, Int(k)), Int(3))};
+            OpStore(OpAccessChain(output_vec4, gl_per_vertex, int_zero),
+                    OpLoad(vec4_id, OpAccessChain(input_vec4, gl_in, index, int_zero)));
+            for (size_t i = 0; i < inputs.size(); i++) {
+                OpStore(outputs[i], OpLoad(vec4_id, OpAccessChain(input_vec4, inputs[i], index)));
+            }
+            OpEmitVertex();
+        }
+        OpStore(OpAccessChain(output_vec4, gl_per_vertex, int_zero),
+                interpolate(pos[0], pos[1], pos[2]));
+        for (size_t i = 0; i < inputs.size(); i++) {
+            const Id v0{OpLoad(vec4_id, OpAccessChain(input_vec4, inputs[i], Int(0)))};
+            const Id v1{OpLoad(vec4_id, OpAccessChain(input_vec4, inputs[i], Int(1)))};
+            const Id v2{OpLoad(vec4_id, OpAccessChain(input_vec4, inputs[i], Int(2)))};
+            OpStore(outputs[i], interpolate(v0, v1, v2));
+        }
+        OpEmitVertex();
+        OpEndPrimitive();
+
+        OpReturn();
+        OpFunctionEnd();
+    }
+
+    /// lbppc-intel: emits a geometry shader that draws each quad list quad (4 vertices, sent as
+    /// lines with adjacency) as a 4-vertex strip, the corners the QuadList TCS + TES make.
+    void EmitQuadListGS() {
+        AddCapability(spv::Capability::Shader);
+        AddCapability(spv::Capability::Geometry);
+        const Id void_function{TypeFunction(void_id)};
+        main = OpFunction(void_id, spv::FunctionControlMask::MaskNone, void_function);
+        AddExecutionMode(main, spv::ExecutionMode::InputLinesAdjacency);
+        AddExecutionMode(main, spv::ExecutionMode::OutputTriangleStrip);
+        AddExecutionMode(main, spv::ExecutionMode::OutputVertices, 4U);
+        AddExecutionMode(main, spv::ExecutionMode::Invocations, 1U);
+
+        gl_in = AddInput(TypeArray(gl_per_vertex_type, Constant(uint_id, 4U)));
+        const Id in_vec4_arr{TypeArray(vec4_id, Constant(uint_id, 4U))};
+        for (int i = 0; i < fs_info.num_inputs; i++) {
+            const auto& input = fs_info.inputs[i];
+            if (input.IsDefault()) {
+                continue;
+            }
+            inputs.emplace_back(AddInput(in_vec4_arr));
+            Decorate(inputs.back(), spv::Decoration::Location, input.param_index);
+            outputs.emplace_back(AddOutput(vec4_id));
+            Decorate(outputs.back(), spv::Decoration::Location, input.param_index);
+        }
+        gl_per_vertex = AddOutput(gl_per_vertex_type);
+        AddEntryPoint(spv::ExecutionModel::Geometry, main, "main", interfaces);
+        AddLabel(OpLabel());
+
+        const Id input_vec4{TypePointer(spv::StorageClass::Input, vec4_id)};
+        const Id output_vec4{TypePointer(spv::StorageClass::Output, vec4_id)};
+        // The QuadList TCS takes control points {1, 2, 0, 3}; as a strip that is 1, 2, 0, 3.
+        for (const s32 v : {1, 2, 0, 3}) {
+            OpStore(OpAccessChain(output_vec4, gl_per_vertex, int_zero),
+                    OpLoad(vec4_id, OpAccessChain(input_vec4, gl_in, Int(v), int_zero)));
+            for (size_t i = 0; i < inputs.size(); i++) {
+                OpStore(outputs[i], OpLoad(vec4_id, OpAccessChain(input_vec4, inputs[i], Int(v))));
+            }
+            OpEmitVertex();
+        }
+        OpEndPrimitive();
+        OpReturn();
+        OpFunctionEnd();
+    }
+
 private:
     Id Int(s32 value) {
         return Constant(int_id, value);
@@ -330,6 +462,12 @@ std::vector<u32> EmitAuxilaryTessShader(AuxShaderType type, const HwFragmentRunt
         break;
     case AuxShaderType::PassthroughTES:
         ctx.EmitPassthroughTES();
+        break;
+    case AuxShaderType::RectListGS:
+        ctx.EmitRectListGS();
+        break;
+    case AuxShaderType::QuadListGS:
+        ctx.EmitQuadListGS();
         break;
     }
     return ctx.Assemble();

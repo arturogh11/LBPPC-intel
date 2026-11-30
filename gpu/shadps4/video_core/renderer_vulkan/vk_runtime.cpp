@@ -11,6 +11,8 @@
 #include "video_core/renderer_vulkan/vk_scene_resolution.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/blit_helper.h"
+#include "video_core/host_shaders/copy_words_comp.h"
+#include "video_core/renderer_vulkan/vk_shader_util.h"
 #include <vk_mem_alloc.h>
 #include "video_core/texture_cache/image.h"
 
@@ -112,9 +114,135 @@ void Runtime::TickFrame() {
     staging_pool.TickFrame();
 }
 
+bool Runtime::CopyBufferCompute(const VideoCore::Buffer* src, const VideoCore::Buffer* dst,
+                                std::span<const vk::BufferCopy> copies) {
+    for (const auto& copy : copies) {
+        if ((copy.srcOffset | copy.dstOffset | copy.size) & 3) {
+            return false;
+        }
+    }
+    const auto device = instance.GetDevice();
+    if (!copy_pipeline) {
+        const std::array<vk::DescriptorSetLayoutBinding, 2> bindings = {{
+            {.binding = 0, .descriptorType = vk::DescriptorType::eStorageBuffer,
+             .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute},
+            {.binding = 1, .descriptorType = vk::DescriptorType::eStorageBuffer,
+             .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute},
+        }};
+        copy_desc_layout = Check(device.createDescriptorSetLayoutUnique({
+            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+            .bindingCount = u32(bindings.size()),
+            .pBindings = bindings.data(),
+        }));
+        const vk::PushConstantRange push_range{
+            .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = 12};
+        const vk::DescriptorSetLayout set_layout = *copy_desc_layout;
+        copy_pipeline_layout = Check(device.createPipelineLayoutUnique({
+            .setLayoutCount = 1,
+            .pSetLayouts = &set_layout,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &push_range,
+        }));
+        const auto module = CompileSPV(COPY_WORDS_COMP, device);
+        auto [result, pipeline] = device.createComputePipelineUnique(
+            VK_NULL_HANDLE, vk::ComputePipelineCreateInfo{
+                                .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
+                                          .module = module,
+                                          .pName = "main"},
+                                .layout = *copy_pipeline_layout,
+                            });
+        device.destroyShaderModule(module);
+        if (result != vk::Result::eSuccess) {
+            return false;
+        }
+        copy_pipeline = std::move(pipeline);
+        std::printf("lbppc-intel: copies out of the game memory arena use a compute shader\n");
+        std::fflush(stdout);
+    }
+
+    bool needs_flush = false;
+    for (const auto& copy : copies) {
+        needs_flush |= IsBufferAccessed(src, copy.srcOffset, copy.size);
+        needs_flush |= IsBufferAccessed(dst, copy.dstOffset, copy.size, true);
+    }
+    if (needs_flush) {
+        FlushBarriers();
+    }
+
+    const u64 align = std::max<u64>(instance.StorageMinAlignment(), 4);
+    struct Job {
+        vk::DescriptorBufferInfo src_info, dst_info;
+        std::array<u32, 3> params;
+        u32 groups_x, groups_y;
+    };
+    std::vector<Job> jobs;
+    constexpr u64 MaxWords = 64ull << 20; // 256 MiB per dispatch
+    for (const auto& copy : copies) {
+        for (u64 done = 0; done < copy.size;) {
+            const u64 bytes = std::min<u64>(copy.size - done, MaxWords * 4);
+            const u64 s = copy.srcOffset + done, d = copy.dstOffset + done;
+            const u64 s_base = Common::AlignDown(s, align), d_base = Common::AlignDown(d, align);
+            const u32 words = u32(bytes / 4);
+            const u32 groups = (words + 63) / 64;
+            jobs.push_back({
+                .src_info = {src->Handle(), s_base, (s - s_base) + bytes},
+                .dst_info = {dst->Handle(), d_base, (d - d_base) + bytes},
+                .params = {words, u32((s - s_base) / 4), u32((d - d_base) / 4)},
+                .groups_x = std::min<u32>(groups, 65535u),
+                .groups_y = (groups + 65534u) / 65535u,
+            });
+            done += bytes;
+        }
+    }
+    scheduler.Record([jobs = std::move(jobs), pipeline = *copy_pipeline,
+                      layout = *copy_pipeline_layout](vk::CommandBuffer cmdbuf) {
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
+        for (const auto& job : jobs) {
+            const std::array<vk::WriteDescriptorSet, 2> writes = {{
+                {.dstBinding = 0, .descriptorCount = 1,
+                 .descriptorType = vk::DescriptorType::eStorageBuffer,
+                 .pBufferInfo = &job.src_info},
+                {.dstBinding = 1, .descriptorCount = 1,
+                 .descriptorType = vk::DescriptorType::eStorageBuffer,
+                 .pBufferInfo = &job.dst_info},
+            }};
+            cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, writes);
+            cmdbuf.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0, 12,
+                                 job.params.data());
+            cmdbuf.dispatch(job.groups_x, job.groups_y, 1);
+        }
+    });
+    for (const auto& copy : copies) {
+        AccessBuffer(src, copy.srcOffset, copy.size, vk::PipelineStageFlagBits2::eComputeShader,
+                     vk::AccessFlagBits2::eShaderStorageRead);
+        AccessBuffer(dst, copy.dstOffset, copy.size, vk::PipelineStageFlagBits2::eComputeShader,
+                     vk::AccessFlagBits2::eShaderStorageWrite);
+    }
+    return true;
+}
+
 void Runtime::CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer* dst,
                          std::span<const vk::BufferCopy> copies) {
     scheduler.EndRendering();
+    // lbppc-intel: transfer copies out of the sparse arena read zeros on Intel's Windows driver.
+    static const bool sparse_copy_compute = [this] {
+        if (const char* env = std::getenv("LBPPC_SPARSE_COPY_COMPUTE")) {
+            return env[0] == '1';
+        }
+        return instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
+    }();
+    // Writes into the arena too (they were lost for some ranges); LBPPC_SPARSE_COPY_DST=0 keeps
+    // transfer copies for them.
+    static const bool sparse_dst_compute = [] {
+        const char* env = std::getenv("LBPPC_SPARSE_COPY_DST");
+        return !(env && env[0] == '0');
+    }();
+    if (sparse_copy_compute &&
+        (src->mem_type == VideoCore::MemoryType::Sparse ||
+         (sparse_dst_compute && dst->mem_type == VideoCore::MemoryType::Sparse)) &&
+        CopyBufferCompute(src, dst, copies)) {
+        return;
+    }
 
     // bbport: many regions (HLE copy shaders) are tracked as one bounding range per buffer:
     // conservative for barriers, and two tree lookups instead of two per region.
@@ -227,8 +355,44 @@ Runtime::TransferMark::~TransferMark() {
     }
 }
 
+namespace {
+bool SparseDetour(const Instance& instance, const VideoCore::Buffer* buffer) {
+    static const bool enabled = [&] {
+        if (const char* env = std::getenv("LBPPC_SPARSE_COPY_COMPUTE")) {
+            return env[0] == '1';
+        }
+        return instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
+    }();
+    return enabled && buffer->mem_type == VideoCore::MemoryType::Sparse;
+}
+} // namespace
+
 void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
                           std::span<const vk::BufferImageCopy> upload_copies) {
+    // lbppc-intel: copyBufferToImage out of the sparse arena reads zeros on Intel: the bytes go
+    // through a staging buffer by the compute copy first.
+    if (SparseDetour(instance, src) && !upload_copies.empty()) {
+        u64 lo = ~0ull, hi = 0;
+        for (const auto& copy : upload_copies) {
+            lo = std::min<u64>(lo, copy.bufferOffset);
+            hi = std::max<u64>(hi, copy.bufferOffset +
+                                       BufferImageCopySize(copy, dst->info.pixel_format));
+        }
+        const u64 lo4 = Common::AlignDown(lo, 4);
+        const u64 hi4 = std::min<u64>(Common::AlignUp(hi, 4), src->SizeBytes());
+        const auto staging = staging_pool.Request(hi4 - lo4, VideoCore::MemoryType::DeviceLocal,
+                                                  instance.StorageMinAlignment());
+        const vk::BufferCopy region{lo4, staging.offset, hi4 - lo4};
+        if (((hi4 - lo4) & 3) == 0 && CopyBufferCompute(src, staging.buffer, std::span{&region, 1})) {
+            boost::container::small_vector<vk::BufferImageCopy, 16> moved(upload_copies.begin(),
+                                                                          upload_copies.end());
+            for (auto& copy : moved) {
+                copy.bufferOffset = copy.bufferOffset - lo4 + staging.offset;
+            }
+            UploadImage(dst, staging.buffer, moved);
+            return;
+        }
+    }
     SetBackingSamples(dst, dst->info.num_samples, false);
     scheduler.EndRendering();
     const TransferMark mark{*this, "image upload", *dst};
@@ -261,6 +425,33 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
 
 void Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
                             std::span<const vk::BufferImageCopy> download_copies) {
+    // lbppc-intel: copyImageToBuffer into the sparse arena is lost on Intel: into a staging
+    // buffer first, then into the arena by the compute copy.
+    if (SparseDetour(instance, dst) && !download_copies.empty()) {
+        u64 lo = ~0ull, hi = 0;
+        for (const auto& copy : download_copies) {
+            lo = std::min<u64>(lo, copy.bufferOffset);
+            hi = std::max<u64>(hi, copy.bufferOffset +
+                                       BufferImageCopySize(copy, src->info.pixel_format));
+        }
+        const u64 lo4 = Common::AlignDown(lo, 4);
+        const u64 hi4 = Common::AlignUp(hi, 4);
+        if ((lo & 3) == 0 && (hi & 3) == 0 && hi4 <= dst->SizeBytes()) {
+            const auto staging = staging_pool.Request(hi4 - lo4, VideoCore::MemoryType::DeviceLocal,
+                                                      instance.StorageMinAlignment());
+            boost::container::small_vector<vk::BufferImageCopy, 16> moved(download_copies.begin(),
+                                                                          download_copies.end());
+            for (auto& copy : moved) {
+                copy.bufferOffset = copy.bufferOffset - lo4 + staging.offset;
+            }
+            DownloadImage(src, staging.buffer, moved);
+            const vk::BufferCopy region{staging.offset, lo4, hi4 - lo4};
+            if (CopyBufferCompute(staging.buffer, dst, std::span{&region, 1})) {
+                return;
+            }
+            // Unaligned for the compute copy: fall through to the plain way.
+        }
+    }
     SetBackingSamples(src, src->info.num_samples);
     scheduler.EndRendering();
     const TransferMark mark{*this, "image download", *src};
@@ -584,7 +775,8 @@ void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
             const u64 copy_buffer_size = Common::AlignUp(
                 std::max<u64>(src->GetHostImageSize(), dst->GetHostImageSize()), 1_MB);
             const auto copy_ref =
-                staging_pool.Request(copy_buffer_size, VideoCore::MemoryType::DeviceLocal);
+                staging_pool.Request(copy_buffer_size, VideoCore::MemoryType::DeviceLocal,
+                                     instance.StorageMinAlignment());
             CopyImageWithBuffer(src, dst, copy_ref.buffer, copy_ref.offset);
         }
     } else if (src->info.num_samples == 1 && dst->info.num_samples > 1 &&

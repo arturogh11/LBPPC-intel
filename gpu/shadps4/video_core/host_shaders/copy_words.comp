@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// lbppc-intel: a buffer copy by a compute shader, one 32-bit word per invocation. Transfer copies
+// out of the sparse game memory arena read zeros on Intel's Gen9 Windows driver; shader reads of
+// it are correct (Runtime::CopyBuffer).
+
+#version 450 core
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Src {
+    uint src[];
+};
+layout(set = 0, binding = 1, std430) writeonly buffer Dst {
+    uint dst[];
+};
+
+layout(push_constant) uniform Params {
+    uint count;      // words to copy
+    uint src_offset; // words from the bound start of src
+    uint dst_offset; // words from the bound start of dst
+} params;
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 65535u * 64u;
+    if (i < params.count) {
+        dst[params.dst_offset + i] = src[params.src_offset + i];
+    }
+}

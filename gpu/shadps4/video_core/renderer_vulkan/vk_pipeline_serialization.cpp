@@ -1198,6 +1198,21 @@ void PipelineCache::WarmUp() {
             u32 is_compute{};
             pldata.Read(is_compute);
 
+            // lbppc-intel: on Intel's Windows driver, pipelines rebuilt from this cache drew
+            // nothing for vertex-buffer draws (LBP3's Pod and its final picture black; the same
+            // pipelines built in play draw correctly, SPIR-V identical). Until the cause is found
+            // they are built in play there (in the background). LBPPC_PRELOAD_PIPELINES=1 preloads.
+            static const bool skip_preload = [this] {
+                const char* env = std::getenv("LBPPC_PRELOAD_PIPELINES");
+                if (env && (env[0] == '0' || env[0] == '1')) {
+                    return env[0] == '0';
+                }
+                return instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
+            }();
+            if (skip_preload) {
+                return;
+            }
+
             bool result{};
             if (is_compute) {
                 result = LoadComputePipeline(ar);

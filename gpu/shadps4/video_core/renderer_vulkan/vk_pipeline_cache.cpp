@@ -383,8 +383,26 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
             return !instance.IsFragmentShaderBarycentricSupported() &&
                    instance.GetDriverID() == vk::DriverId::eNvidiaProprietary;
         }(),
-        .needs_lds_barriers = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary ||
-                              instance.GetDriverID() == vk::DriverId::eMesaKosmickrisp,
+        // lbppc-intel: Intel too: a 64-thread workgroup is one wave on GCN (its shared memory
+        // accesses are in order) but several subgroups on Intel, which need the barriers.
+        // BB_LDS_BARRIERS=0/1 overrides.
+        .needs_lds_barriers = [&] {
+            if (const char* env = std::getenv("BB_LDS_BARRIERS")) {
+                return env[0] == '1';
+            }
+            return instance.GetDriverID() == vk::DriverId::eNvidiaProprietary ||
+                   instance.GetDriverID() == vk::DriverId::eMesaKosmickrisp ||
+                   instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
+        }(),
+        .needs_nan_safe_minmax = [&] {
+            // lbppc-intel: GCN's v_min/v_max return the other operand for a NaN and its clamp
+            // gives 0; SPIR-V FMin/FMax/FClamp leave NaN undefined, and Intel returns NaN.
+            // LBPPC_NAN_MINMAX=0/1 overrides.
+            if (const char* env = std::getenv("LBPPC_NAN_MINMAX")) {
+                return env[0] == '1';
+            }
+            return instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
+        }(),
         .needs_buffer_offsets = instance.StorageMinAlignment() > 4,
         .needs_unorm_fixup = instance.GetDriverID() == vk::DriverId::eMesaKosmickrisp,
         .needs_clip_distance_emulation = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,

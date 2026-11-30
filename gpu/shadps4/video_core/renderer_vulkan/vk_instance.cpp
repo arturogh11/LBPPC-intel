@@ -20,6 +20,8 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include "video_core/amdgpu/pixel_format.h"
 #ifdef _WIN32
 #include "native_fsr411.h"
 #include "native_fg401.h"
@@ -1019,6 +1021,24 @@ void Instance::CollectImageFormatInfo() {
                         vk::to_string(format.vk_format),
                         vk::to_string(format.flags & ~GetFormatFeatureFlags(format.vk_format)));
         }
+    }
+
+    // lbppc-intel: R8/R8G8 sRGB textures the GPU cannot sample (Intel Gen9) are made in Unorm
+    // (GetSupportedFormat) and decoded in the shader. BB_SRGB8_EMULATION=0 turns it off, =1 on.
+    const char* srgb_env = std::getenv("BB_SRGB8_EMULATION");
+    const auto emulate = [&](vk::Format format) {
+        if (srgb_env && (srgb_env[0] == '0' || srgb_env[0] == '1')) {
+            return srgb_env[0] == '1';
+        }
+        return !IsFormatSupported(format, vk::FormatFeatureFlagBits2::eSampledImage);
+    };
+    AmdGpu::g_srgb8_emulated = emulate(vk::Format::eR8Srgb);
+    AmdGpu::g_srgb8_8_emulated = emulate(vk::Format::eR8G8Srgb);
+    if (AmdGpu::g_srgb8_emulated || AmdGpu::g_srgb8_8_emulated) {
+        std::printf("sRGB: %s%s%s textures decoded in the shader (the GPU cannot sample them)\n",
+                    AmdGpu::g_srgb8_emulated ? "R8" : "",
+                    AmdGpu::g_srgb8_emulated && AmdGpu::g_srgb8_8_emulated ? " and " : "",
+                    AmdGpu::g_srgb8_8_emulated ? "R8G8" : "");
     }
 }
 

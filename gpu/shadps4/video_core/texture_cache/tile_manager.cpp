@@ -249,7 +249,10 @@ std::pair<const Buffer*, u64> TileManager::DetileImage(const VideoCore::Buffer* 
         .range = sizeof(params),
     };
 
-    const auto staging = runtime.GetStagingPool().Request(info.guest_size, MemoryType::DeviceLocal);
+    // intel: bound as a storage buffer, so the offset must meet minStorageBufferOffsetAlignment
+    // (64 on Intel; a ring offset after an odd-sized request was undefined there).
+    const auto staging = runtime.GetStagingPool().Request(info.guest_size, MemoryType::DeviceLocal,
+                                                          instance.StorageMinAlignment());
 
     scheduler.EndRendering();
     runtime.FlushBarriers();
@@ -306,7 +309,9 @@ void TileManager::TileImage(Image& in_image, std::span<vk::BufferImageCopy> buff
         .range = sizeof(params),
     };
 
-    const auto staging = runtime.GetStagingPool().Request(info.guest_size, MemoryType::DeviceLocal);
+    // intel: storage buffer offset alignment, as in DetileImage.
+    const auto staging = runtime.GetStagingPool().Request(info.guest_size, MemoryType::DeviceLocal,
+                                                          instance.StorageMinAlignment());
     for (auto& copy : buffer_copies) {
         copy.bufferOffset += staging.offset;
     }
