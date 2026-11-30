@@ -519,6 +519,11 @@ add_executable(upscaler-support-test EXCLUDE_FROM_ALL ../tests/test_upscaler_sup
 target_include_directories(upscaler-support-test PRIVATE shim)
 target_compile_options(upscaler-support-test PRIVATE -UNDEBUG)
 
+# lbppc (0.2.0, M-R13): the Upscaler choice (lbppc_upscaling.h) and its lbppc.ini keys: ninja lbp-upscaling-test.
+add_executable(lbp-upscaling-test EXCLUDE_FROM_ALL ../tests/test_lbp_upscaling.cpp shim/bbport_settings.cpp)
+target_include_directories(lbp-upscaling-test PRIVATE shim)
+target_compile_options(lbp-upscaling-test PRIVATE -UNDEBUG)
+
 add_executable(shared-graphics-test EXCLUDE_FROM_ALL ../tests/test_shared_graphics.cpp
     shim/bbport_settings.cpp)
 target_include_directories(shared-graphics-test PRIVATE shim)

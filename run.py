@@ -438,6 +438,13 @@ def main(argv):
     if players_line:
         frame_rate_line = f'{frame_rate_line}\n{players_line}' if frame_rate_line else players_line
     # Beta: frame rate, pacing and where each frame's time went, every 5 s in the log (a few KB a minute), so a
+    # The Upscaler (lbppc.ini upscaling / upscaling_quality, the launcher's Game page and the in-game menu): FSR 1 as
+    # before, or DLSS / FSR 3.1 / FSR 4 with the scene below the Resolution (scripts/upscaling_env.py). Read again at a
+    # restart from the menu.
+    import upscaling_env
+    upscaling_line = upscaling_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
+    if upscaling_line:
+        frame_rate_line = f'{frame_rate_line}\n{upscaling_line}' if frame_rate_line else upscaling_line
     # player's slow level can be told apart (the game's own work, the GPU, shader compiles, stalls).
     env.setdefault('BB_FRAME_STATS', '1')
     # The shader list (tools/shader_list.py): pipelines recorded in play, built from the player's own game files at the
@@ -534,6 +541,8 @@ def main(argv):
             frame_rate_line = frame_rate_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
             local_players_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
             restart = 'Restarting the game (settings menu)\n' + (frame_rate_line + '\n' if frame_rate_line else '')
+            if upscaling_line := upscaling_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base):
+                frame_rate_line = f'{frame_rate_line}\n{upscaling_line}' if frame_rate_line else upscaling_line
             log.write(scrub(restart).encode())
             sys.stdout.write(restart)
             sys.stdout.flush()

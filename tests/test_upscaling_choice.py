@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""launcher/upscaling_choice.py (0.2.0, M-R13): the Game page's Upscaler cell without Tk: the list and its unavailable
+entries, the second list beside it, lbppc.ini into the settings, the hint. Synthetic data only."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'launcher'))
+import upscaling_choice as UC  # noqa: E402
+
+
+class UpscalingChoiceTest(unittest.TestCase):
+    def folder(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name)
+
+    def test_one_list_with_every_choice(self):
+        self.assertEqual([value for _name, value in UC.CHOICES], ['off', 'fsr1', 'fsr3', 'fsr4', 'dlss'])
+        self.assertEqual(UC.choice_names({}), UC.CHOICES)
+
+    def test_unavailable_entries_are_named_so(self):
+        data = self.folder()
+        (data / 'upscalers.ini').write_text('fsr3=ok\nfsr4=needs an AMD Radeon RX 9000 GPU\ndlss=ok\n',
+                                            encoding='utf-8')
+        available = UC.availability(data, dlss_installed=False)
+        self.assertEqual(available, {'fsr3': None, 'fsr4': 'needs an AMD Radeon RX 9000 GPU',
+                                     'dlss': 'the DLSS files are not installed'})
+        names = dict((value, name) for name, value in UC.choice_names(available))
+        self.assertEqual(names['fsr4'], 'FSR 4 (not on this GPU)')
+        self.assertEqual(names['dlss'], 'DLSS (not installed)')
+        self.assertEqual(names['fsr3'], 'FSR 3.1 (any GPU)')
+        (data / 'upscalers.ini').write_text('dlss=needs an NVIDIA RTX GPU\n', encoding='utf-8')
+        names = dict((value, name) for name, value in UC.choice_names(UC.availability(data, True)))
+        self.assertEqual(names['dlss'], 'DLSS (not on this GPU)')
+
+    def test_before_the_first_start_nothing_is_greyed_but_missing_dlss_files(self):
+        self.assertEqual(UC.availability(self.folder(), dlss_installed=True), {})
+
+    def test_second_list(self):
+        self.assertIsNone(UC.detail('off'))
+        self.assertEqual(UC.detail('fsr1'), 'sharpening')
+        for choice in ('fsr3', 'fsr4', 'dlss'):
+            self.assertEqual(UC.detail(choice), 'quality')
+        self.assertEqual([value for _name, value in UC.QUALITIES], ['native', 'quality', 'balanced', 'performance'])
+
+    def test_settings_from_lbppc_ini(self):
+        settings = UC.from_ini({}, {'upscaling': 'fsr1'})
+        self.assertEqual(settings, {'upscaling': 'fsr1', 'upscaling_quality': 'quality'})  # no line: as before
+        settings = UC.from_ini({'upscaling': 'dlss', 'upscaling_quality': 'performance'}, {'upscaling': 'off'})
+        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('dlss', 'performance'))
+        settings = UC.from_ini({'upscaling': 'xess', 'upscaling_quality': 'ultra'},
+                               {'upscaling': 'fsr1', 'upscaling_quality': 'balanced'})
+        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('fsr1', 'balanced'))
+
+    def test_hints(self):
+        text, fields, warn = UC.hint('dlss', 'quality', '3840x2160', {})
+        self.assertEqual(text.format(**fields), 'Scene 2560 x 1440, shown at 3840 x 2160.')
+        self.assertFalse(warn)
+        text, fields, warn = UC.hint('fsr3', 'native', '1920x1080', {})
+        self.assertEqual(text.format(**fields), 'Drawn at 1920 x 1080, edges smoothed.')
+        text, fields, warn = UC.hint('fsr4', 'quality', '1920x1080', {'fsr4': 'needs an AMD Radeon RX 9000 GPU'})
+        self.assertEqual(text.format(**fields), 'Not here (needs an AMD Radeon RX 9000 GPU): FSR 3.1 is used.')
+        self.assertTrue(warn)
+        text, fields, warn = UC.hint('fsr1', 'quality', '1280x720', {})
+        self.assertFalse(warn)
+        self.assertEqual(fields, {})
+
+
+if __name__ == '__main__':
+    unittest.main()
