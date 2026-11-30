@@ -1,10 +1,8 @@
 # LBPPC 0.2.0 beta 1: tester guide
 
-Thank you for testing! 0.2.0 beta 1 is the **merge beta**: LBPPC and the other LittleBigPlanet 3 PC port
-(sethlikepie/littlebigplanet3-pc) are now one program. Everything from 0.1.6 beta 4 is still in it, and most of the
-other port's features came along: a 60 fps mode, a bigger in-game menu, trophies, video recording, per-player
-controllers and more. Nobody has played all of it on a real PC yet. That is your job: try the things below, tell us
-what you see, and send a report.
+Thank you for testing! 0.2.0 is LBPPC's biggest release yet. Everything from 0.1.6 beta 4 is still in it, plus a
+60 fps mode, a bigger in-game menu, trophies, video recording, per-player controllers and more. Nobody has played all
+of it on a real PC yet. That is your job: try the things below, tell us what you see, and send a report.
 
 This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and keep your normal LBPPC around.
 
@@ -17,14 +15,14 @@ for them.
 **The launcher's pages:** **Game** (game folder; resolution, display mode, **Frame rate**, **Frame generation**, low
 latency, **Upscaler**, language, save file; Online with the Discord status),
 **Controls** (controllers in the background, Create mode mouse, motion sensitivity, **Players on this PC**, the keys
-and buttons), **Extras** (the performance counter, video recording and the F12 report, trophies and the **Trophy key**,
+and buttons), **Extras** (the stats, video recording and the F12 report, trophies and the **Trophy key**,
 the save list with pictures, mute in the background, the in-game menu look) and **Debug** (logs and fixes). The same
 names as in the in-game menu; a change in one shows in the other, also a change you make in the
 game while the launcher is open. **The launcher's new texts are in English for now** (translations come later).
 Importing a PS4 save and opening the saves folder are in the Save file list; the log file opens from the log window
 (Show log).
 
-**What's new in 0.2.0 beta 1** (from the merge):
+**What's new in 0.2.0 beta 1**:
 - **60 fps mode, now the default, online too**: launcher **Frame rate**, or the in-game menu's **Frame rate** page:
   30 (the original game), 60 (default), 120, match the display, or no limit. The game itself still steps 30 times a
   second; the extra frames are drawn in between. If you picked 30 yourself it stays 30; a 30 that an earlier beta's
@@ -44,15 +42,18 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   and the Linux AppImage.
 - **Players on this PC** (new, #45): the launcher's Controls page, 1 to 4. Each further controller is another player.
 - **New in-game menu look and seven pages**: LBPPC's own look (the launcher's night blue, lime stitching and
-  cardboard tags) is the default, with seven pages: Frame rate, Display, Controls (with Players), Counter, Game,
-  Capture and About. Free camera and teleport, per-player controllers, trophies with pictures, video recording, the
-  bug report and more are on them. **Display** changes the display mode, window size, monitor and exclusive mode
-  live. The other port's looks are still there (Game page, **Menu look**: LBPPC, LittleBigPlanet 3 PC, Plain).
-- **PC settings from the game's own Settings screen** (built on Emre_exe's PR #31): pause, **Settings**, then the
-  **PC** section at the bottom has one button, **PC settings**. It opens LBPPC's own in-game menu (the one Insert or
-  L3 + R3 opens) with every PC setting in it; close it with Circle or Esc and you are back in the game's Settings
-  screen where you were. The same settings as the launcher (a change in one shows in the other).
-- **Create mode mouse** (off): point, click and scroll in Create mode with the mouse.
+  cardboard tags) is the default, with seven pages in a tab bar along the top (L1 / R1 or Q / E, or click a tab):
+  Frame rate, Display, Controls (with Players), Stats, Game, Capture and About. Free camera and teleport, per-player
+  controllers, trophies with pictures, video recording, the bug report and more are on them. **Display** changes the
+  display mode, window size, monitor and exclusive mode live. Other looks: Game page, **Menu look**: LBPPC,
+  Blueprint, Plain.
+- **PC Settings in the pause menu**: pause the game; under **Quit Game** there is **PC Settings**. It opens LBPPC's own
+  in-game menu (the one Insert or L3 + R3 opens) with every PC setting in it; close it with Circle or Esc and you are
+  back in the pause menu. The game's own Settings screen is as the game has it. The same settings as the launcher (a
+  change in one shows in the other).
+- **Create mode mouse** (off): point, click and scroll in Create mode with the mouse, online too. The free camera and
+  teleport work online too (the free camera's Pause stays off online). If co-op goes out of step with them,
+  `LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1` in `beta.env` makes them offline only again; please tell us.
 - **Trophies** (on): earned in the game, shown in the corner and listed on the Trophies page. For names,
   descriptions and grades, paste your own PS4 trophy key under Extras > Menus and trophies > **Trophy key** and press
   Save (a shadPS4 `keys.json` beside `lbppc.ini` works too). The line beside it says what the key does: "Trophy
@@ -63,9 +64,9 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   ask for it). Nothing is sent anywhere.
 - **Discord status from the game** (off): the game itself tells Discord where you are.
 - **Save list with pictures** (off): the game's save chooser with pictures.
-- **Import from LittleBigPlanet 3 PC**: the launcher can take your settings and saves from an install of the other port
-  (the launcher's save file list: "Import from LittleBigPlanet 3 PC...").
-- Fixes found while testing the merge: a crash (GPU device lost) a few seconds after the Trophies page was opened, and
+- **Import from LittleBigPlanet 3 PC**: the launcher can take your settings and saves from an install of
+  LittleBigPlanet 3 PC (0.1.1 and older; the launcher's save file list: "Import from LittleBigPlanet 3 PC...").
+- Fixes found while testing: a crash (GPU device lost) a few seconds after the Trophies page was opened, and
   a timing clash between NVIDIA Reflex and the presenter during window resizes.
 
 ## 1. Install it next to your normal LBPPC
@@ -137,33 +138,34 @@ with `Sync: DIFFERENCE` or `Sync: WATCH` are the interesting ones.
 ### The in-game menu
 - [ ] Open every page (Insert, or L3 + R3). Anything that does not work, looks broken, or does not stay changed after
       a restart?
-- [ ] Game page, **Menu look**: try all three (LBPPC, LittleBigPlanet 3 PC, Plain). Readable? Anything cut off?
+- [ ] Game page, **Menu look**: try all three (LBPPC, Blueprint, Plain). Readable? Anything cut off?
 - [ ] Display page: change display mode and window size while playing. Any crash?
 - [ ] Trophies: does the list show your trophies with pictures? Earn one: does the notice show?
 
 ### The menu's LBPPC look and seven pages
 The in-game menu has **LBPPC's own look** (the launcher's night blue, lime stitching and cardboard tags) and **seven
-pages**: Frame rate, Display (with the old Picture page and the Upscaler), Controls (with Players), Counter, Game
-(Trophies, the save list, Discord, mute, the menu look), Capture (Recording, free camera, bug hunting) and About.
-If you were on the old default look you are moved to the new one once; **Game > Menu look** has LBPPC,
-LittleBigPlanet 3 PC and Plain.
-- [ ] With a controller only: open the menu, move with up / down, change switches and choices with left / right,
-      change page with L1 / R1, close with Circle. Could you reach and change everything without the mouse?
+pages** in a tab bar along the top: Frame rate, Display (with the old Picture page and the Upscaler), Controls (with
+Players), Stats, Game (Trophies, the save list, Discord, mute, the menu look), Capture (Recording, free camera, bug
+hunting) and About. If you were on the old default look you are moved to the new one once; **Game > Menu look** has
+LBPPC, Blueprint and Plain.
+- [ ] With a controller only: open the menu, move with up / down, change switches and choices with left / right
+      (Cross on a switch), change page with L1 / R1 (shown at the ends of the tab bar), close with Circle. Could you
+      reach and change everything without the mouse? The Stats page's switches too?
+- [ ] With the mouse: click the tabs, the L1 / R1 marks, switches and their names.
 - [ ] The strip above the buttons: does it explain the setting under the cursor and say when it applies ("Applies at
       once", "After a restart", why something is greyed)? Any text cut off?
-- [ ] Counter page: tick a readout. Does the counter show it at once, while the menu is still open?
+- [ ] Stats page: tick a readout. Do the stats show it at once, while the menu is still open?
 - [ ] Change the frame rate from 30: does the footer say "Frame rate: after a restart", and does Triangle offer
       Apply and restart?
 - [ ] At your resolution (720p, 1080p, 1440p, 4K): readable? Anything cut off? Tell us your resolution.
 
-### The PC settings button in the game's Settings screen
-- [ ] Pause, Settings, PC (at the bottom), **PC settings**: does LBPPC's menu open, with a controller and with the
-      keyboard? Its description shown beside the button?
-- [ ] Close the menu with Circle (or Esc): are you back in the game's Settings screen, on the same button, and did
-      the press not also close the Settings screen?
-- [ ] Online: open it from the Settings screen in an online game. Does the game keep running normally underneath?
+### PC Settings in the pause menu
+- [ ] Pause, **PC Settings** (under Quit Game): does LBPPC's menu open, with a controller and with the keyboard? Do
+      the pause menu's other buttons still fit and work (Quit Game, Settings)?
+- [ ] Close the menu with Circle (or Esc): are you back in the pause menu, and did the press not also close it?
+- [ ] Online: open it from the pause menu in an online game. Does the game keep running normally underneath?
 - [ ] Local co-op: open it with the second player's controller. Can that controller move through the menu?
-- [ ] Anything in the game's own Settings screen that stopped working?
+- [ ] The game's own Settings screen: as the game has it (no PC section)?
 
 ### Upscalers (DLSS, FSR 3.1, FSR 4)
 - [ ] Launcher Game page, **Upscaler**: is the list right for your GPU (DLSS only on NVIDIA RTX, FSR 4 only on AMD
@@ -199,6 +201,9 @@ LittleBigPlanet 3 PC and Plain.
 ### Create mode mouse
 - [ ] Controls page: turn on **Mouse in Create mode** (also on the launcher's Controls page). In Create mode, point at
       things, click, use the wheel, point at the Popit menus. What works, what doesn't?
+- [ ] Online co-op in Create (both PCs on this beta): use the mouse to move the cursor and place things, and fly the
+      free camera. Does the other player see the same (where things land, your Popit cursor)? Any "out of step"
+      message or a player dropped? Tell us either way.
 
 ### Recording, F12 report, Discord, save list (all off by default)
 - [ ] Recording page: turn on **Video recording (F9)**, press F9, play a bit, F9 again. Does the video play? Sound?
@@ -234,13 +239,14 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Upscaler: the list fits your GPU; DLSS / FSR 3.1 (/ FSR 4) at Quality look and run right
 - [ ] The new globe logo: sharp on LBPPC.exe, the launcher and the game window
 - [ ] Launcher pages (Game, Controls, Extras, Debug): every switch there matches the in-game menu
-- [ ] Every menu page opened; the new LBPPC look and the three looks
-- [ ] The PC settings button in the game's Settings screen opens the menu
+- [ ] Every menu page opened (tab bar along the top); nothing cut off at your resolution; every row reachable with a
+      controller; the three looks
+- [ ] PC Settings in the pause menu opens the menu
 - [ ] Trophies list and notice; the Trophy key status (with no key, and with your own)
 - [ ] Two controllers: player choice sticks; Players on this PC = 2 adds a second Sackboy
 - [ ] Create mode: paint with the advanced colour selector, change the background, open the Popit on the moon (#104,
       #40, #74): no crash? Do outlines look closed?
-- [ ] Create mode mouse
+- [ ] Create mode mouse, offline and online; the free camera online
 - [ ] Recording (F9), F12 report, Discord status, save list
 - [ ] Co-op at 60 (two PCs, the default), reports from both players
 - [ ] Anything worse than beta 4

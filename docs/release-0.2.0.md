@@ -5,9 +5,9 @@
 <!-- DRAFT for Ethan: check every line against the final 0.2.0 build and the 0.2.0-beta1 test results before
      publishing, fill in the tester names, and delete this comment. -->
 
-LBPPC 0.2.0 is a big one. Two LittleBigPlanet 3 PC ports are now one program: LittleBigPlanet 3 PC has been merged
-into LBPPC. You get its features, a much bigger in-game menu, and every fix from the 0.1.6 betas (0.1.6 was never
-released on its own, so all of it is here).
+LBPPC 0.2.0 is our biggest release yet: a 60 fps mode, a much bigger in-game menu, trophies, video recording, local
+players, the mouse in Create mode, and every fix from the 0.1.6 betas (0.1.6 was never released on its own, so all of
+it is here).
 
 The game now runs at **60 fps by default**, online too (30, as on the PS4, is one choice away: Frame rate **30
 (original)** in the launcher or the in-game menu). DLSS, FSR 3.1 and FSR 4 upscaling are new, and the other new
@@ -25,9 +25,8 @@ extras are off until you turn them on.
 
 ### The in-game menu
 
-Open it with **Insert** on the keyboard, or **L3 + R3** on a controller, or from the game's own pause menu: **Settings**,
-then **PC settings** in the PC section at the bottom (Circle or Esc brings you back to the game's Settings screen).
-New pages:
+Open it with **Insert** on the keyboard, or **L3 + R3** on a controller, or from the game's own pause menu: **PC
+Settings**, under Quit Game (Circle or Esc brings you back to the pause menu). The pages are tabs along the top:
 
 - **Frame rate:** 30 (the original game), 60 (the default), 120, match your display, or no limit. See "Higher frame
   rates" below.
@@ -36,18 +35,18 @@ New pages:
   The Picture rows (bloom) are on this page too.
 - **Controls:** which controller is which player, the keyboard player, controllers that keep working while the game
   is in the background, motion sensitivity, button mapping, and the mouse in Create mode.
-- **Counter:** new items (GPU 3D engine, driver video memory, upscaler, your PC's total RAM), plus the counter's
-  corner, size, opacity and layout. The counter shows while this page is open, so you see each change at once.
+- **Stats:** new items (GPU 3D engine, driver video memory, upscaler, your PC's total RAM), plus the stats'
+  corner, size, opacity and layout. The stats show while this page is open, so you see each change at once.
 - **Game:** your trophy list with pictures (a notice shows in the corner when you earn one), the save list with
   pictures, Discord status, mute in the background, and the menu look.
-- **Capture:** video recording (F9), the free camera and teleport (offline only), and, for bug hunting, the F12 bug
+- **Capture:** video recording (F9), the free camera and teleport (online too), and, for bug hunting, the F12 bug
   report and effect capture (F10).
 - **About:** the version and the credits.
 
 **A new look.** The menu now looks like the launcher (night blue felt, lime stitching, cardboard tags) and is made
 for a controller: up / down moves between settings, left / right changes them, L1 / R1 changes page, Circle closes.
 A strip at the bottom explains the setting under the cursor and says when it applies (at once, after a restart, or
-why it is greyed out). The old looks are still there: Game > Menu look has LBPPC, LittleBigPlanet 3 PC and Plain.
+why it is greyed out). Other looks: Game > Menu look has LBPPC, Blueprint and Plain.
 
 The menu is in English for now.
 
@@ -83,7 +82,7 @@ The menu is in English for now.
 All of these are **off by default**. Turn them on in the in-game menu or in the launcher (its Extras and Controls
 pages). You never need to edit a file.
 
-- **Create mode mouse:** point, click and scroll in Create mode with the mouse.
+- **Create mode mouse:** point, click and scroll in Create mode with the mouse, online too.
 - **Video recording (F9):** F9 starts and stops. Videos go to the `videos` folder in your LBPPC `user` folder.
 - **Effect capture (F10):** saves a capture of what the game drew, for bug reports. It goes to the `captures`
   folder in your `user` folder.
@@ -99,10 +98,10 @@ pages). You never need to edit a file.
   (launcher: Extras > Menus and trophies > **Trophy key**) adds their names, descriptions and grades; the launcher
   says whether the key fits your game. It stays on your PC and is never in logs or reports.
 
-### Coming from LittleBigPlanet 3 PC?
+### Coming from LittleBigPlanet 3 PC 0.1.1 or older?
 
-The launcher can bring over your settings (`lbp3.ini`) and saves from an install of LittleBigPlanet 3 PC: in the
-launcher's save file list, choose **Import from LittleBigPlanet 3 PC...**.
+The launcher can bring over your settings (`lbp3.ini`) and saves from such an install: in the launcher's save file
+list, choose **Import from LittleBigPlanet 3 PC...**.
 
 ## Fixes
 
@@ -214,12 +213,11 @@ These are still open. Reports help:
 
 ## Credits
 
-LBPPC is owned and made together by its team: **Ethan**, **sethlikepie** and **Emre_exe**. LittleBigPlanet 3 PC
-(sethlikepie and Emre_exe's port) is merged in, under its GPL licence; its credits carry over: **sgdc3**,
-**FelipePrado0**, **cuesta4** and **IFreemz** (see the README).
+LBPPC is made and owned together by its team, as equals: **Ethan**, **sethlikepie** and **Emre_exe**.
 
 Thank you to the testers of the 0.1.6 and 0.2.0 betas, and to everyone who sent reports, screenshots and videos:
 <!-- names -->.
 
-LBPPC is also built on the work of the projects listed in the README's credits: bbport, the Bloodborne PC port,
-shadPS4 and shadNet, Awaken's online code, and Refresh.
+LBPPC builds on the work of **sgdc3**, **FelipePrado0**, **cuesta4**, **eltutz** and **IFreemz**, and of the
+projects listed in the README's credits: bbport, the Bloodborne PC port, shadPS4 and shadNet, Awaken's online code,
+and Refresh. Their licences and notices are in the README and LICENSE files.

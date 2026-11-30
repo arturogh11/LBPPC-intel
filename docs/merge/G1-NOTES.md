@@ -1552,3 +1552,59 @@ to out/ (out/LBPPC-Game.exe was 1:20 AM's, before the upscalers and the overlay 
   0.83 GB, out/m13-src 0.36 GB, out/gpu-triage 0.28 GB, out/m-r1-save-tri1 (< 1 MB); also the worktree root's stray
   upscalers.ini (an M-R13 run's) and bug-report-test-data/ (this run's test). out/m-r11-pkgcheck, out/m-r10-pkgcheck
   untouched.
+
+## Menu feedback (M-R17, 2026-11-30)
+
+Ethan's feedback on the in-game menu at 2560x1440, and online mouse / free camera. Branch `merge-lbp3pc-b4`, local
+commits only; no game launched (Ethan was playing), no game picture viewed; menu-preview PNGs (our menu on grey) were.
+
+- **Clipping (why the checks passed):** M-R13's menu-preview never ran the overlay's layout. It hand-drew its own copy
+  (rows `body_px + 18k` high, its own footer) and silently skipped rows that did not fit, and its checks were formula
+  checks of `MenuSkin::LayoutFor`. The game stacked the footer with ImGui item spacing the sheet had not budgeted
+  (`footer = frame + 34k + strip`, about 25k short at the theme's 9 px spacing: the prompt row ran under the page's
+  padding), drew ImGui widgets at the scaled style (frame height + spacing), and scaled an already-scaled style on
+  every resize. DPI is not a separate path: the menu scales with the swapchain's pixel height; mouse positions are
+  pixel-density corrected.
+- **Fix:** `gpu/shim/bbport_menu_sheet.h/.cpp` (ImGui + skin + rows): one layout the overlay and menu-preview both run,
+  every rectangle computed first (tab bar, body, strip, footer with a second line for the frame rate and the note),
+  labels cut with "..." and reported, text wrapped at the body's edge, the sheet 92 % of the window's height, a lime
+  scrollbar, the style rebuilt from unscaled on resize (`ScaleFor` / `ThemeStyle` / `ScaleStyle`).
+- **Top tab bar:** the sidebar is gone (both sheet looks): L1 / R1 (Q / E without a pad) glyph pills at the bar's
+  ends, clickable like the tabs; tabs show icon + name, the open one's name only, or icons only, whichever fits;
+  Quit game and Apply and restart moved to the footer.
+- **Rows that could not be selected:** `MenuSkin::Switch` / `Stepper` were `InvisibleButton`s, which ImGui leaves out of
+  navigation unless `ImGuiButtonFlags_EnableNav`: every switch (the whole Counter page, Fit to display, Bloom, ...)
+  and stepper was unreachable by controller and keyboard. Fixed, steppers own left / right while focused (nav would
+  move away), a label click flips its switch, and the first row's focus is visible at once (`SetNavCursorVisible`:
+  else ImGui spends the first Cross on showing the cursor; found by the walk).
+- **menu-preview** now: 17 window sizes (1280x720 to 5120x1440, 3440x1440, 2560x1080, 1366x768, 1024x768, 800x600,
+  640x480, odd windows), each page with a controller and a keyboard footer (worst case: restart + three notes +
+  online), fails on any item outside its panel; strip lines; then a controller walk on every page at 1920x1080,
+  1280x720 and 800x600 (Down from the first row reaches every row; Cross / left-right / slider / list changes each).
+  0 failures.
+- **Stats:** the Counter page is "Stats" (menu, launcher panel and hints, docs); page key `counter`, ini keys and
+  `menu_tab` numbers unchanged, `stats` also names the page.
+- **About:** `MenuRows::About` (menu-preview lays it out): one project made and owned by its team as equals; upstream
+  credits stay (Built with, README); the licence line said GPL 2.0 but LICENSE is GPL 3.0: fixed. README credits and
+  licence lines, release notes, tester guide and message reworded the same way. Look names: Blueprint, Dark, Craft.
+- **PC Settings in the pause menu:** `quit_menu.py pause_edit` (see CLASH.md M-R17); the Settings screen untouched by
+  default; `LBPPC_GAME_SETTINGS=0` none, `=settings` / `=2` the M-R13 button. Checked offline on the local 1.28 script
+  (90 instructions, branches inside each button, other functions unmoved, 31,235-byte script). Needs a launch.
+- **Mouse / free camera online:** frame_rate_env no longer keeps them off online; `LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1`
+  does (also greys the rows). Found: the free camera is render-only (camera block swapped per present and put back)
+  except **Pause**, which skips this PC's sim steps: ignored online now (runtime + greyed row). **Not purely local:**
+  the Create mouse writes the Popit cursor point (and, holding, poppet speed settings) into game memory before each
+  step on one PC, and teleport moves Sackboy with the game's own TeleportSackthings from the host; online steps in
+  lockstep (probe.c "The game diverged"), so these can put co-op out of step. PLAN row 31 had this as A/B A8. Needs a
+  co-op test before 0.2.0 ships.
+- **Motion blur on Sackboy's idle (investigated, nothing changed):** likely causes, in order: (1) DLSS frame
+  generation interpolating skinned animation: object motion vectors come from object matrices, not per-bone skinning,
+  so a breathing / swaying Sackboy is blended along wrong vectors; (2) the 60 fps mode 23 interpolating bones between
+  30 Hz poses (and FG on top: 4 pictures per sim step); (3) the game's own camera motion blur (camera only; the 60 fps
+  mode spans it over the half step); upscaling is off, so no TAA / DLSS SR. A/B: Frame generation
+  Off; `LBPPC_60FPS_WITH_FG=0` (FG over 30); Frame rate 30 (original); `BB_OBJECT_MOTION=0` (camera-only vectors);
+  `LBPPC_60FPS_BLUR=0`; `LBPPC_60FPS_HOLDMASK=1` (creature animation held on the extra frame); all beta.env lines
+  (runtime_env_compat maps LBPPC_X to the LBP3_X the runtime reads).
+- **Tests:** C++ 29 of the CI list pass (incl. menu-rows-test, game-menu-test, menu-preview, perf-overlay-test);
+  Python all but test_launcher_input "mouse settings" (known). Game exe built (out/gpu, 0 warnings in touched files).
+  Not run: WSL build, fg401 / fsr-driver / shared-graphics-overlay tests, any launch.
