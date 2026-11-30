@@ -53,15 +53,15 @@ inline bool Ultrawide(int output) {
 }
 
 struct Values {
-    std::atomic<int> upscaler{UpscalerFsr3};
-    std::atomic<int> preset{NativeAA};
-    std::atomic<bool> sharpen{true};
-    std::atomic<float> sharpness{0.3f};
     /// lbppc (0.2.0, M-R13): LittleBigPlanet 3's Upscaler choice and quality (lbppc.ini upscaling / upscaling_quality,
     /// LbpUpscaling::Choice / QualityMode in lbppc_upscaling.h; -1 = no line: as before 0.2.0). run.py applies them at
     /// start (scripts/upscaling_env.py); the menu changes them (FSR 3.1 / FSR 4 / DLSS switch live, `upscaler`).
     std::atomic<int> upscaling{-1}, upscaling_quality{-1};
     int startup_upscaling = -1, startup_upscaling_quality = -1;
+    std::atomic<int> upscaler{UpscalerFsr3};
+    std::atomic<int> preset{NativeAA};
+    std::atomic<bool> sharpen{true};
+    std::atomic<float> sharpness{0.3f};
     std::atomic<bool> jitter{true};
     std::atomic<bool> reactive{false};
     std::atomic<bool> object_motion{true};

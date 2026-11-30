@@ -151,11 +151,11 @@ bool Set(Values& v, const std::string& key, const std::string& value) {
                 v.upscaler = u;
             }
         }
-    } else if (key == "frame_gen") {
     } else if (key == "upscaling") { // lbppc (M-R13): lbppc_upscaling.h
         v.upscaling = LbpUpscaling::ParseChoice(value);
     } else if (key == "upscaling_quality") {
         v.upscaling_quality = LbpUpscaling::ParseQuality(value);
+    } else if (key == "frame_gen") {
         for (int g = 0; g < FrameGenCount; ++g) {
             if (value == FrameGenName(g)) {
                 v.frame_gen = g;
@@ -381,6 +381,13 @@ void Load() {
     }
     v.startup_frame_rate_limit = v.frame_rate_limit;
     frame_rate_chosen = false;
+    // lbppc (M-R13): what run.py applied this session (LBPPC_UPSCALING; the file's choice otherwise).
+    if (const char* up = std::getenv("LBPPC_UPSCALING"); up && LbpUpscaling::ParseChoice(up) >= 0) {
+        v.startup_upscaling = LbpUpscaling::ParseChoice(up);
+    } else {
+        v.startup_upscaling = v.upscaling;
+    }
+    v.startup_upscaling_quality = v.upscaling_quality;
     // lbp3 (merge M-R7): run.py's 60-fps start-up rule started this session at 30 (LBPPC_60FPS_SLOW_START=1).
     if (const char* slow = std::getenv("LBPPC_60FPS_SLOW_STARTED"); slow && *slow) {
         v.slow_start_30 = true;
@@ -393,13 +400,6 @@ void Load() {
     if (v.upscaler == UpscalerFsr411 || v.upscaler == UpscalerFsr412) v.fsr41_version = v.upscaler.load();
     v.startup_upscaler = v.upscaler;
     v.startup_object_motion = v.object_motion;
-    // lbppc (M-R13): what run.py applied this session (LBPPC_UPSCALING; the file's choice otherwise).
-    if (const char* up = std::getenv("LBPPC_UPSCALING"); up && LbpUpscaling::ParseChoice(up) >= 0) {
-        v.startup_upscaling = LbpUpscaling::ParseChoice(up);
-    } else {
-        v.startup_upscaling = v.upscaling;
-    }
-    v.startup_upscaling_quality = v.upscaling_quality;
     v.startup_fsr411_backend = v.fsr411_backend;
     v.active_fsr411_backend = v.fsr411_backend.load();
     v.startup_object_motion_cache = v.object_motion_cache;
@@ -725,6 +725,12 @@ void SaveOwn() {
     std::fprintf(file, "mute_unfocused=%d\n", int(v.mute_unfocused.load()));
     std::fprintf(file, "sharp_ui=%d\n", int(v.sharp_ui.load()));
     std::fprintf(file, "dlss_model=%d\n", v.dlss_model.load());
+    if (const int up = v.upscaling; up >= 0 && up < LbpUpscaling::ChoiceCount) { // lbppc (M-R13)
+        std::fprintf(file, "upscaling=%s\n", LbpUpscaling::ChoiceKeys[up]);
+    }
+    if (const int q = v.upscaling_quality; q >= 0 && q < LbpUpscaling::QualityCount) {
+        std::fprintf(file, "upscaling_quality=%s\n", LbpUpscaling::QualityKeys[q]);
+    }
     for (const Readout& readout : Switches) { // lbp3 (merge M-R6)
         std::fprintf(file, "%s=%d\n", readout.key, int((v.*readout.member).load()));
     }
@@ -738,12 +744,6 @@ void SaveOwn() {
         for (int p = 0; p < 4; ++p) {
             std::fprintf(file, "player%d_pad=%s\n", p + 1, v.player_pad[p].c_str());
         }
-    if (const int up = v.upscaling; up >= 0 && up < LbpUpscaling::ChoiceCount) { // lbppc (M-R13)
-        std::fprintf(file, "upscaling=%s\n", LbpUpscaling::ChoiceKeys[up]);
-    }
-    if (const int q = v.upscaling_quality; q >= 0 && q < LbpUpscaling::QualityCount) {
-        std::fprintf(file, "upscaling_quality=%s\n", LbpUpscaling::QualityKeys[q]);
-    }
     }
     for (const KeyHook& hook : KeyHooks()) { // lbp3 (merge M-R7)
         hook.save(file);
