@@ -40,6 +40,12 @@ TEST_SWITCHES = ('LBPPC_GPU_CLOCK_MHZ', 'LBPPC_MOTION_SENSORS', 'LBPPC_PIPELINE_
                  'LBPPC_PRESENT_PACE', 'LBPPC_FLIP_NOW', 'LBPPC_SIGNIN_FAIL_OFFLINE', 'LBPPC_60FPS_ONLINE')
 
 
+def secret_switch(name):
+    """A beta.env name whose value the log never shows (LBPPC_TROPHY_KEY, a password or token)."""
+    upper = name.upper()
+    return upper.endswith('_KEY') or any(word in upper for word in ('PASSWORD', 'TOKEN', 'SECRET'))
+
+
 def load_test_switches():
     """beta.env's switches into this process's environment (the setup scripts and the game inherit it); the log line."""
     import re
@@ -57,14 +63,20 @@ def load_test_switches():
         if name.lower().startswith(('set ', 'export ')):
             name = name.split(None, 1)[1].strip()
         if not equals or not re.fullmatch(r'(LBPPC|BB)_[A-Z0-9_]+', name):
-            ignored.append(line[:40])
+            if equals and secret_switch(name):
+                ignored.append(f'{name}=(hidden)')
+            elif re.search(r'[0-9A-Fa-f]{16}', re.sub(r'[\s,:]|0[xX]', '', line)):
+                ignored.append('(a line like a key, hidden)')
+            else:
+                ignored.append(line[:40])
             continue
         if value:
             os.environ[name] = value
         else:
             os.environ.pop(name, None)
         taken.append(name)
-    shown = [f'{name}={os.environ[name]}' for name in dict.fromkeys(TEST_SWITCHES + tuple(taken)) if name in os.environ]
+    shown = [f'{name}={"(hidden)" if secret_switch(name) else os.environ[name]}'
+             for name in dict.fromkeys(TEST_SWITCHES + tuple(taken)) if name in os.environ]
     text = 'Test switches: ' + (', '.join(shown) if shown else 'none (defaults)')
     if taken:
         text += f' (beta.env: {len(taken)} line{"s" if len(taken) != 1 else ""})'
@@ -494,8 +506,8 @@ def main(argv):
     except OSError as error:
         print(f'Save backup failed, starting anyway: {error}', flush=True)
     # Players post their logs: every line loses the player's own details (IP addresses, names, the Windows user)
-    # before it is written or shown (scripts/log_privacy.py).
-    scrub = log_privacy.from_environment(env)
+    # before it is written or shown (scripts/log_privacy.py); the trophy key too.
+    scrub = log_privacy.from_environment(env, keys_file=DATA / 'keys.json')
     with (OUT / 'last_run.log').open('wb') as log:
         summary = scrub(system_summary() + files_line + '\n' + switches_line + '\n' +
                         (frame_rate_line + '\n' if frame_rate_line else ''))

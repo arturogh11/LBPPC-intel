@@ -69,7 +69,8 @@ pages). You never need to edit a file.
   if you ask for one. Nothing is sent anywhere.
 - **Discord status from the game:** the game itself tells Discord where you are.
 - **Save list with pictures:** the game's save chooser shows your saves with pictures.
-- **Trophies** are on: you earn them in the game and see them on the Trophies page.
+- **Trophies** are on: you earn them in the game and see them on the Trophies page. Your own PS4 trophy key
+  (Extras > Trophy key) adds their names, descriptions and grades; it stays on your PC.
 
 ### Coming from LittleBigPlanet 3 PC?
 

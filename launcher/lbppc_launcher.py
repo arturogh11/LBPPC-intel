@@ -49,6 +49,7 @@ import save_files  # noqa: E402
 import save_backup  # noqa: E402
 import lbp3_import  # noqa: E402
 import log_privacy  # noqa: E402
+import trophies  # noqa: E402
 import discord_presence  # noqa: E402
 import updater  # noqa: E402
 import ui_scale  # noqa: E402
@@ -74,6 +75,8 @@ if not INI.exists() and (ROOT / 'bbport.ini').is_file():  # its name before 0.1.
     except OSError:
         pass
 INPUT_INI = DATA / 'input.ini'  # the game's controls (runtime_input_config.c), the Controls page's
+# The player's own PS4 trophy key, in shadPS4's keys.json (run.py passes it to scripts/trophies.py). Never in a report.
+KEYS_FILE = DATA / 'keys.json'
 LOG = DATA / 'out' / 'last_run.log'
 
 # The game renders at these sizes natively (LBPPC_RENDER_RES: its render targets are made that large).
@@ -453,7 +456,8 @@ def report_scrubber(settings, friends=None):
     me = [settings.get('online_name', '')]
     return log_privacy.Scrubber(me=[m for m in me if m], names=known_players(friends),
                                 secrets=[settings.get('password', ''),
-                                         (settings.get('lbppc_signin') or {}).get('refresh_token', '')])
+                                         (settings.get('lbppc_signin') or {}).get('refresh_token', '')],
+                                keys=log_privacy.trophy_keys({**os.environ, **beta_env()}, KEYS_FILE))
 
 
 def scrub_old_logs(settings, friends=None):
@@ -484,6 +488,8 @@ def make_report(friends=None):
     logs = sorted((DATA / 'out' / 'logs').glob('run-*.log'))[-3:]
     files = [(log, f'logs/{log.name}') for log in logs] + [(LOG, 'last_run.log'), (INI, 'lbppc.ini'),
                                                            (INPUT_INI, 'input.ini'), (DATA / 'beta.env', 'beta.env')]
+    # Never keys.json (the player's trophy key); a key named in beta.env or a log is replaced by the scrubber.
+    files = [(source, name) for source, name in files if source.name.lower() != KEYS_FILE.name]
     settings = {k: v for k, v in settings.items() if k not in ('password', 'lbppc_signin')}
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
         for source, name in files:
@@ -1912,7 +1918,7 @@ class Launcher(tk.Tk):
         if FROZEN or os.environ.get('LBPPC_UPDATE_CHECK') == '1':
             threading.Thread(target=self.check_for_update, daemon=True).start()
             self.after(1500, self.offer_update)
-        self.scrub = log_privacy.Scrubber()
+        self.scrub = log_privacy.Scrubber(keys=log_privacy.trophy_keys(keys_file=KEYS_FILE))
         self.log_cleaner = None
         if not self.settings.get('logs_scrubbed') and not log_privacy.raw_logs():
             # Logs from before 0.1.1 were written with names and IP addresses in them: cleaned once, in the background.
@@ -2812,7 +2818,7 @@ class Launcher(tk.Tk):
         env['LBPPC_VERSION'] = VERSION
         # Other players' names the launcher knows, left out of the log (scripts/log_privacy.py, run.py).
         env['LBPPC_LOG_NAMES'] = ','.join(known_players(self.friends.friends))
-        self.scrub = log_privacy.from_environment(env)
+        self.scrub = log_privacy.from_environment({**env, **beta_env()}, keys_file=KEYS_FILE)
         flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
         self.clear_log()
         # The bridge's name before 0.1.1 (bbport_dlss.dll) is still loaded.
@@ -3209,12 +3215,25 @@ class IniSwitches:
         self.scene.itemconfigure(self.status, text=text, fill=GOOD)
 
 
+def trophy_key_state(game, keys_file=None, console_dir=None):
+    """What keys.json's trophy key does for `game`: 'none' (no key: trophies unlock without names), 'fits' (it opens
+    the game's trophy file: names, grades), 'wrong' (it doesn't) or 'unknown' (no game or trophy file to check yet).
+    The trophy file is the one run.py unpacks (the console's copy in trophy/ first)."""
+    key, _problem = trophies.normalize_key(trophies.read_keys_file(keys_file or KEYS_FILE))
+    if not key:
+        return 'none'
+    if not game:
+        return 'unknown'
+    return trophies.check_key(bytes.fromhex(key), game, console_dir or DATA / 'trophy')
+
+
 class ExtrasPage:
     """The Extras page (merge M-R11): the counter, recording and reports, and the game's extras (trophies, the save
     list with pictures, the menu's look). Names as the in-game menu's (launcher_options.py)."""
 
     ROW = 34
     COLUMNS = 3  # the counter's items: three columns
+    KEY_H = 62   # the trophy key row and its hint, under the switches
 
     def __init__(self, launcher, x, y, w, h):
         self.launcher, self.scene = launcher, launcher.scene
@@ -3263,7 +3282,7 @@ class ExtrasPage:
 
         # Menus and trophies: switches on the left (the save list with its hint), the menu look on the right
         gy = ry + record_h + 12
-        game_h = 44 + len(LO.GAME_EXTRAS) * self.ROW + 18 * len(LO.GAME_EXTRAS_HINTS) + 10
+        game_h = 44 + len(LO.GAME_EXTRAS) * self.ROW + 18 * len(LO.GAME_EXTRAS_HINTS) + 10 + self.KEY_H
         scene.image('panel:extras', theme.panel(w, game_h, t('Menus and trophies')), x, gy)
         cy = gy + 44
         for key, title, on in LO.GAME_EXTRAS:
@@ -3273,6 +3292,7 @@ class ExtrasPage:
                 launcher.text(x + 52, cy - 12, launcher.fit(t(LO.GAME_EXTRAS_HINTS[key]), half - 32), HINT_FONT,
                               MUTED, 'nw')
                 cy += 18
+        self.trophy_key_row(x, cy + 4, w)
         launcher.label('label:menu_style', right, gy + 42, t('In-game menu look'))
         looks = [t(name) for name in LO.MENU_LOOKS]
         try:
@@ -3299,6 +3319,72 @@ class ExtrasPage:
         self.show_more(False)
         self.refresh()
 
+    def trophy_key_row(self, x, y, w):
+        """The player's own PS4 trophy key (shadPS4's keys.json beside lbppc.ini, which run.py reads): one masked field
+        with Show, Save and what the key does for this game (names on, none, or not this game's key)."""
+        launcher, scene = self.launcher, self.scene
+        title = theme.text_image(t('Trophy key'), 13, TEXT, 'Medium')
+        scene.image('label:trophy_key', title, x + 20, y + 5)
+        field_x, field_w = x + 20 + title.width + 14, 270
+        self.trophy_key = tk.StringVar(value=trophies.read_keys_file(KEYS_FILE))
+        self.trophy_key_entry = field(launcher, self.trophy_key, hidden=True)
+        self.trophy_key_entry.bind('<Return>', lambda _e: self.save_trophy_key())
+        scene.widget(self.trophy_key_entry, field_x, y, field_w, 28)
+        self.trophy_key_shown = False
+        self.trophy_key_link = launcher.text(field_x + field_w + 12, y + 14, t('Show'), ('Segoe UI Semibold', 10),
+                                             theme.hex_colour((200, 225, 150)), 'w')
+        scene.tag_bind(self.trophy_key_link, '<Button-1>', lambda _e: self.toggle_trophy_key_shown())
+        scene.tag_bind(self.trophy_key_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
+        scene.tag_bind(self.trophy_key_link, '<Leave>', lambda _e: scene.configure(cursor=''))
+        self.trophy_key_save = Tab(scene, t('Save'), self.save_trophy_key, field_x + field_w + 62, y + 14, size=12,
+                                   pad=(10, 6), tilt=-2)
+        status_x = self.trophy_key_save.right + 16
+        self.trophy_key_status = launcher.text(status_x, y + 14, '', HINT_FONT, MUTED, 'w',
+                                               width=x + w - 22 - status_x)
+        launcher.text(x + 22, y + 38, launcher.fit(t("Your own PS4's trophy key, as shadPS4 uses (32 hex digits): it "
+                                                     "gives trophies their names. LBPPC never ships it or asks for it "
+                                                     "online."), w - 44), HINT_FONT, MUTED, 'nw')
+        self.show_trophy_key_state()
+
+    def toggle_trophy_key_shown(self):
+        self.trophy_key_shown = not self.trophy_key_shown
+        self.trophy_key_entry.configure(show='' if self.trophy_key_shown else '*')
+        self.scene.itemconfigure(self.trophy_key_link, text=t('Hide') if self.trophy_key_shown else t('Show'))
+
+    def show_trophy_key_state(self, saved=False):
+        """The status for the key in keys.json, checked against the game's trophy file (trophies.check_key)."""
+        state = trophy_key_state(self.launcher.settings.get('game'))
+        text, colour = {
+            'fits': (t('Trophy names: on'), GOOD),
+            'none': (t('No key: trophies still unlock, without names'), MUTED),
+            'wrong': (t("This key doesn't open your game's trophy file"), ERROR),
+            'unknown': (t('Key saved. It is checked once your game is set up.'), MUTED),
+        }[state]
+        if saved and state == 'fits' and self.launcher.process:
+            text = t('Trophy names: on from the next time you press Play.')
+        self.scene.itemconfigure(self.trophy_key_status, text=text, fill=colour)
+
+    def save_trophy_key(self):
+        key, problem = trophies.normalize_key(self.trophy_key.get())
+        if problem == 'not-hex':
+            self.scene.itemconfigure(self.trophy_key_status, fill=ERROR,
+                                     text=t('Only 0-9 and A-F (spaces and 0x are fine).'))
+            return
+        if problem == 'length':
+            digits = len(re.sub(r'[^0-9A-Fa-f]', '', re.sub(r'0[xX]', '', self.trophy_key.get())))
+            self.scene.itemconfigure(self.trophy_key_status, fill=ERROR,
+                                     text=t('A trophy key is 32 hex digits; this has {count}.', count=digits))
+            return
+        try:
+            trophies.write_keys_file(KEYS_FILE, key or '')
+        except OSError as error:
+            self.scene.itemconfigure(self.trophy_key_status, fill=ERROR,
+                                     text=t('keys.json could not be saved: {error}', error=error))
+            return
+        self.trophy_key.set(key or '')
+        self.launcher.focus_set()
+        self.show_trophy_key_state(saved=True)
+
     def refresh(self):
         """'Frame generation's frames too' only does something with recording on and frame generation on."""
         reason = None
@@ -3318,6 +3404,7 @@ class ExtrasPage:
             delta = extra if more else -extra
             self.scene.move('extras:below', 0, delta)
             self.scene.move(self.counter_hint, 0, delta)
+            self.trophy_key_save.cy += delta  # a Tab redraws itself at its own centre
         height = self.counter_h + (extra if more else 0)
         self.scene.image('panel:counter', theme.panel(self.w, height, t('Performance counter')), self.x, self.y)
         self.scene.itemconfigure(self.more_link, text=t('Fewer items') if more else
@@ -3335,6 +3422,7 @@ class ExtrasPage:
         if shown:
             self.show_more(self.more_shown)
             self.refresh()
+            self.show_trophy_key_state()  # the game folder may have changed since
 
 
 def tk_key_name(event):

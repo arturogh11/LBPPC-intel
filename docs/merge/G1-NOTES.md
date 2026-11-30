@@ -1219,3 +1219,22 @@ frame-rate save bug above is not his, but his section showed it. For Ethan: labe
   windowed exe's missing stdout and was closed; not a player path.)
 - Deleted: dist/LBPPC-0.1.7-beta1-windows.zip (+ .sha256), out/LBPPC-0.1.7-beta1-linux-x86_64.AppImage.
   out/m-r10-pkgcheck untouched.
+
+## Trophy key (2026-11-30)
+
+- Launcher Extras > Menus and trophies: a "Trophy key" row (masked field, Show/Hide, Save, status) and a one-line
+  hint. Save writes shadPS4's keys.json beside lbppc.ini (TrophyKeySet.ReleaseTrophyKey, upper-case hex, 4-space
+  indent, other contents kept; empty field = key removed), the file run.py already passes to scripts/trophies.py, so
+  the names come on the next Play (trophies.py runs at every start).
+- Pasted forms accepted (trophies.normalize_key): spaces, commas, colons, 0x per byte or whole, either case, quotes or
+  braces; 32 hex digits or a "this has N" message. keys.json written by hand in those forms works too.
+- Status: trophies.check_key decrypts the first two AES blocks of TROP.ESFM (the console copy in trophy/<id>/ first,
+  as run.py) and wants 32 printable bytes starting '<': "Trophy names: on" / "No key: trophies still unlock, without
+  names" / "This key doesn't open your game's trophy file" / "Key saved. It is checked once your game is set up."
+  Rechecked when the Extras page opens.
+- Privacy: keys.json is never in Make a report (filtered by name; the in-game F12 zip never read it); log_privacy
+  replaces the key (env, beta.env or keys.json value, any case) and any TROPHY_KEY=/ReleaseTrophyKey value with
+  <trophy key>, also with LBPPC_RAW_LOGS=1; run.py's "Test switches" line shows LBPPC_TROPHY_KEY=(hidden) and hides
+  ignored beta.env lines that look like a key (before: the value was printed, then only caught if scrubbed).
+- Tests: tests/test_trophy_key.py (synthetic TRP and key; in CI), tests/test_bug_report.cpp (keys.json beside
+  lbppc.ini stays out). 11 new launcher texts, English only for now.

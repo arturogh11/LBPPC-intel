@@ -596,5 +596,16 @@
  "A list to pick from when the game asks which save to use.",
  "LittleBigPlanet 3 PC (sidebar)",
  "Mute when the game is in the background",
- "Playing + where I am (pod, level, Create)"
+ "Playing + where I am (pod, level, Create)",
+ "Trophy key",
+ "Save",
+ "Trophy names: on from the next time you press Play.",
+ "Your own PS4's trophy key, as shadPS4 uses (32 hex digits): it gives trophies their names. LBPPC never ships it or asks for it online.",
+ "Trophy names: on",
+ "No key: trophies still unlock, without names",
+ "This key doesn't open your game's trophy file",
+ "Key saved. It is checked once your game is set up.",
+ "Only 0-9 and A-F (spaces and 0x are fine).",
+ "A trophy key is 32 hex digits; this has {count}.",
+ "keys.json could not be saved: {error}"
 ]

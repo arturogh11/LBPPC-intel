@@ -77,6 +77,8 @@ int main() {
     std::ofstream(ini) << "show_fps=1\nonline_password=hunter2\nrefresh_token = abc123\nkey_map=cross=k\n"
                           "trophy_key=00112233445566778899aabbccddeeff\nbug_report=1\n";
     std::ofstream(data / "launcher.json") << "{\"password\": \"hunter2\", \"lbppc_signin\": {\"refresh_token\": \"x\"}}";
+    // The player's trophy key beside lbppc.ini (shadPS4's keys.json; a synthetic key): never in the report.
+    std::ofstream(data / "keys.json") << "{\"TrophyKeySet\": {\"ReleaseTrophyKey\": \"FEDCBA98765432100123456789ABCDEF\"}}";
     SetEnv("BB_CONFIG", ini.string().c_str());
     BbSettings::Load();
     assert(BbSettings::Get().bug_report && !BbSettings::Get().report_picture);
@@ -113,6 +115,7 @@ int main() {
     mz_zip_archive zip{};
     assert(mz_zip_reader_init_mem(&zip, bytes.data(), bytes.size(), 0));
     assert(mz_zip_reader_get_num_files(&zip) == 3); // report.txt, lbppc.ini, inputs.csv: no picture.png
+    assert(mz_zip_reader_locate_file(&zip, "keys.json", nullptr, 0) < 0);
     const std::string report = Entry(zip, "report.txt"), settings = Entry(zip, "lbppc.ini"),
                       inputs = Entry(zip, "inputs.csv");
     assert(report.find("trigger: test") != std::string::npos && report.find("place: Pod") != std::string::npos);
@@ -129,7 +132,8 @@ int main() {
     // above on the extracted text; the raw bytes are checked too for stored entries).
     for (const std::string* text : {&report, &settings, &inputs, &bytes}) {
         assert(text->find("hunter2") == std::string::npos && text->find("abc123") == std::string::npos &&
-               text->find("00112233445566778899aabbccddeeff") == std::string::npos);
+               text->find("00112233445566778899aabbccddeeff") == std::string::npos &&
+               text->find("FEDCBA98765432100123456789ABCDEF") == std::string::npos);
     }
     assert(BbBugReport::LastResult().find("nothing was sent") != std::string::npos);
     fs::remove_all(data, ec);

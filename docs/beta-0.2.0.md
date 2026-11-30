@@ -41,7 +41,9 @@ opening the saves folder are in the Save file list; the log file opens from the 
   counter's main items and mute in the background, with a description of each line. The same settings as the
   launcher and the Insert menu (a change in one shows in the others).
 - **Create mode mouse** (off): point, click and scroll in Create mode with the mouse.
-- **Trophies** (on): earned in the game, shown in the corner and listed on the Trophies page.
+- **Trophies** (on): earned in the game, shown in the corner and listed on the Trophies page. For names,
+  descriptions and grades, paste your own PS4 trophy key under Extras > Menus and trophies > Trophy key (a shadPS4
+  `keys.json` beside `lbppc.ini` works too). It stays on your PC and is never in logs or reports.
 - **Video recording** (off): F9 starts and stops; the video goes to the `videos` folder in your user folder.
 - **F12 bug report** (off): saves one zip with what the game was doing (no logs, no passwords; a picture only if you
   ask for it). Nothing is sent anywhere.
