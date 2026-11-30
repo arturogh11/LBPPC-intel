@@ -1074,6 +1074,18 @@ static void render_res_install(void) {
     }
     /* 5120 wide stops the game (a corrupted shader or a fault while loading, every time); 4480 works. */
     if (w>4480) { fprintf(stderr,"LBPPC_RENDER_RES: %ux%u is wider than 4480, which LBP3 does not survive yet\n",w,h); return; }
+    /* lbppc (0.2.0, M-R13): LBPPC_OUTPUT_RES=WxH, larger than the render size, same aspect: the display buffers (and
+       the UI the game draws into them) at that size, the scene at LBPPC_RENDER_RES; a temporal upscaler fills them
+       (LittleBigPlanet 3 PC's "Output Resolution" template, their F108 super resolution). */
+    unsigned ow=w, oh=h;
+    if (getenv("LBPPC_OUTPUT_RES") && *getenv("LBPPC_OUTPUT_RES")) {
+        unsigned x=0, y=0;
+        if (sscanf(getenv("LBPPC_OUTPUT_RES"),"%ux%u",&x,&y)!=2 || x<w || y<h || x>4480 || y>4320 ||
+            fabs((double)x/y-(double)w/h)>0.01*(double)w/h)
+            fprintf(stderr,"LBPPC_OUTPUT_RES: '%s' is not a size above %ux%u with its aspect: the display stays at the render size\n",
+                    getenv("LBPPC_OUTPUT_RES"),w,h);
+        else { ow=x; oh=y; }
+    }
     static const struct { uint32_t w_at, h_at; uint16_t w, h; } targets[]={
     {0x424bf6,0x424bfb,1920,1080}, {0x424c46,0x424c4b,1920,1080}, {0x4270ad,0x4270b2,1920,1080},
     {0x42711a,0x42711f,1920,1080}, {0x427a14,0x427a19,1920,1080}, {0x427a3f,0x427a44,1920,1080},
@@ -1213,7 +1225,38 @@ static void render_res_install(void) {
     region=(uint32_t)grown;
     memcpy(image+0x15180,&region,4);
     const uint32_t pitch=w*4;
-    memcpy(image+0x5bf85,&w,4); memcpy(image+0x5bf93,&h,4); memcpy(image+0x5bfa0,&pitch,4);
+    if (ow!=w || oh!=h) {
+        /* Display buffers above the render size (M-R13). The scene's pixel size (refraction: prize bubbles, glass) and
+           ScriptRenderToTexture (the cardboard TVs' viewport) read the display size globals (0x1202b38/3c): their
+           rip-relative reads now point at the render width/height immediates of 0x427a13/0x427a18 (patched to the
+           render size above), as their template's "fixed" lines do. Checked against the original displacements. */
+        static const struct { uint32_t at, original, value; } reads[]={
+            {0x42e829,0xdd430b,0xffff91e7}, {0x42e840,0xdd42f8,0xffff91d5}, {0x430ce3,0xdd1e51,0xffff6d2d},
+            {0x430cfe,0xdd1e3a,0xffff6d17}, {0x46d2ae,0xd95886,0xfffba762}, {0x46d2ba,0xd9587e,0xfffba75b}};
+        int ok=1;
+        for (size_t i=0;i<sizeof(reads)/sizeof(*reads);++i) {
+            uint32_t v; memcpy(&v,image+reads[i].at,4);
+            if (v!=reads[i].original) ok=0;
+        }
+        uint32_t heap; memcpy(&heap,image+0x5bf56,4);
+        if (!ok || heap!=0x6a200000) {
+            fprintf(stderr,"LBPPC_OUTPUT_RES: unexpected game code, the display stays at the render size\n");
+            ow=w; oh=h;
+        } else {
+            for (size_t i=0;i<sizeof(reads)/sizeof(*reads);++i) memcpy(image+reads[i].at,&reads[i].value,4);
+            /* The GPU heap grows for the larger display buffers as their run.py does ("heap:320": 320 MiB per extra
+               1920x1080 of pixels above the larger of 1080p and the render size). */
+            const double out_area=(double)ow*oh/(1920.0*1080.0), base=area>1.0 ? area : 1.0;
+            const char *render_extra=getenv("LBPPC_RENDER_RES_EXTRA"); /* grows the heap itself (checks the original) */
+            if (out_area>base && !(render_extra && render_extra[0]=='1')) {
+                const uint64_t grown_heap=0x6a200000ull+(uint64_t)((out_area-base)*320.0)*0x100000ull;
+                if (grown_heap<=0xffffffffull) { heap=(uint32_t)grown_heap; memcpy(image+0x5bf56,&heap,4); }
+            }
+            printf("Runtime: display buffers at %ux%u, scene at %ux%u (upscaled)\n",ow,oh,w,h);
+        }
+    }
+    const uint32_t display_pitch=ow*4;
+    memcpy(image+0x5bf85,&ow,4); memcpy(image+0x5bf93,&oh,4); memcpy(image+0x5bfa0,&display_pitch,4);
     for (size_t i=0;i<sizeof(texture16)/sizeof(*texture16);++i) {
         const uint16_t v=(uint16_t)(texture16[i].value==1920 ? w : h);
         memcpy(image+texture16[i].at,&v,2);
@@ -3416,7 +3459,10 @@ int main(int argc, char **argv) {
         /* lbppc: a window opens at LBPPC_RENDER_RES (its aspect: ultrawide is not letterboxed into 16:9); the
            GPU layer fits it to the screen. */
         unsigned render_w=0, render_h=0;
-        if (getenv("LBPPC_RENDER_RES") && sscanf(getenv("LBPPC_RENDER_RES"),"%ux%u",&render_w,&render_h)==2 &&
+        /* M-R13: with LBPPC_OUTPUT_RES (display buffers above the render size) the window opens at that size. */
+        const char *window_size=getenv("LBPPC_OUTPUT_RES") && *getenv("LBPPC_OUTPUT_RES") ? getenv("LBPPC_OUTPUT_RES")
+                                                                                          : getenv("LBPPC_RENDER_RES");
+        if (window_size && sscanf(window_size,"%ux%u",&render_w,&render_h)==2 &&
             render_w>=640 && render_h>=360 && render_w<=4480 && render_h<=4320) {
             gpu.width=render_w; gpu.height=render_h;
         }

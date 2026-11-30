@@ -40,6 +40,18 @@ inline bool Lbp3() {
     return Current() == Game::Lbp3;
 }
 
+/// lbppc (0.2.0, M-R13): the LBP3 profile's scene targets, trigger and jitter for the temporal upscalers alone
+/// (LBPPC_UPSCALE_PROFILE=lbp3, run.py sets it with a temporal upscaler; docs/merge/G1-NOTES.md "Temporal upscalers").
+/// The camera stays LBPPC's (lbp_camera.h, frame generation's), and LittleBigPlanet 3 PC's object motion stays off
+/// (Lbp3() false): only their profile (LBP3_UPSCALER_PROFILE=lbp3) turns those on.
+inline bool UpscaleProfile() {
+    static const bool on = [] {
+        const char* env = std::getenv("LBPPC_UPSCALE_PROFILE");
+        return Lbp3() || (env && std::strcmp(env, "lbp3") == 0);
+    }();
+    return on;
+}
+
 namespace Lbp3Hashes {
 constexpr u64 MainVs = 0x8af210a5e06f1b3eull;
 constexpr u64 PrepassVs = 0xed24e10192a32704ull;
@@ -55,7 +67,7 @@ inline u64 TriggerPs() {
             return u64(std::strtoull(env, nullptr, 16));
         }
         // B3-LINES SRC: the composite's program key is salted with the render size.
-        return Lbp3() ? Shader::RenderScale::ProgramKey(Lbp3Hashes::PostCompositePs) : u64(0);
+        return UpscaleProfile() ? Shader::RenderScale::ProgramKey(Lbp3Hashes::PostCompositePs) : u64(0);
     }();
     return hash;
 }
@@ -64,7 +76,7 @@ inline u64 TriggerPs() {
 /// with the same camera and its own depth (jittered too), 0 = none.
 /// LBP3_CAMERA_VS=<hex>[,<hex>...] adds main-scene vertex shaders.
 inline int CameraRole(u64 vs_hash) {
-    if (!Lbp3()) return 0;
+    if (!UpscaleProfile()) return 0;
     if (vs_hash == Lbp3Hashes::MainVs) return 1;
     if (vs_hash == Lbp3Hashes::PrepassVs) return 2;
     static const char* extra = std::getenv("LBP3_CAMERA_VS");
@@ -84,7 +96,7 @@ inline int CameraRole(u64 vs_hash) {
 /// depth reprojection with 8af210a5's camera is wrong there), 95fc9845 (depth only), 4766a35e.
 /// LBP3_OBJ_MV_VS=<hex>[,<hex>...] adds shaders.
 inline bool ObjectMotionVs(u64 vs_hash) {
-    if (!Lbp3()) return false;
+    if (!UpscaleProfile()) return false; // lbppc: also names the world-space shaders the small-draw jitter takes
     switch (vs_hash) {
     case Lbp3Hashes::MainVs:
     case 0x9d4e1cf1010b7667ull:

@@ -561,7 +561,8 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
     }
     // lbp3: game profiles (scene_profile.h): the camera vertex shaders name the scene targets.
     profile_camera_draw = false;
-    if (camera_motion->Enabled() && camera_motion->ViewProjectionMode() && db_desc.first) {
+    // lbppc (M-R13): also with LBPPC's camera (LbpCamera) when a temporal upscaler names the scene targets by them.
+    if (camera_motion->Enabled() && camera_motion->ProfileTargets() && db_desc.first) {
         const int role =
             SceneProfile::CameraRole(pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash);
         profile_camera_draw = camera_motion->OnSceneDraw(role, cb_descs[0].first, db_desc.first);
@@ -1486,7 +1487,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
 bool Rasterizer::SmallSceneDrawJittered(const AmdGpu::Regs& regs, u64 vs_hash) const {
     static const bool on = [] {
         const char* env = std::getenv("LBP3_SMALLJITTER");
-        const bool v = SceneProfile::Lbp3() && !(env && env[0] == '0');
+        const bool v = SceneProfile::UpscaleProfile() && !(env && env[0] == '0');
         std::printf("LBP3 F64 SMALLJITTER: %s (LBP3_SMALLJITTER)\n", v ? "on" : "off");
         return v;
     }();

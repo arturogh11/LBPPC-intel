@@ -70,6 +70,14 @@ public:
     [[nodiscard]] bool ViewProjectionMode() const noexcept {
         return vp_mode;
     }
+    /// lbppc (M-R13): the profile's camera vertex shaders name the scene colour and depth (OnSceneDraw), in
+    /// vp_mode and also with LBPPC's camera (SetCamera) for the temporal upscalers (SceneProfile::UpscaleProfile).
+    [[nodiscard]] bool ProfileTargets() const noexcept {
+        return profile_targets;
+    }
+    /// lbppc (M-R13): LBPPC's camera (SetCamera) moved by `move` world units and turned by `turn` degrees since the
+    /// previous frame; false without two cameras (or in vp_mode).
+    bool FrameStep(float& move, float& turn) const noexcept;
     /// A draw with a camera vertex shader (`role` 1 main scene, 2 same camera, own depth) into
     /// `color`/`depth`: remembers the frame's scene depth. True when its constants may hold
     /// the camera (OnViewProjection).
@@ -81,7 +89,7 @@ public:
     void LogViewProjection(const float* data, u64 vs_hash);
     /// A depth target the scene geometry is drawn with (jittered draws).
     [[nodiscard]] bool SceneDepth(VideoCore::ImageId depth) const noexcept {
-        return depth && (depth == depth_id || (vp_mode && depth == aux_depth_id));
+        return depth && (depth == depth_id || (profile_targets && depth == aux_depth_id));
     }
     /// vp_mode: this frame's camera equals the previous frame's (static view).
     [[nodiscard]] bool CameraStatic() const noexcept {
@@ -181,6 +189,7 @@ private:
         bool valid = false;
     };
     bool vp_mode = false;
+    bool profile_targets = false; ///< lbppc (M-R13): vp_mode or SceneProfile::UpscaleProfile()
     ViewProjection vp_current, vp_previous;
     VideoCore::ImageId aux_depth_id{};
     VideoCore::ImageId color_id{};

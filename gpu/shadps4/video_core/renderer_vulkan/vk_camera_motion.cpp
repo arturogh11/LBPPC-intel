@@ -127,8 +127,12 @@ CameraMotion::CameraMotion(const Instance& instance_, Scheduler& scheduler_,
     // lbppc (merge G1): their camera from the scene profile's world-to-clip matrix only when our
     // LbpCamera is off (LBPPC_LBP_CAMERA=0; run.py turns ours on). A7 decides the default.
     vp_mode = SceneProfile::Current() != SceneProfile::Game::None && !LbpCamera::Enabled();
-    std::printf("Camera motion: %s\n", vp_mode ? "scene profile camera (LittleBigPlanet 3 PC's)"
-                                                : "LbpCamera or scene constants (LBPPC's)");
+    // lbppc (M-R13): with a temporal upscaler (LBPPC_UPSCALE_PROFILE=lbp3) the profile's shaders name the scene
+    // colour and depth (the draws the jitter applies to) while the camera stays LbpCamera's.
+    profile_targets = vp_mode || SceneProfile::UpscaleProfile();
+    std::printf("Camera motion: %s%s\n", vp_mode ? "scene profile camera (LittleBigPlanet 3 PC's)"
+                                                  : "LbpCamera or scene constants (LBPPC's)",
+                profile_targets && !vp_mode ? ", scene targets by the LBP3 profile (temporal upscaler)" : "");
     const auto device = instance.GetDevice();
     if (for_upscaler && vp_mode) {
         const std::array<vk::DescriptorSetLayoutBinding, 3> vp_bindings = {{
@@ -686,13 +690,13 @@ bool CameraMotion::OnSceneDraw(int role, VideoCore::ImageId color, VideoCore::Im
                     on ? "on" : "off");
         return on;
     }();
-    if (vp_mode && role == 1 && depth && !color && depth_only_scene && depth == last_depth_id) {
+    if (profile_targets && role == 1 && depth && !color && depth_only_scene && depth == last_depth_id) {
         if (!depth_id) {
             depth_id = depth;
         }
         return false;
     }
-    if (!vp_mode || role == 0 || !depth || !color) {
+    if (!profile_targets || role == 0 || !depth || !color) {
         return false;
     }
     const auto& depth_image = texture_cache.GetImage(depth);
@@ -715,7 +719,20 @@ bool CameraMotion::OnSceneDraw(int role, VideoCore::ImageId color, VideoCore::Im
     } else if (!aux_depth_id && depth != depth_id) {
         aux_depth_id = depth;
     }
-    return !frame_has_camera;
+    // Only their camera is read from these draws' constants (LbpCamera's comes from all draws' matrices).
+    return vp_mode && !frame_has_camera;
+}
+
+bool CameraMotion::FrameStep(float& move, float& turn) const noexcept {
+    if (vp_mode || !current.valid || !previous.valid) {
+        return false;
+    }
+    // previous view * current view^-1: the rotation part's angle and the translation's length.
+    const auto m = Multiply(previous.view, current.inv_view);
+    const float trace = m[0] + m[5] + m[10];
+    turn = std::acos(std::clamp((trace - 1.0f) * 0.5f, -1.0f, 1.0f)) * 57.29578f;
+    move = std::sqrt(m[3] * m[3] + m[7] * m[7] + m[11] * m[11]);
+    return std::isfinite(move) && std::isfinite(turn);
 }
 
 void CameraMotion::OnViewProjection(const float* data) {
