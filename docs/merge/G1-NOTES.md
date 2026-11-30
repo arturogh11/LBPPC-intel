@@ -1310,6 +1310,28 @@ another worker's. No game launched for steps 2-3; no picture viewed.
   test_launcher_options.py (menu_looks; names checked against the overlay and the row table). CI list: + menu-rows-test,
   menu-preview. C++ 44 of 48 targets pass (fg401-bridge-test, fg401-stress-test, fsr-driver-test args,
   shared-graphics-overlay-test: known); Python all but test_launcher_input "mouse settings" (known).
+- **Part of M-R13 landed in d48b199** (the 60 fps / launcher worker's commit): the beta2 work above (row table, skin,
+  menu-preview, overlay pages and look, settings look move, launcher Look list, tests, docs) was staged in the shared
+  index when that commit was made from it. Not rewritten (coordinator's call). The beta1 cut stays `ee5be7c`.
+- After it: the Frame rate row's online texts follow 0.2.0's rule (online runs the chosen rate; only
+  LBPPC_60FPS_ONLINE=0 holds 30): "30 (online, LBPPC_60FPS_ONLINE=0)".
+
+### Step 10: the launches (2026-11-30)
+Through the launcher (out/tools/ldrive.py with the coordinator's launch rules: launch.lock, no LBPPC process, >= 6 GB
+free; its own data dir out/m-r11-data, Ethan's lbppc.ini untouched), game exe from out/gpu-overlay (out/LBPPC-Game.exe
+backed up and restored), LBPPC_TRANSLATE_TRACE=1, logs only, frame dumps deleted unviewed (0 left).
+- m13-pc1 (default shape): pod, pause, Settings, PC heading, down, Cross: "PC settings (game menu): button shown",
+  "cursor on PC settings", "pressed, menu asked to open", "Menu: opened (game menu)", "Menu: page frame_rate" (first
+  open: Frame rate), menu file tab=counter "Menu: page counter", key E "Menu: page game" (Q / E in the LBPPC look),
+  Cross and Down pressed while open: no Translate trace change (the game got neutral input), Esc "Menu: closed",
+  then Circle twice backed out of Settings and pause (trace changes only then). lbppc.ini: menu_style 0 -> 4 and
+  menu_style_seen=4 (the one-time move). No script error, no validation line, no fault; 60 FPS.
+- m13-pc2 (LBPPC_GAME_SETTINGS=2, the button without heading): "button shown", no script error, but the blind route
+  (down, down, up, Cross) did not reach it (no cursor line, no press): not shown to work, so the heading shape stays
+  the default. Needs a route found with the trace, or Ethan's eyes.
+- Not checked in a launch (no pictures, and ImGui gets SDL events, not the scripted pad): the look itself, the strip,
+  controller focus, Triangle; those are for Ethan and the beta2 checklist.
+
 
 ## Triage fixes (M-R14, 2026-11-30)
 

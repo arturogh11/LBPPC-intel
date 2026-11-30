@@ -800,7 +800,8 @@ void FrameRateRows() {
         current = int(options.size()) - 1;
     }
     ImGui::BeginDisabled(online);
-    const std::string preview = online ? std::string("30 (online)")
+    // M-R13 (0.2.0): online runs the chosen rate by default; only LBPPC_60FPS_ONLINE=0 holds online sessions at 30.
+    const std::string preview = online ? std::string("30 (online, LBPPC_60FPS_ONLINE=0)")
                                        : options[current].value == O::FrameRateCustom
                                              ? "Custom (" + std::to_string(limit) + ")"
                                              : options[current].label;
@@ -839,7 +840,8 @@ void FrameRateRows() {
         ImGui::PopTextWrapPos();
     }
     if (online) {
-        ImGui::TextDisabled("Online the game runs at 30 (its original rate) until co-op at 60 has been checked.");
+        ImGui::TextDisabled("Online games are held at 30 by LBPPC_60FPS_ONLINE=0 (beta.env). Without it they run at the "
+                            "frame rate chosen here.");
     } else if (BbSettings::FrameRateNeedsRestart()) {
         // merge M-R11: the session keeps the mode it started in (30, frame generation as it was) until the restart.
         ImGui::PushTextWrapPos(0.0f);
