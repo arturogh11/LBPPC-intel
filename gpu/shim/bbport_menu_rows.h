@@ -63,6 +63,9 @@ struct Values {
     int dlssg_max_multiplier = 1;         ///< > 1: DLSS frame generation offered; > 2: more than 2x (RTX 50)
     bool create_hooks = false;            ///< the session has the Create / free camera hooks (Lbp3Freecam supported)
     bool mouse_create = false;            ///< lbppc.ini mouse_create (the hooks go in at the next start when on)
+    /// M-R17: LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1, the rule before 0.2.0: the Create mouse, the free camera and
+    /// teleport off online (they are on online by default since 0.2.0, Ethan).
+    bool mouse_freecam_offline_only = false;
     bool trophies_forced_off = false;     ///< LBPPC_TROPHIES=0
     bool motion_sensors_off = false;      ///< LBPPC_MOTION_SENSORS=0
     bool recording_active = false;        ///< a video is being recorded
@@ -99,5 +102,15 @@ Status StatusOf(Id id, const Values& values);
 std::string RestartNote(const Values& values);
 /// The short word for a state ("Applies at once", "After a restart", ...).
 const char* StateName(State state);
+
+/// The About page (M-R17, Ethan: one project, made by its team as equals), after the version line: each block a
+/// section heading (or null: same section) and a paragraph, dimmed or not. menu-preview lays it out too.
+struct AboutBlock {
+    const char* heading;
+    const char* text;
+    bool dim;
+};
+int AboutCount();
+const AboutBlock& About(int index);
 
 } // namespace MenuRows

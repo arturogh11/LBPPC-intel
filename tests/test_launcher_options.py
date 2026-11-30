@@ -48,9 +48,10 @@ class LauncherOptionsTest(unittest.TestCase):
         self.assertEqual(LO.menu_looks({'menu_style': '0', 'menu_style_seen': '4'})[2], 2)
         self.assertEqual(LO.menu_looks({'menu_style': '3'})[2], 1)
         names, styles, index = LO.menu_looks({'menu_style': '2', 'menu_style_seen': '4'})
-        self.assertEqual((names[index], styles[index]), ('LittleBigPlanet 3 PC (craft)', 2))
+        self.assertEqual((names[index], styles[index]), ('Craft', 2))
         self.assertEqual(LO.menu_looks({'menu_style': 'x'})[2], 0)
-        self.assertIn('"LittleBigPlanet 3 PC (dark)"', OVERLAY)
+        self.assertIn('"Dark"', OVERLAY)
+        self.assertIn('"Craft"', OVERLAY)
 
     def test_game_page_names_are_the_menus(self):
         # The Game page's Settings lists with a menu row of the same thing (OPTIONS in lbppc_launcher.py; its

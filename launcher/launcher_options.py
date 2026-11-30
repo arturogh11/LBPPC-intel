@@ -40,10 +40,11 @@ GAME_EXTRAS = [('trophies', N_('Trophies'), True),
                ('mute_unfocused', N_('Mute in the background'), False)]
 GAME_EXTRAS_HINTS = {'save_chooser': N_('A list to pick from when the game asks which save to use.')}
 # M-R13: the in-game menu's Look list (bbport_overlay.cpp LookRows): three looks, with their lbppc.ini menu_style
-# values. Looks 1 and 2 (LittleBigPlanet 3 PC's dark and craft colours) keep working and are listed only while chosen.
-MENU_LOOKS = [N_('LBPPC'), N_('LittleBigPlanet 3 PC'), N_('Plain')]
+# values. Looks 1 and 2 (the dark and craft colours) keep working and are listed only while chosen. M-R17 (Ethan: one
+# project): named by what they look like.
+MENU_LOOKS = [N_('LBPPC'), N_('Blueprint'), N_('Plain')]
 MENU_LOOK_VALUES = [4, 3, 0]
-MENU_LOOKS_KEPT = {1: N_('LittleBigPlanet 3 PC (dark)'), 2: N_('LittleBigPlanet 3 PC (craft)')}
+MENU_LOOKS_KEPT = {1: N_('Dark'), 2: N_('Craft')}
 MENU_LOOK_DEFAULT = 4
 
 
@@ -91,15 +92,15 @@ IN_GAME_ONLY = {
     'mouse_create_buttons': 'a detail of Mouse in Create mode (Insert > Controls)',
     'mouse_create_menus': 'a detail of Mouse in Create mode',
     'mouse_create_speed': 'a detail of Mouse in Create mode',
-    'overlay_corner': "the counter's look (Insert > Counter > Appearance)",
-    'overlay_scale': "the counter's look", 'overlay_opacity': "the counter's look",
-    'overlay_layout': "the counter's look",
+    'overlay_corner': "the stats' look (Insert > Stats > Appearance)",
+    'overlay_scale': "the stats' look", 'overlay_opacity': "the stats' look",
+    'overlay_layout': "the stats' look",
     'keyboard_player': 'only matters with several local players (a test switch)',
     'player1_pad': 'needs the connected controllers (Insert > Controls)', 'player2_pad': 'as player1_pad',
     'player3_pad': 'as player1_pad', 'player4_pad': 'as player1_pad',
     'menu_tab': 'the menu\'s last page, not a setting',
     'bloom': 'a picture switch next to the upscaler (Insert > Display)',
-    'async_shaders': 'LittleBigPlanet 3 PC\'s compiler switch; the Debug page has Background shader builds',
+    'async_shaders': 'a compiler switch from before 0.2.0; the Debug page has Background shader builds',
     'dlss_model': 'a DLSS detail (Insert > Display)',
 }
 

@@ -548,7 +548,9 @@ target_include_directories(menu-rows-test PRIVATE shim)
 target_compile_options(menu-rows-test PRIVATE -UNDEBUG -Wall -Wextra)
 # lbppc (M-R13): the LBPPC look drawn off screen without the game or a GPU (PNGs of our own menu only) and its layout
 # numbers checked: ninja -C out/gpu menu-preview, then menu-preview <folder> (no folder: the checks only).
-add_executable(menu-preview EXCLUDE_FROM_ALL tools/menu_preview.cpp shim/bbport_menu_skin.cpp
+# M-R17: it runs the overlay's own sheet layout (bbport_menu_sheet.cpp) at 17 window sizes and fails on anything
+# outside its panel, and walks every page with the controller (each row reached and changed).
+add_executable(menu-preview EXCLUDE_FROM_ALL tools/menu_preview.cpp shim/bbport_menu_skin.cpp shim/bbport_menu_sheet.cpp
     shim/bbport_menu_rows.cpp shim/lbp3_ui_style.cpp third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp
     third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp)
 target_include_directories(menu-preview PRIVATE shim third_party/imgui)

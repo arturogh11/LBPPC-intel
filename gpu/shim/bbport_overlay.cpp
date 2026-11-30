@@ -56,6 +56,7 @@
 #include "imgui_impl_vulkan.h"
 #include "bbport_menu_rows.h" // lbppc (M-R13): every row's words and state; the seven pages
 #include "bbport_menu_skin.h" // lbppc (M-R13): the sheet looks (LBPPC's felt, their blueprint)
+#include "bbport_menu_sheet.h" // lbppc (M-R17): the sheet's layout (top tab bar), shared with menu-preview
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
@@ -519,17 +520,9 @@ void PageSection(const char* title) {
 void Checkbox(const char* label, std::atomic<bool>& value) {
     bool v = value;
     bool changed = false;
-    if (stitched_active) { // M-R13: one setting per line, the label left, the switch right
-        ImGui::PushID(label);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label, std::strstr(label, "##"));
-        const bool label_hot = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-        const float width = ImGui::GetFrameHeight() * 0.82f * 1.8f;
-        ImGui::SameLine(std::max(ImGui::GetContentRegionMax().x - width - 8.0f * base_scale,
-                                 ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x));
-        changed = Toggle("##switch", &v);
-        last_widget_hot = last_widget_hot || label_hot;
-        ImGui::PopID();
+    if (stitched_active) { // M-R13: one setting per line, the label left, the switch right (M-R17: MenuSheet's row)
+        changed = MenuSheet::SwitchRow(label, &v);
+        last_widget_hot = MenuSheet::RowHot();
     } else if (sheet_active) { // merge M-R9: their switch, the label after it
         ImGui::PushID(label);
         changed = Toggle("##switch", &v);
@@ -773,6 +766,9 @@ bool BeginPage(int page) {
     if (focus_first_row) { // M-R13: the first focusable row after this takes the controller's focus
         focus_first_row = false;
         ImGui::SetKeyboardFocusHere();
+        // M-R17: the focus shows at once, and the first Cross presses the row (with the cursor hidden, ImGui spends
+        // the first press on showing it: found by menu-preview's controller walk).
+        ImGui::SetNavCursorVisible(true);
     }
     if (page == PageDisplay) {
         DisplayRows(); // the window first, then the Picture rows (Menu)
@@ -975,9 +971,15 @@ void FreecamRows() {
         v = f.lock;
         if (ImGui::Checkbox("Lock camera and play", &v)) f.lock = v;
         Hint("Keeps the camera where it is while you play.");
-        v = f.pause;
+        ImGui::EndDisabled();
+        // M-R17: the free camera works online too, but never pauses there (the runtime ignores it online).
+        ImGui::BeginDisabled(!f.active || menu_values.online);
+        v = f.pause && !menu_values.online;
         if (ImGui::Checkbox("Pause the game", &v)) f.pause = v;
         ImGui::EndDisabled();
+        if (menu_values.online) {
+            Hint("Off online: pausing would stop your game while the other players' goes on.");
+        }
         v = f.pad;
         if (ImGui::Checkbox("Controller flies the camera", &v)) f.pad = v;
         Hint("Off: the controller keeps playing as Sackboy, and the keyboard and mouse fly the camera.");
@@ -1683,9 +1685,7 @@ ImGuiStyle StyleFor(int style) {
             out.Colors[ImGuiCol_TabSelected] = Lbp3Ui::Rgb(243, 154, 43);
             out.Colors[ImGuiCol_TitleBg] = out.Colors[ImGuiCol_TitleBgActive] = Lbp3Ui::Rgb(29, 63, 122);
         } else {
-            Lbp3Ui::ApplyTheme(out);
-            out.Colors[ImGuiCol_TabSelected] = Lbp3Ui::ColorAccentSoft;
-            out.Colors[ImGuiCol_TabSelectedOverline] = Lbp3Ui::ColorAccent;
+            MenuSheet::ThemeStyle(out); // M-R17: the one menu-preview draws with (Lbp3Ui::ApplyTheme, tab colours)
         }
         out.WindowPadding = ImVec2(14.0f, 12.0f); // their pages pad inside their own panes; ours lay rows in the window
     } else {
@@ -1714,8 +1714,7 @@ void UpdateStyle() {
         return;
     }
     ImGuiStyle next = StyleFor(style);
-    next.ScaleAllSizes(base_scale);
-    next.FontScaleMain = base_scale;
+    MenuSheet::ScaleStyle(next, base_scale);
     ImGui::GetStyle() = next;
     applied_style = style;
 }
@@ -1903,18 +1902,11 @@ void ChoiceCombo(const char* label, std::atomic<int>& target, const char* const 
     }
     if (stitched_active && int(N) <= MenuRows::MaxStepperValues) {
         // M-R13 (LBPPC look): a short choice is a stepper, the label left: left / right change it, no list to open.
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label, std::strstr(label, "##"));
-        const bool label_hot = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-        const float width = 300.0f * base_scale;
-        ImGui::SameLine(std::max(ImGui::GetContentRegionMax().x - width - 8.0f * base_scale,
-                                 ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x));
-        if (MenuSkin::Stepper(label, &current, labels, int(N), width, base_scale)) {
+        if (MenuSheet::StepperRow(label, &current, labels, int(N))) {
             target = values ? values[current] : current;
             dirty = true;
         }
-        last_widget_hot = label_hot || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) ||
-                          ImGui::IsItemFocused();
+        last_widget_hot = MenuSheet::RowHot();
         return;
     }
     if (ImGui::Combo(label, &current, labels, int(N))) {
@@ -2120,17 +2112,17 @@ void GameExtrasRows() {
     LookRows();
 }
 
-// M-R13 (design decision 3): three looks in the list: LBPPC (4, the default), LittleBigPlanet 3 PC (3, their sidebar
-// layout) and Plain (0). Their dark and craft looks (1, 2) keep working for a file that has them, and show in the list
-// only while chosen.
+// M-R13 (design decision 3): three looks in the list: LBPPC (4, the default), Blueprint (3, the blueprint sheet) and
+// Plain (0). The dark and craft looks (1, 2) keep working for a file that has them, and show in the list only while
+// chosen. M-R17 (Ethan: one project): the looks are named by what they look like, not by a port.
 void LookRows() {
     auto& s = BbSettings::Get();
     const int current = s.menu_style;
-    const char* labels[4] = {"LBPPC", "LittleBigPlanet 3 PC", "Plain", nullptr};
+    const char* labels[4] = {"LBPPC", "Blueprint", "Plain", nullptr};
     int values[4] = {BbSettings::MenuStyleStitched, BbSettings::MenuStyleSheet, BbSettings::MenuStyleLbppc, -1};
     int count = 3;
     if (current == BbSettings::MenuStyleLbp3 || current == BbSettings::MenuStyleCraft) {
-        labels[3] = current == BbSettings::MenuStyleLbp3 ? "LittleBigPlanet 3 PC (dark)" : "LittleBigPlanet 3 PC (craft)";
+        labels[3] = current == BbSettings::MenuStyleLbp3 ? "Dark" : "Craft";
         values[3] = current;
         count = 4;
     }
@@ -2142,14 +2134,8 @@ void LookRows() {
     }
     bool changed = false;
     if (stitched_active) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Look");
-        const bool label_hot = ImGui::IsItemHovered();
-        const float width = 300.0f * base_scale;
-        ImGui::SameLine(std::max(ImGui::GetContentRegionMax().x - width - 8.0f * base_scale,
-                                 ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x));
-        changed = MenuSkin::Stepper("Look", &index, labels, count, width, base_scale);
-        last_widget_hot = label_hot || ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        changed = MenuSheet::StepperRow("Look", &index, labels, count);
+        last_widget_hot = MenuSheet::RowHot();
     } else {
         changed = ImGui::Combo("Look", &index, labels, count);
     }
@@ -2162,29 +2148,26 @@ void LookRows() {
     Describe(MenuRows::MenuLook);
 }
 
-// About (their F1 > About): the port, its owners and what it is built with.
+// About: the version, the team and what it is built with (M-R17: the text is MenuRows::About, one project made by its
+// team as equals; menu-preview lays the same text out).
 void AboutRows() {
     PageSection("LBPPC");
     ImGui::PushTextWrapPos(0.0f);
     const char* version = std::getenv("LBPPC_VERSION");
     ImGui::Text("Version %s", version && *version ? version : "(development build)");
-    ImGui::TextUnformatted("An unofficial PC port of LittleBigPlanet 3 (PS4), running natively.");
-    PageSection("Team");
-    ImGui::TextUnformatted("LBPPC is owned and made together by its team: Ethan, sethlikepie and Emre_exe.");
-    ImGui::TextDisabled("sethlikepie and Emre_exe made LittleBigPlanet 3 PC, the other PC port of the game, which is "
-                        "merged into LBPPC: its 60 FPS work, menu pages, local multiplayer, free camera, teleport, "
-                        "Create mouse, trophies and video recording come from it.");
-    PageSection("Built with");
-    ImGui::TextDisabled("The Bloodborne PC port (bbport) and its contributors; shadPS4 (GPL 2.0 or later) and its "
-                        "LittleBigPlanet 3 work by sgdc3; gow3_pc by FelipePrado0; Dear ImGui (MIT); SDL 3 (zlib); "
-                        "FFmpeg (GPL); AMD FidelityFX FSR (MIT); NVIDIA DLSS SDK; DejaVu Sans (Bitstream Vera "
-                        "license); Inter, Fredoka and Patrick Hand (SIL Open Font License 1.1) and Tabler Icons (MIT) "
-                        "for the menu's looks. The full list is in the README and the launcher's About page.");
-    PageSection("Licence");
-    ImGui::TextDisabled("Free software under the GNU GPL 2.0 or later (LICENSE).");
-    ImGui::Spacing();
-    ImGui::TextDisabled("Not affiliated with Sony Interactive Entertainment, Media Molecule or Sumo Digital. You need "
-                        "your own copy of the game.");
+    for (int i = 0; i < MenuRows::AboutCount(); ++i) {
+        const MenuRows::AboutBlock& block = MenuRows::About(i);
+        if (block.heading) {
+            PageSection(block.heading);
+        } else if (i > 0) {
+            ImGui::Spacing();
+        }
+        if (block.dim) {
+            ImGui::TextDisabled("%s", block.text);
+        } else {
+            ImGui::TextUnformatted(block.text);
+        }
+    }
     ImGui::PopTextWrapPos();
 }
 
@@ -2207,8 +2190,8 @@ constexpr std::pair<ImGuiCol, ImVec4> SheetColors[] = {
     {ImGuiCol_HeaderHovered, {36 / 255.0f, 90 / 255.0f, 190 / 255.0f, 1.0f}},
     {ImGuiCol_HeaderActive, {243 / 255.0f, 154 / 255.0f, 43 / 255.0f, 0.35f}},
     {ImGuiCol_Separator, {1.0f, 1.0f, 1.0f, 0.18f}},
-    {ImGuiCol_ScrollbarGrab, {1.0f, 1.0f, 1.0f, 0.22f}},
-    {ImGuiCol_ScrollbarGrabHovered, {1.0f, 1.0f, 1.0f, 0.32f}},
+    {ImGuiCol_ScrollbarGrab, {1.0f, 1.0f, 1.0f, 0.45f}},
+    {ImGuiCol_ScrollbarGrabHovered, {1.0f, 1.0f, 1.0f, 0.6f}},
     {ImGuiCol_TableBorderLight, {1.0f, 1.0f, 1.0f, 0.1f}},
     {ImGuiCol_TableBorderStrong, {1.0f, 1.0f, 1.0f, 0.1f}},
 };
@@ -2229,8 +2212,9 @@ constexpr std::pair<ImGuiCol, ImVec4> StitchedColors[] = {
     {ImGuiCol_HeaderHovered, {242 / 255.0f, 140 / 255.0f, 40 / 255.0f, 0.5f}},
     {ImGuiCol_HeaderActive, {242 / 255.0f, 140 / 255.0f, 40 / 255.0f, 0.65f}},
     {ImGuiCol_Separator, {160 / 255.0f, 210 / 255.0f, 70 / 255.0f, 0.25f}},
-    {ImGuiCol_ScrollbarGrab, {1.0f, 1.0f, 1.0f, 0.22f}},
-    {ImGuiCol_ScrollbarGrabHovered, {1.0f, 1.0f, 1.0f, 0.32f}},
+    // M-R17: a scrollbar that shows (lime), so a page with more rows than fit reads as one that scrolls.
+    {ImGuiCol_ScrollbarGrab, {160 / 255.0f, 210 / 255.0f, 70 / 255.0f, 0.6f}},
+    {ImGuiCol_ScrollbarGrabHovered, {160 / 255.0f, 210 / 255.0f, 70 / 255.0f, 0.85f}},
     {ImGuiCol_TableBorderLight, {1.0f, 1.0f, 1.0f, 0.1f}},
     {ImGuiCol_TableBorderStrong, {1.0f, 1.0f, 1.0f, 0.1f}},
 };
@@ -2256,6 +2240,8 @@ MenuRows::Values MenuValues() {
     v.dlssg_max_multiplier = s.dlssg_max_multiplier;
     v.create_hooks = Lbp3Freecam::Get().supported != 0;
     v.mouse_create = s.mouse_create;
+    const char* offline_only = std::getenv("LBPPC_MOUSE_FREECAM_OFFLINE_ONLY");
+    v.mouse_freecam_offline_only = offline_only && offline_only[0] == '1';
     v.trophies_forced_off = trophies && trophies[0] == '0';
     v.motion_sensors_off = sensors && sensors[0] == '0';
     v.recording_active = Lbp3Record::GetStatus().active;
@@ -2265,241 +2251,62 @@ MenuRows::Values MenuValues() {
 }
 
 // M-R13: the same layout draws look 3 (their blueprint) and look 4 (the LBPPC look); `skin` holds what differs.
+// M-R17 (Ethan's feedback): the layout is MenuSheet's (bbport_menu_sheet.cpp), which menu-preview runs too: a top tab
+// bar instead of the sidebar, every rectangle computed from the window before drawing.
 MenuRows::FocusRule focus_rule; // the LBPPC look: the first row takes the focus on open and on a page change
+MenuSheet::Frame sheet_frame;   // this frame's sheet (BeginSheet -> EndSheet)
+MenuSheet::Actions sheet_actions;
+// A change waits for a restart (the footer's Apply and restart).
+bool RestartPending() {
+    const auto& s = BbSettings::Get();
+    return BbSettings::FsrSettingsNeedRestart() || s.object_motion != s.startup_object_motion ||
+           BbSettings::ResolutionNeedsRestart() || BbSettings::FrameRateNeedsRestart() ||
+           !MenuRows::RestartNote(menu_values).empty();
+}
 bool BeginSheet(bool& keep_open, const MenuSkin::Skin& skin) {
     auto& s = BbSettings::Get();
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float k = base_scale;
-    const MenuSkin::Layout layout = MenuSkin::LayoutFor(viewport->WorkSize.x, viewport->WorkSize.y);
-    static ImVec2 last_size{};
-    const bool resized = last_size.x != viewport->WorkSize.x || last_size.y != viewport->WorkSize.y;
-    last_size = viewport->WorkSize;
-    const ImGuiCond cond = resized ? ImGuiCond_Always : ImGuiCond_Appearing;
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
-                                   viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
-                            cond, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(1240.0f * k, viewport->WorkSize.x * 0.95f),
-                                    std::min(840.0f * k, viewport->WorkSize.y * 0.92f)),
-                             cond);
+    const ImGuiIO& io = ImGui::GetIO();
+    // The page: the menu file's tab= (wanted_page), else the last one (menu_tab); MenuSheet::Begin adds L1 / R1,
+    // Q / E and a tab clicked.
+    const int requested = wanted_page.load();
+    sheet_frame = {};
+    sheet_actions = {};
+    sheet_frame.page = requested >= 0 && requested < PageCount ? requested : CurrentPage();
+    sheet_frame.pad = SDL_HasGamepad();
+    sheet_frame.fps = FpsText();
+    sheet_frame.restart = RestartPending();
+    sheet_frame.note = skin.controller ? MenuRows::RestartNote(menu_values) : std::string();
+    sheet_frame.online = skin.controller && menu_values.online;
+    sheet_frame.key_input = requested < 0 && !io.WantTextInput;
     const std::pair<ImGuiCol, ImVec4>* colors = skin.strip ? StitchedColors : SheetColors;
     for (int i = 0; i < SheetColorCount; ++i) {
         ImGui::PushStyleColor(colors[i].first, colors[i].second);
     }
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 22.0f * k);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * k, 16.0f * k));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f * k);
-    const bool shown = ImGui::Begin("###settings", nullptr,
-                                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
-                                        ImGuiWindowFlags_NoSavedSettings);
-    ImGui::PopStyleVar(3); // the rounding stays for the children
-    if (!shown) {
-        ImGui::End();
-        ImGui::PopStyleVar();
+    if (!MenuSheet::Begin(skin, base_scale, sheet_frame, sheet_actions)) {
         ImGui::PopStyleColor(SheetColorCount);
         return false;
     }
-    namespace C = Lbp3Ui::Craft;
-    {
-        const ImVec2 p0 = ImGui::GetWindowPos(), sz = ImGui::GetWindowSize();
-        skin.paint(ImGui::GetWindowDrawList(), p0, ImVec2(p0.x + sz.x, p0.y + sz.y), k);
-    }
-    // The page: the menu file's tab= (wanted_page), L1 / R1 or Q / E, else the last one (menu_tab).
-    const ImGuiIO& io = ImGui::GetIO();
-    int requested = wanted_page.load();
-    if (requested < 0 && !io.WantTextInput) {
-        const int step = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
-                         : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false)
-                             ? -1
-                             : 0;
-        if (step) {
-            requested = (CurrentPage() + step + PageCount) % PageCount;
-        }
-        // Circle closes the menu, as on a console; with a dropdown open it closes the dropdown.
-        if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) &&
-            !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && !ImGui::IsAnyItemActive()) {
-            keep_open = false;
-        }
-    }
-    static int clicked = -1; // a sidebar tag clicked last frame
-    if (clicked >= 0) {
-        requested = clicked;
-        clicked = -1;
-    }
-    if (requested >= 0 && requested < PageCount && requested != CurrentPage()) {
-        s.menu_tab = MenuRows::SavedFromPage(requested);
+    if (sheet_frame.page != CurrentPage()) {
+        s.menu_tab = MenuRows::SavedFromPage(sheet_frame.page);
         dirty = true;
     }
-    sheet_page = CurrentPage();
-    if (skin.controller && focus_rule.Update(true, sheet_page)) {
-        focus_first_row = true; // BeginPage: the first row after the page's heading
-    }
-
-    // Sidebar: the game, then the pages (the open one a cardboard tag), Quit at the bottom.
-    // M-R13: in a narrow window (under 1100 px at scale 1) the LBPPC look's sidebar shows the pages' icons only.
-    const bool icons_only = skin.controller && layout.icons_only;
-    constexpr float tilt = -2.0f * 3.14159265f / 180.0f;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, skin.sidebar_bg);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * k, 22.0f * k));
-    if (ImGui::BeginChild("##sidebar", ImVec2(skin.controller ? layout.sidebar_w : 280.0f * k, 0.0f),
-                          ImGuiChildFlags_AlwaysUseWindowPadding)) {
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        const char* title = skin.title;
-        const ImVec2 title_pos(ImGui::GetCursorScreenPos().x + 8.0f * k, ImGui::GetCursorScreenPos().y);
-        const float title_size = (Lbp3Ui::TitleSize + 3.0f) * k;
-        draw->AddText(Lbp3Ui::DisplayBold(), title_size, ImVec2(title_pos.x, title_pos.y + 3.0f * k),
-                      skin.title_shadow, title);
-        draw->AddText(Lbp3Ui::DisplayBold(), title_size, title_pos, skin.title_colour, title);
-        ImGui::Dummy(ImVec2(0.0f, title_size * 1.05f));
-        if (!icons_only) {
-            ImGui::PushFont(Lbp3Ui::Hand(), Lbp3Ui::SmallSize + 4.0f);
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 9.0f * k);
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(skin.subtitle_colour), "%s", skin.subtitle);
-            ImGui::PopFont();
-        }
-        ImGui::Dummy(ImVec2(0.0f, 14.0f * k));
-        const float item_h = 40.0f * k, item_font = std::max((Lbp3Ui::BodySize + 1.0f) * k, MenuSkin::MinTextPx);
-        for (int i = 0; i < PageCount; ++i) {
-            const bool selected = i == sheet_page;
-            const std::string label =
-                icons_only ? std::string(PageIcon(i)) : std::string(PageIcon(i)) + "   " + MenuRows::PageName(i);
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            const float w = ImGui::GetContentRegionAvail().x;
-            ImGui::PushID(i);
-            // M-R13: in the LBPPC look the pages are for the mouse; the controller changes page with L1 / R1 from
-            // anywhere and never has to travel through the sidebar.
-            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, skin.controller);
-            if (ImGui::InvisibleButton("##page", ImVec2(w, item_h)) && !selected) {
-                clicked = i;
-            }
-            ImGui::PopItemFlag();
-            const bool hot = ImGui::IsItemHovered() || (ImGui::IsItemFocused() && GImGui->NavCursorVisible);
-            ImGui::PopID();
-            const ImVec2 center(at.x + w * 0.5f, at.y + item_h * 0.5f);
-            const ImVec2 text = C::TextSize(Lbp3Ui::Display(), item_font, label.c_str());
-            if (selected) {
-                C::Sticker(draw, center, ImVec2(w - 6.0f * k, item_h - 4.0f * k), tilt, 11.0f * k, skin.tag_fill,
-                           C::White, 3.0f * k, ImVec2(3.0f * k, 4.0f * k), IM_COL32(0, 0, 0, 80));
-                // The label sits where it would on the tag before the tag was turned.
-                const float local_x = 16.0f * k + text.x * 0.5f - w * 0.5f;
-                C::TextTurned(draw, Lbp3Ui::Display(), item_font,
-                              ImVec2(center.x + local_x * std::cos(tilt), center.y + local_x * std::sin(tilt)),
-                              skin.tag_text, label.c_str(), tilt);
-            } else {
-                if (hot) {
-                    C::Sticker(draw, center, ImVec2(w - 6.0f * k, item_h - 4.0f * k), 0.0f, 11.0f * k,
-                               IM_COL32(255, 255, 255, 30));
-                }
-                draw->AddText(Lbp3Ui::Display(), item_font, ImVec2(at.x + 16.0f * k, center.y - text.y * 0.5f),
-                              hot ? skin.hot_text : skin.idle_text, label.c_str());
-            }
-            ImGui::Dummy(ImVec2(0.0f, 2.0f * k));
-        }
-        // Quit game, at the bottom of the sidebar: the same exit as the window's close button, after one confirmation.
-        const float quit_h = 46.0f * k;
-        ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(),
-                                      ImGui::GetWindowHeight() - quit_h - ImGui::GetStyle().WindowPadding.y));
-        {
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            const float w = ImGui::GetContentRegionAvail().x;
-            if (ImGui::InvisibleButton("##quit", ImVec2(w, quit_h))) {
-                ImGui::OpenPopup("Quit game?");
-            }
-            const bool hot = ImGui::IsItemHovered() || (ImGui::IsItemFocused() && GImGui->NavCursorVisible);
-            const bool held = ImGui::IsItemActive();
-            const ImVec2 center(at.x + w * 0.5f, at.y + quit_h * 0.5f + (held ? 3.0f * k : 0.0f));
-            const ImVec2 size(w - 10.0f * k, quit_h - 10.0f * k);
-            C::Sticker(draw, ImVec2(center.x, center.y + (held ? 1.0f : 4.0f) * k), size, 0.0f, 12.0f * k, C::RedDeep,
-                       C::RedDeep, 3.0f * k);
-            C::Sticker(draw, center, size, 0.0f, 12.0f * k, hot ? IM_COL32(232, 88, 64, 255) : C::Red, C::White,
-                       3.0f * k);
-            C::TextTurned(draw, Lbp3Ui::Display(), item_font, center, C::White, ICON_POWER "   Quit game", 0.0f);
-        }
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f * k, 20.0f * k));
-        if (ImGui::BeginPopupModal("Quit game?", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
-                                       ImGuiWindowFlags_NoMove)) {
-            ImGui::PushFont(Lbp3Ui::Semibold(), Lbp3Ui::TitleSize);
-            ImGui::TextUnformatted("Quit the game?");
-            ImGui::PopFont();
-            ImGui::TextColored(Lbp3Ui::ColorTextDim, "Anything the game hasn't saved yet will be lost.");
-            ImGui::Dummy(ImVec2(0.0f, 8.0f * k));
-            const float button_w = 150.0f * k;
-            ImGui::PushStyleColor(ImGuiCol_Button, Lbp3Ui::Rgb(200, 70, 60));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Lbp3Ui::Rgb(220, 85, 75));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Lbp3Ui::Rgb(180, 60, 50));
-            if (ImGui::Button("Quit", ImVec2(button_w, 0.0f))) {
-                if (dirty) {
-                    dirty = false;
-                    BbSettings::Save();
-                }
-                SDL_Event quit{};
-                quit.type = SDL_EVENT_QUIT;
-                SDL_PushEvent(&quit);
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::PopStyleColor(3);
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(button_w, 0.0f)) ||
-                ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SetItemDefaultFocus();
-            ImGui::EndPopup();
-        }
-        ImGui::PopStyleVar();
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    ImGui::SameLine(0.0f, 0.0f);
-
-    // The page: heading and close button, then the rows (scrolling; one body per page, so each opens at its top).
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(26.0f * k, 18.0f * k));
-    ImGui::BeginChild("##page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    {
-        const char* name = MenuRows::PageName(sheet_page);
-        const float heading = (Lbp3Ui::HeadingSize + 4.0f) * k;
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        draw->AddText(Lbp3Ui::DisplayBold(), heading, ImVec2(at.x, at.y + 3.0f * k), skin.heading_shadow, name);
-        draw->AddText(Lbp3Ui::DisplayBold(), heading, at, skin.heading, name);
-        ImGui::Dummy(ImVec2(C::TextSize(Lbp3Ui::DisplayBold(), heading, name).x, heading));
-    }
-    const float close = ImGui::GetFrameHeight();
-    ImGui::SameLine(ImGui::GetContentRegionMax().x - close);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, skin.controller); // M-R13: Circle closes; the pad skips this button
-    if (ImGui::Button(ICON_CLOSE "##close", ImVec2(close, close))) {
+    if (sheet_actions.close) {
         keep_open = false;
     }
-    ImGui::PopItemFlag();
-    ImGui::PopStyleColor();
-    ImGui::TextColored(Lbp3Ui::ColorTextDim, "%s", FpsText().c_str());
-    // M-R13: the LBPPC look's description strip sits between the rows and the footer; its height never changes.
-    const float footer = ImGui::GetFrameHeight() + 34.0f * k + (skin.strip ? layout.strip_h + 8.0f * k : 0.0f);
-    char body_id[24];
-    std::snprintf(body_id, sizeof(body_id), "##body%d", sheet_page);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::BeginChild(body_id, ImVec2(0.0f, -footer));
+    sheet_page = sheet_frame.page;
+    if (skin.controller && focus_rule.Update(true, sheet_page)) {
+        focus_first_row = true; // BeginPage: the page's first row
+    }
     sheet_active = true;
     stitched_active = skin.strip;
     strip_now = {};
     return true;
 }
-
-// The rows are drawn: the description strip (LBPPC look), the footer (button prompts, the restart button, the online
-// line) and the window's end.
-void EndSheet(bool restart, const MenuSkin::Skin& skin) {
+// The rows are drawn: the description strip (LBPPC look), the footer (button prompts, the restart button, Quit game,
+// the frame rate and the restart / online note) and the window's end (MenuSheet::End); then what the player asked.
+void EndSheet(const MenuSkin::Skin& skin) {
     sheet_active = false;
     stitched_active = false;
-    const float k = base_scale;
-    ImGui::Dummy(ImVec2(0.0f, 8.0f * k));
-    ImGui::EndChild(); // body
-    ImGui::PopStyleVar();
     if (skin.strip) {
         // The row under the cursor or the pad's focus; the last one stays while nothing is (no flicker).
         if (strip_now.set) {
@@ -2511,112 +2318,23 @@ void EndSheet(bool restart, const MenuSkin::Skin& skin) {
                            {MenuRows::State::Info, ""},
                            true};
         }
-        const ImGuiViewport* viewport = ImGui::GetMainViewport();
-        const MenuSkin::Layout layout = MenuSkin::LayoutFor(viewport->WorkSize.x, viewport->WorkSize.y);
-        ImGui::Dummy(ImVec2(0.0f, 4.0f * k));
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const ImVec2 end(at.x + ImGui::GetContentRegionAvail().x, at.y + layout.strip_h);
-        MenuSkin::Strip(ImGui::GetWindowDrawList(), at, end, k, strip_shown.description.c_str(), strip_shown.status);
-        ImGui::Dummy(ImVec2(0.0f, layout.strip_h));
     }
-    ImGui::Dummy(ImVec2(0.0f, 4.0f * k));
-    ImGui::Separator();
-    ImGui::Dummy(ImVec2(0.0f, 4.0f * k));
-    // Button prompts like a console menu: each button a little paper sticker, what it does beside it. A connected
-    // controller shows its buttons, otherwise the keyboard's.
-    namespace C = Lbp3Ui::Craft;
-    const float line_y = ImGui::GetCursorPosY();
-    const ImVec2 line = ImGui::GetCursorScreenPos();
-    const float pill_h = ImGui::GetFrameHeight() * 0.86f;
-    const float pill_y = line.y + (ImGui::GetFrameHeight() - pill_h) * 0.5f;
-    float x = line.x;
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    const auto prompt = [&](std::initializer_list<const char*> buttons, const char* action) {
-        const float font_size = std::max(Lbp3Ui::SmallSize * k, skin.strip ? MenuSkin::MinTextPx : 0.0f);
-        for (const char* button : buttons) {
-            x += MenuSkin::PromptPill(draw, ImVec2(x, pill_y), pill_h, k, button, skin) + 7.0f * k;
-        }
-        const ImVec2 size = C::TextSize(Lbp3Ui::Display(), font_size, action);
-        draw->AddText(Lbp3Ui::Display(), font_size, ImVec2(x + 4.0f * k, pill_y + (pill_h - size.y) * 0.5f),
-                      skin.prompt_label, action);
-        x += size.x + 30.0f * k;
-    };
-    const bool pad = SDL_HasGamepad();
-    if (pad) {
-        prompt({"L1", "R1"}, "Page");
-        prompt({ICON_CIRCLE}, "Close");
-    } else {
-        prompt({"Q", "E"}, "Page");
-        prompt({"Esc"}, "Close");
-    }
-    // M-R13 (LBPPC look): Triangle (or Enter on the button) is Apply and restart while a restart waits, after the same
-    // confirmation; the footer names what waits, and says the game keeps running while the menu is open online.
-    if (skin.controller) {
-        if (restart) {
-            prompt({pad ? "Triangle" : "Enter"}, "Apply and restart");
-            if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false) &&
-                !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
-                ImGui::OpenPopup("Apply and restart?");
-            }
-        }
-        const std::string note = MenuRows::RestartNote(menu_values);
-        const char* online = menu_values.online ? "Online: the game keeps running while this menu is open." : nullptr;
-        if (!note.empty() || online) {
-            const float font_size = std::max(Lbp3Ui::SmallSize * k, MenuSkin::MinTextPx);
-            std::string text = note.empty() ? std::string() : note + ".";
-            if (online) {
-                text += (text.empty() ? "" : " ") + std::string(online);
-            }
-            const ImVec2 size = C::TextSize(Lbp3Ui::Regular(), font_size, text.c_str());
-            draw->AddText(Lbp3Ui::Regular(), font_size, ImVec2(x, pill_y + (pill_h - size.y) * 0.5f),
-                          note.empty() ? MenuSkin::Muted : MenuSkin::Amber, text.c_str());
-            x += size.x + 16.0f * k;
-        }
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        if (ImGui::BeginPopupModal("Apply and restart?", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
-                                       ImGuiWindowFlags_NoMove)) {
-            ImGui::TextUnformatted("Restart the game now to apply the changes?");
-            ImGui::TextColored(Lbp3Ui::ColorTextDim, "Unsaved progress is lost.");
-            const float button_w = 170.0f * k;
-            if (ImGui::Button("Restart", ImVec2(button_w, 0.0f))) {
-                BbSettings::Save();
-                runtime_restart();
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(button_w, 0.0f)) ||
-                ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SetItemDefaultFocus();
-            ImGui::EndPopup();
-        }
-    }
-    ImGui::Dummy(ImVec2(x - line.x, ImGui::GetFrameHeight()));
-    if (restart) {
-        const char* button = ICON_RESTART "  Apply and restart";
-        const float button_w = ImGui::CalcTextSize(button).x + ImGui::GetStyle().FramePadding.x * 2;
-        ImGui::SameLine(ImGui::GetContentRegionMax().x - button_w);
-        ImGui::SetCursorPosY(line_y);
-        ImGui::PushStyleColor(ImGuiCol_Button, Lbp3Ui::ColorAccent);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Lbp3Ui::Rgb(255, 178, 100));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Lbp3Ui::Rgb(225, 140, 60));
-        ImGui::PushStyleColor(ImGuiCol_Text, Lbp3Ui::Rgb(30, 22, 12));
-        if (ImGui::Button(button)) {
-            BbSettings::Save();
-            runtime_restart();
-        }
-        ImGui::PopStyleColor(4);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Changes will apply after restarting the game. Unsaved progress is lost.");
-        }
-    }
-    ImGui::EndChild(); // page
-    ImGui::PopStyleVar();
-    ImGui::End();
-    ImGui::PopStyleVar(); // ChildRounding
+    MenuSheet::End(skin, base_scale, sheet_frame, sheet_actions, skin.strip ? strip_shown.description.c_str() : "",
+                   skin.strip ? strip_shown.status : MenuRows::Status{MenuRows::State::Info, ""});
     ImGui::PopStyleColor(SheetColorCount);
+    if (sheet_actions.quit) { // the same exit as the window's close button
+        if (dirty) {
+            dirty = false;
+            BbSettings::Save();
+        }
+        SDL_Event quit{};
+        quit.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&quit);
+    }
+    if (sheet_actions.restart) {
+        BbSettings::Save();
+        runtime_restart();
+    }
 }
 
 void Menu() {
@@ -3100,7 +2818,7 @@ void Menu() {
                          s.object_motion != s.startup_object_motion || BbSettings::ResolutionNeedsRestart() ||
                          BbSettings::FrameRateNeedsRestart() || !MenuRows::RestartNote(menu_values).empty();
     if (sheet) { // merge M-R9: their footer (prompts, restart button) and Quit in the sidebar
-        EndSheet(restart, skin);
+        EndSheet(skin);
         if (!keep_open) {
             SetOpen(false);
         }
@@ -4097,13 +3815,13 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(float(extent.width), float(extent.height));
     io.DeltaTime = ms > 0.0f && ms < 1000.0f ? ms / 1000.0f : 1.0f / 60.0f;
-    // UI scale follows the display height (1080p = 1).
-    const float scale = std::max(float(extent.height) / 1080.0f, 0.75f);
+    // UI scale follows the display height (1080p = 1); M-R17: the same function menu-preview checks the layout with.
+    const float scale = MenuSheet::ScaleFor(float(extent.height));
     if (std::abs(scale - base_scale) > 0.01f) {
-        ImGuiStyle& style = ImGui::GetStyle();
-        style.ScaleAllSizes(scale / base_scale);
-        style.FontScaleMain = scale;
+        // M-R17: rebuilt from the look's unscaled style at the new scale (UpdateStyle), as menu-preview builds it, not
+        // the scaled style scaled again (ImGui rounds each size every time, so resizes drifted).
         base_scale = scale;
+        applied_style = -1;
     }
 
     // M-R13: a request from another thread (the game's Settings screen, the menu file) opens or closes the menu here.

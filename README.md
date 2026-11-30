@@ -146,18 +146,16 @@ Useful reading: [docs/troubleshooting.md](docs/troubleshooting.md) (the log, lin
 
 ## Credits
 
-LBPPC is owned and made together by its team: **Ethan**, **sethlikepie** and **Emre_exe**.
+LBPPC is made and owned together by its team, as equals: **Ethan**, **sethlikepie** and **Emre_exe**.
 
-sethlikepie and Emre_exe made
-[LittleBigPlanet 3 PC](https://github.com/sethlikepie/littlebigplanet3-pc), the other PC port of LittleBigPlanet 3,
-which is being merged into LBPPC (version 0.1.1, commit `07cc7e7`; the plan is in
-[docs/merge/PLAN.md](docs/merge/PLAN.md)). Their port brought, among much else, its 60 FPS work, the in-game menu,
-local multiplayer, and a newer shadPS4 renderer with LittleBigPlanet 3 fixes. Its credits carry over here:
+Part of LBPPC's history is in [sethlikepie/littlebigplanet3-pc](https://github.com/sethlikepie/littlebigplanet3-pc)
+(up to version 0.1.1, commit `07cc7e7`; how the two histories were joined is in [docs/merge/PLAN.md](docs/merge/PLAN.md)).
+LBPPC builds on the work of:
 
 - **sgdc3**, for the LittleBigPlanet 3 work on shadPS4.
-- **FelipePrado0**'s [gow3_pc](https://github.com/FelipePrado0/gow3_pc), the native loader their port grew from, with
-  God of War III fixes from [cuesta4's shadPS4 fork](https://github.com/cuesta4/shadPS4) (and **eltutz**'s blend and
-  depth-stencil fixes from it).
+- **FelipePrado0**'s [gow3_pc](https://github.com/FelipePrado0/gow3_pc), the native loader part of LBPPC grew from,
+  with God of War III fixes from [cuesta4's shadPS4 fork](https://github.com/cuesta4/shadPS4) (and **eltutz**'s blend
+  and depth-stencil fixes from it).
 - **IFreemz**'s DLSS bridge (also listed below).
 
 LBPPC is built on the work of the Bloodborne PC port and the projects behind it. Its runtime and graphics layer were
@@ -184,8 +182,8 @@ some sort of AI assistance. This code is completely open source, so if you are s
 ## Licence
 
 GPL-3.0-or-later; see [LICENSE](LICENSE). Code taken from shadPS4 and the Bloodborne PC port keeps its own notices.
-Code taken from LittleBigPlanet 3 PC keeps its own SPDX lines: most of it is GPL-2.0-or-later (see
-[LICENSE-GPL-2.0](LICENSE-GPL-2.0)), and a few files, such as its DLSS and XeSS bridges, are MIT.
+Files from the littlebigplanet3-pc history keep their own SPDX lines: most of them are GPL-2.0-or-later (see
+[LICENSE-GPL-2.0](LICENSE-GPL-2.0)), and a few, such as the DLSS and XeSS bridges, are MIT.
 
 This is an unofficial fan project, not affiliated with or endorsed by Sony Interactive Entertainment or Sumo Digital.
 LittleBigPlanet is a trademark of its owners.

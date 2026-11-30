@@ -3386,7 +3386,7 @@ class ExtrasPage:
         main_rows = -(-len(LO.COUNTER_MAIN) // self.COLUMNS)
         self.more_rows = -(-len(LO.COUNTER_MORE) // self.COLUMNS)
         self.counter_h = 44 + main_rows * self.ROW + 26
-        scene.image('panel:counter', theme.panel(w, self.counter_h, t('Performance counter')), x, y)
+        scene.image('panel:counter', theme.panel(w, self.counter_h, t('Stats')), x, y)  # M-R17: was Performance counter
         for group, items, top in (('counter:main', LO.COUNTER_MAIN, y + 44),
                                   ('counter:more', LO.COUNTER_MORE, y + 44 + main_rows * self.ROW)):
             for index, (key, title, on) in enumerate(items):
@@ -3400,7 +3400,7 @@ class ExtrasPage:
         scene.tag_bind(self.more_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
         scene.tag_bind(self.more_link, '<Leave>', lambda _e: scene.configure(cursor=''))
         self.counter_hint = launcher.text(x + 22, y + self.counter_h - 22, launcher.fit(
-            t('Its corner, size and layout: in the game, Insert > Counter.'), w - 44), HINT_FONT, MUTED, 'w')
+            t('Their corner, size and layout: in the game, Insert > Stats.'), w - 44), HINT_FONT, MUTED, 'w')
         below_from = set(scene.find_all())
 
         # Recording and reports: two columns, a hint each
@@ -3439,7 +3439,7 @@ class ExtrasPage:
                                                                   str(styles[looks.index(self.look.get())])),
                                                     launcher.selection_clear()))
         scene.widget(box, right, gy + 64, half, 28)
-        launcher.text(right + 2, gy + 98, launcher.fit(t('The look of the Insert menu and the counter.'), half),
+        launcher.text(right + 2, gy + 98, launcher.fit(t('The look of the Insert menu and the stats.'), half),
                       HINT_FONT, MUTED, 'nw')
         # The status line just under the last panel
         self.status = launcher.text(x + 22, gy + game_h + 10, t('Insert in the game changes these while you play.'),
@@ -3540,7 +3540,7 @@ class ExtrasPage:
             self.scene.move(self.counter_hint, 0, delta)
             self.trophy_key_save.cy += delta  # a Tab redraws itself at its own centre
         height = self.counter_h + (extra if more else 0)
-        self.scene.image('panel:counter', theme.panel(self.w, height, t('Performance counter')), self.x, self.y)
+        self.scene.image('panel:counter', theme.panel(self.w, height, t('Stats')), self.x, self.y)
         self.scene.itemconfigure(self.more_link, text=t('Fewer items') if more else
                                  t('More items ({count})', count=len(LO.COUNTER_MORE)))
 
@@ -3678,8 +3678,11 @@ class ControlsPage:
     # Mouse
 
     def refresh(self):
-        """The Create mode mouse runs offline only (its hooks stay off online, as the free camera's)."""
-        online = hasattr(self.launcher, 'online') and self.launcher.online.get()
+        """The Create mode mouse runs online too since 0.2.0 (M-R17, Ethan); LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1
+        (beta.env) keeps it offline only, as before."""
+        offline_only = (os.environ.get('LBPPC_MOUSE_FREECAM_OFFLINE_ONLY') or
+                        beta_env().get('LBPPC_MOUSE_FREECAM_OFFLINE_ONLY')) == '1'
+        online = hasattr(self.launcher, 'online') and self.launcher.online.get() and offline_only
         self.ini.set_enabled('mouse_create', t('Off online, as the free camera') if online else None)
 
     def mouse_panel(self, x, y, w, mouse_h, half, right):

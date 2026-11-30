@@ -93,8 +93,17 @@ static void States() {
     assert(R::RestartNote(v) == "Mouse in Create mode: after a restart");
     v.create_hooks = true;
     assert(R::StatusOf(R::MouseCreate, v).state == R::State::Live && R::RestartNote(v).empty());
+    // M-R17 (Ethan): online too; LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 greys it online, as before.
     v.online = true;
-    assert(R::StatusOf(R::MouseCreateSpeed, v).text == "Off online.");
+    assert(R::StatusOf(R::MouseCreateSpeed, v).state == R::State::Live);
+    assert(R::StatusOf(R::FreeCamera, v).state == R::State::Live);
+    v.mouse_freecam_offline_only = true;
+    assert(R::StatusOf(R::MouseCreateSpeed, v).text == "Off online (LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1).");
+    assert(R::StatusOf(R::Teleport, v).state == R::State::Greyed);
+    v.create_hooks = false;
+    assert(R::RestartNote(v).empty()); // off online: nothing waits for a restart
+    v.online = false;
+    assert(R::RestartNote(v) == "Mouse in Create mode: after a restart");
     // Trophies: LBPPC_TROPHIES=0 greys the switch, with the reason.
     v = R::Values{};
     assert(R::StatusOf(R::Trophies, v).state == R::State::Live);
@@ -140,6 +149,19 @@ static void Pages() {
     assert(R::PageFromName("recording") == R::PageCapture && R::PageFromName("Trophies") == R::PageGame);
     assert(R::PageFromName("nonsense") == -1 && R::PageFromName("7") == -1);
     assert(std::string(R::PageName(R::PageGame)) == "Game" && std::string(R::PageKey(R::PageCapture)) == "capture");
+    // M-R17: the Counter page is "Stats" for players; its key and the old name still open it.
+    assert(std::string(R::PageName(R::PageCounter)) == "Stats" && std::string(R::PageKey(R::PageCounter)) == "counter");
+    assert(R::PageFromName("stats") == R::PageCounter && R::PageFromName("Counter") == R::PageCounter);
+    // M-R17: the About page reads as one project made by its team, as equals.
+    std::string about;
+    for (int i = 0; i < R::AboutCount(); ++i) {
+        about += R::About(i).text;
+    }
+    assert(about.find("Ethan, sethlikepie and Emre_exe") != std::string::npos);
+    for (const char* word : {"merge", "their port", "co-owner", "port by", "other PC port"}) {
+        assert(about.find(word) == std::string::npos);
+    }
+    assert(about.find("GPL 3.0 or later") != std::string::npos);
     // The rows of each old page are on the page it maps to.
     assert(R::Get(R::Bloom).page == R::PageFromName("picture"));
     assert(R::Get(R::FreeCamera).page == R::PageFromName("camera"));

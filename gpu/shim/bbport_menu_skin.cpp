@@ -113,7 +113,10 @@ bool Switch(const char* id, bool* value, float k, bool stitched) {
     const float height = ImGui::GetFrameHeight() * 0.82f, width = height * 1.8f;
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     const float lift = (ImGui::GetFrameHeight() - height) * 0.5f;
-    const bool pressed = ImGui::InvisibleButton(id, ImVec2(width, ImGui::GetFrameHeight()));
+    // M-R17: EnableNav: an InvisibleButton is left out of controller and keyboard navigation unless asked (ImGui), which
+    // is why the switch rows (the whole Counter page) could not be reached with a controller or the arrow keys.
+    const bool pressed =
+        ImGui::InvisibleButton(id, ImVec2(width, ImGui::GetFrameHeight()), ImGuiButtonFlags_EnableNav);
     if (pressed) {
         *value = !*value;
     }
@@ -147,12 +150,19 @@ bool Stepper(const char* id, int* index, const char* const* labels, int count, f
     const float h = ImGui::GetFrameHeight();
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     // One navigable item the size of the whole stepper: left / right on it step, a click on an arrow steps.
-    ImGui::InvisibleButton("##stepper", ImVec2(width, h));
+    // M-R17: EnableNav (see Switch); while it has the focus, left / right belong to it, not to the navigation (which
+    // would otherwise move the focus to whatever lies left or right of it).
+    ImGui::InvisibleButton("##stepper", ImVec2(width, h), ImGuiButtonFlags_EnableNav);
     const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
     const bool focused = ImGui::IsItemFocused();
     const bool disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
     int step = 0;
     if (focused && !disabled) {
+        const ImGuiID item = ImGui::GetItemID();
+        for (ImGuiKey key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_GamepadDpadLeft,
+                             ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight}) {
+            ImGui::SetKeyOwner(key, item);
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft)) {
             step = -1;
         } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight)) {

@@ -12,7 +12,9 @@ namespace MenuRows {
 
 namespace {
 
-constexpr const char* PageNames[PageCount] = {"Frame rate", "Display", "Controls", "Counter",
+// M-R17 (Ethan): the Counter page is "Stats" for players; its key stays "counter" (the menu file's tab=, the log,
+// lbppc.ini menu_tab numbers), and "stats" names it too (PageFromName).
+constexpr const char* PageNames[PageCount] = {"Frame rate", "Display", "Controls", "Stats",
                                               "Game",       "Capture", "About"};
 constexpr const char* PageKeys[PageCount] = {"frame_rate", "display", "controls", "counter", "game", "capture", "about"};
 
@@ -81,9 +83,13 @@ Status MotionStatus(const Values& v) {
     }
     return {State::Live, "Applies at once."};
 }
+// M-R17 (Ethan): on online too; LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 keeps them offline only, as before 0.2.0.
+bool OffOnline(const Values& v) {
+    return v.online && v.mouse_freecam_offline_only;
+}
 Status MouseCreateStatus(const Values& v) {
-    if (v.online) {
-        return {State::Greyed, "Off online."};
+    if (OffOnline(v)) {
+        return {State::Greyed, "Off online (LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1)."};
     }
     if (!v.create_hooks) {
         return {State::AfterRestart, "After a restart: the Create hooks go in when the game starts with it on."};
@@ -91,7 +97,7 @@ Status MouseCreateStatus(const Values& v) {
     return {State::Live, "Applies at once."};
 }
 Status CounterStatus(const Values&) {
-    return {State::Live, "Applies at once; the counter shows while this page is open."};
+    return {State::Live, "Applies at once; the stats show while this page is open."};
 }
 Status LatencyStatus(const Values&) {
     return {State::Live, "Applies at once. Shows -- unless low latency (launcher) is on."};
@@ -121,8 +127,8 @@ Status RecordingSettingsStatus(const Values& v) {
     return {State::NextUse, "Used by the next recording."};
 }
 Status CameraStatus(const Values& v) {
-    if (v.online) {
-        return {State::Greyed, "Never online."};
+    if (OffOnline(v)) {
+        return {State::Greyed, "Off online (LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1)."};
     }
     if (!v.create_hooks) {
         return {State::Greyed, "Not on in this session."};
@@ -212,9 +218,9 @@ const Row Rows[RowCount] = {
      "This game's share of the graphics card's 3D engines. Sampled twice a second.", CounterStatus},
     {CounterColors, PageCounter, "Colour-coded values",
      "Green, amber or red values by how well the game keeps up. Off: plain grey.", CounterStatus},
-    {CounterCorner, PageCounter, "Corner", "The corner of the screen the counter sits in.", CounterStatus},
-    {CounterSize, PageCounter, "Text size", "The counter's text size, from half to three times.", CounterStatus},
-    {CounterOpacity, PageCounter, "Background opacity", "How dark the counter's background is; 0% is none.",
+    {CounterCorner, PageCounter, "Corner", "The corner of the screen the stats sit in.", CounterStatus},
+    {CounterSize, PageCounter, "Text size", "The stats' text size, from half to three times.", CounterStatus},
+    {CounterOpacity, PageCounter, "Background opacity", "How dark the stats' background is; 0% is none.",
      CounterStatus},
     {CounterLayout, PageCounter, "Layout",
      "One line (the values side by side; no graph) or one item per line.", CounterStatus},
@@ -231,10 +237,10 @@ const Row Rows[RowCount] = {
     {MuteBackground, PageGame, "Mute in the background",
      "Silences the game while its window is not the one in use.", MuteStatus},
     {MenuLook, PageGame, "Menu look",
-     "The look of this menu and the counter: LBPPC's, LittleBigPlanet 3 PC's sidebar, or plain.", Live},
+     "The look of this menu and the stats: LBPPC's, the blueprint look, or plain.", Live},
     // Capture
     {Recording, PageCapture, "Video recording (F9)",
-     "Records the game's picture and sound to a video file with your PC's video encoder. This menu and the counter "
+     "Records the game's picture and sound to a video file with your PC's video encoder. This menu and the stats "
      "are not recorded.",
      RecordingStatus},
     {RecordingSettings, PageCapture, "Video settings",
@@ -295,6 +301,9 @@ int PageFromName(const std::string& name) {
             return old.page;
         }
     }
+    if (name == "stats") {
+        return PageCounter;
+    }
     return -1;
 }
 
@@ -338,13 +347,46 @@ std::string RestartNote(const Values& values) {
     if (values.frame_rate_restart && !values.frame_rate_fixed_online) {
         add("Frame rate: after a restart");
     }
-    if (values.mouse_create && !values.create_hooks && !values.online) {
+    if (values.mouse_create && !values.create_hooks && !OffOnline(values)) {
         add("Mouse in Create mode: after a restart");
     }
     if (values.other_restart) {
         add("Upscaling: after a restart");
     }
     return note;
+}
+
+namespace {
+// Upstream credits and licences stay as the licences ask (README, LICENSE, the launcher's About page list them all).
+constexpr AboutBlock AboutBlocks[] = {
+    {nullptr, "A PC port of LittleBigPlanet 3 (PS4) that runs natively. Free and unofficial.", false},
+    {"Team",
+     "LBPPC is made and owned together by its team, as equals: Ethan, sethlikepie and Emre_exe. Thank you to everyone "
+     "who tests the betas and reports bugs.",
+     false},
+    {"Built with",
+     "shadPS4 (GPL 2.0 or later) and its LittleBigPlanet 3 work by sgdc3; the Bloodborne PC port (bbport) and its "
+     "contributors; gow3_pc by FelipePrado0; Dear ImGui (MIT); SDL 3 (zlib); FFmpeg (GPL); AMD FidelityFX FSR (MIT); "
+     "NVIDIA DLSS SDK; DejaVu Sans (Bitstream Vera license); Inter, Fredoka and Patrick Hand (SIL Open Font License "
+     "1.1) and Tabler Icons (MIT) for this menu. The full list is in the README and the launcher's About page.",
+     true},
+    // M-R17: LICENSE is the GPL 3.0 (the menu said 2.0); files under GPL 2.0 or later or MIT keep their own lines.
+    {"Licence",
+     "Free software under the GNU GPL 3.0 or later (LICENSE). Some files are under the GPL 2.0 or later or the MIT "
+     "licence, as their own notices say.",
+     true},
+    {nullptr,
+     "Not affiliated with Sony Interactive Entertainment, Media Molecule or Sumo Digital. You need your own copy of "
+     "the game.",
+     true},
+};
+} // namespace
+
+int AboutCount() {
+    return int(sizeof(AboutBlocks) / sizeof(*AboutBlocks));
+}
+const AboutBlock& About(int index) {
+    return AboutBlocks[index >= 0 && index < AboutCount() ? index : 0];
 }
 
 const char* StateName(State state) {
