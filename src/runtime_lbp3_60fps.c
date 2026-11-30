@@ -7257,11 +7257,21 @@ static void tp_before_sim(uint64_t game) {
     tp_guard_thing = pl.thing; tp_guard_until = now_ms() + tp_guard_ms; tp_guard_level = RD64(game + 0x70); tp_guard_blocked = 0;
     if (tp.debug2 && !tp.guard_on) { tpg_arm(cr, 1); tp.guard_on = 1; }
 }
+/* lbppc (M-R17): the free camera runs online too (Ethan). Its "Pause the game" skips this machine's simulation steps,
+ * which online would leave it behind the other players' (online steps in lockstep): never online. */
+static int fc_session_online(void) {
+    static int online = -1;
+    if (online < 0) {
+        const char *npid = getenv("BB_SHADNET_NPID"), *flag = getenv("BB_ONLINE");
+        online = (npid && *npid) || (flag && flag[0] == '1');
+    }
+    return online;
+}
 static ABI void lbp3_sim_step_hook(uint64_t game, uint64_t frames, uint32_t flag) {
     tp_before_sim(game); /* lbp3: F86 TELEPORT */
     f89_dbg_present('T'); /* lbp3: F89DBG, before each sim step (also with 60 fps off at launch) */
     lbp3_mouse_before_sim(g, game);
-    if (fc.on && fc.pause) { ++fc.n_skipped_steps; return; }
+    if (fc.on && fc.pause && !fc_session_online()) { ++fc.n_skipped_steps; return; }
     ((void (ABI *)(uint64_t, uint64_t, uint32_t))GADDR(G_SIM_STEP))(game, frames, flag);
 }
 static ABI void lbp3_frame_ui_hook(uint64_t add_ui, uint64_t post_ui) {
@@ -10909,9 +10919,10 @@ void runtime_lbp3_60fps_install(unsigned char *image, uint64_t size) {
             place_g = image;
     }
     /* lbppc (merge steps S1/X1, online guard): since 0.2.0 an online session (signed in to shadNet, or BB_ONLINE=1)
-     * installs the 60 fps passes as offline (Ethan's co-op test at 60 fps: "works like a charm"); run.py
-     * (scripts/frame_rate_env.py) sets LBPPC_FREECAM=0 online, so the free camera, teleport and Create mouse stay off
-     * there. LBPPC_60FPS_ONLINE=0 brings back the whole guard: nothing of this file online. */
+     * installs the 60 fps passes as offline (Ethan's co-op test at 60 fps: "works like a charm"). M-R17 (Ethan): the
+     * free camera, teleport and Create mouse run online too (the free camera's Pause never does: lbp3_sim_step_hook);
+     * LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 makes run.py (scripts/frame_rate_env.py) set LBPPC_FREECAM=0 online, the rule
+     * before. LBPPC_60FPS_ONLINE=0 brings back the whole guard: nothing of this file online. */
     {
         const char *npid = getenv("BB_SHADNET_NPID"), *online = getenv("BB_ONLINE"), *opt_out = getenv("LBPPC_60FPS_ONLINE");
         if (((npid && *npid) || (online && online[0] == '1')) && opt_out && !strcmp(opt_out, "0")) {

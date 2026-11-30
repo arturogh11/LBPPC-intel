@@ -46,13 +46,17 @@ class FrameRateEnvTest(unittest.TestCase):
         self.assertEqual(frame_rate_env.read_limit(self.ini('frame_rate_limit=60\nframe_rate_limit=120\n')), 120)
 
     def test_online_runs_the_limit_too(self):
-        # 0.2.0 (Ethan's co-op test at 60): online as offline, the free camera's hooks off there.
+        # 0.2.0 (Ethan's co-op test at 60): online as offline; M-R17: the free camera's hooks on there too, off only
+        # with LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1.
         for online in ({'BB_ONLINE': '1'}, {'BB_SHADNET_NPID': 'player'}, {'LBPPC_NP_USER': 'player'}):
             for opt in ({}, {'LBPPC_60FPS_ONLINE': '1'}):
                 env = dict(online, **opt)
                 self.assertIn('extra frames on', frame_rate_env.apply(env, self.ini('frame_rate_limit=144\n')))
                 self.assertEqual(env['LBPPC_FRAME_RATE_LIMIT'], '144')
                 self.assertEqual(env['LBPPC_60FPS'], frame_rate_env.DEFAULT_MODE)
+                self.assertNotIn('LBPPC_FREECAM', env)
+                env = dict(online, LBPPC_MOUSE_FREECAM_OFFLINE_ONLY='1', **opt)
+                frame_rate_env.apply(env, self.ini('frame_rate_limit=144\n'))
                 self.assertEqual(env['LBPPC_FREECAM'], '0')
         env = {}
         frame_rate_env.apply(env, self.ini('frame_rate_limit=60\n'))
@@ -149,15 +153,19 @@ class FrameRateEnvTest(unittest.TestCase):
         self.assertNotIn('LBPPC_FRAME_RATE_LIMIT', env)
         self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT']), ('0', '30'))
 
-    def test_create_mouse_installs_its_hooks_offline(self):
+    def test_create_mouse_installs_its_hooks(self):
         ini = self.ini('mouse_create=1\n')
         env = {}
         self.assertIn('Create mode mouse: on', frame_rate_env.session(env, ini))
         self.assertEqual(env['LBPPC_FREECAM'], '1')
         for online in ({'BB_SHADNET_NPID': 'player'}, {'BB_ONLINE': '1'}):
-            env = dict(online)
-            self.assertNotIn('Create mode mouse', frame_rate_env.session(env, ini))
-            self.assertEqual(env.get('LBPPC_FREECAM'), '0')  # online at 60: the camera hooks' free camera off
+            env = dict(online)  # M-R17 (Ethan): online too
+            self.assertIn('Create mode mouse: on', frame_rate_env.session(env, ini))
+            self.assertEqual(env['LBPPC_FREECAM'], '1')
+            for limit in ('frame_rate_limit=60\n', 'frame_rate_limit=30\n'):
+                env = dict(online, LBPPC_MOUSE_FREECAM_OFFLINE_ONLY='1')  # the rule before
+                self.assertNotIn('Create mode mouse', frame_rate_env.session(env, self.ini('mouse_create=1\n' + limit)))
+                self.assertNotEqual(env.get('LBPPC_FREECAM'), '1')
         env = {'LBPPC_FREECAM': '0'}  # a tester's choice
         frame_rate_env.session(env, ini)
         self.assertEqual(env['LBPPC_FREECAM'], '0')

@@ -37,7 +37,8 @@ RESTART_EXIT_CODE = 75  # the in-game menu's Apply and restart (probe.c runtime_
 # The log's header names every one of these that is set, from beta.env or elsewhere.
 TEST_SWITCHES = ('LBPPC_GPU_CLOCK_MHZ', 'LBPPC_MOTION_SENSORS', 'LBPPC_PIPELINE_WAIT_MS', 'LBPPC_SCREEN_CONSTANTS',
                  'LBPPC_VOICE_HASH_FIX', 'LBPPC_VOICE_FALLBACK', 'LBPPC_SORT_KEYS_FIX', 'LBPPC_FLUID_A',
-                 'LBPPC_PRESENT_PACE', 'LBPPC_FLIP_NOW', 'LBPPC_SIGNIN_FAIL_OFFLINE', 'LBPPC_60FPS_ONLINE')
+                 'LBPPC_PRESENT_PACE', 'LBPPC_FLIP_NOW', 'LBPPC_SIGNIN_FAIL_OFFLINE', 'LBPPC_60FPS_ONLINE',
+                 'LBPPC_MOUSE_FREECAM_OFFLINE_ONLY', 'LBPPC_GAME_SETTINGS')
 
 
 def secret_switch(name):

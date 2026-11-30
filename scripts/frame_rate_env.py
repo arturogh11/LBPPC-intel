@@ -22,6 +22,12 @@ def online_at_30(env: dict) -> bool:
     """LBPPC_60FPS_ONLINE=0: online sessions stay at 30 (the rule before 0.2.0)."""
     return env.get('LBPPC_60FPS_ONLINE', '') == '0'
 
+
+def offline_only(env: dict) -> bool:
+    """LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1: the Create mouse, the free camera and teleport stay off online (the rule
+    before 0.2.0; M-R17, Ethan: on online by default)."""
+    return env.get('LBPPC_MOUSE_FREECAM_OFFLINE_ONLY', '') == '1'
+
 # The slow-PC start-up rule (merge M-R7, LBPPC_60FPS_SLOW_START=1, off by default; E8): the game writes this file next
 # to lbppc.ini during a 60 fps session (gpu/shim/lbp3_frame_rate.cpp). A session on the same GPU (BB_GPU_ID) that
 # stepped the game under SLOW_STEPS times a second over at least SLOW_WINDOWS 5 s windows starts the next one at 30.
@@ -108,9 +114,10 @@ def apply(env: dict, ini: Path) -> str:
                     f'steps a second (under {SLOW_STEPS}; LBPPC_60FPS_SLOW_START)')
     env['LBPPC_FRAME_RATE_LIMIT'] = str(limit)
     env.setdefault('LBPPC_60FPS', DEFAULT_MODE)
-    if online:
-        # The 60 fps hooks bring the free camera's (and teleport's, the Create mouse's) with them: off online, as
-        # before 0.2.0 (src/runtime_lbp3_60fps.c, LBP3_FREECAM=0). A tester's LBPPC_FREECAM is kept.
+    if online and offline_only(env):
+        # The 60 fps hooks bring the free camera's (and teleport's, the Create mouse's) with them. M-R17 (Ethan): on
+        # online too; LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 keeps them off online, as before (src/runtime_lbp3_60fps.c,
+        # LBP3_FREECAM=0). A tester's LBPPC_FREECAM is kept.
         env.setdefault('LBPPC_FREECAM', '0')
     with_fg = f', frame generation {frame_gen} too' if frame_gen != 'off' else ''
     # Assigned, not defaulted: the launcher always sets LBPPC's 30 FPS pacing (BB_VBLANK_HZ=0, BB_FPS_LIMIT=30 from
@@ -129,9 +136,9 @@ def online(env: dict) -> bool:
 def create_mouse(env: dict, ini: Path) -> str:
     """merge M-R11: the Create mode mouse (lbppc.ini mouse_create=1: the launcher's Controls page, the menu's Controls
     page) runs on LittleBigPlanet 3 PC's camera hooks. A session with the extra frames has them; one at 30 installs
-    them only with LBPPC_FREECAM=1 (src/runtime_lbp3_60fps.c fc_install_standalone), set here, offline only (the
-    runtime keeps the free camera, teleport and mouse off online too). A tester's LBPPC_FREECAM is kept."""
-    if read_key(ini, 'mouse_create', '0') != '1' or online(env) or 'LBPPC_FREECAM' in env:
+    them only with LBPPC_FREECAM=1 (src/runtime_lbp3_60fps.c fc_install_standalone), set here. M-R17 (Ethan): online
+    too; LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 keeps it offline only. A tester's LBPPC_FREECAM is kept."""
+    if read_key(ini, 'mouse_create', '0') != '1' or (online(env) and offline_only(env)) or 'LBPPC_FREECAM' in env:
         return ''
     env['LBPPC_FREECAM'] = '1'
     return 'Create mode mouse: on (its hooks installed for this session)'
