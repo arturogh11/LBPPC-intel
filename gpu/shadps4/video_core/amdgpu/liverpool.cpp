@@ -31,6 +31,7 @@
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
+#include "video_core/renderer_vulkan/lbppc_async_downloads.h"
 
 // lbppc diagnostics (#43): LBPPC_PARTICLE_LOG: how deep the graphics stream is in debug-marker scopes whose name
 // holds "article" (the game's particle passes), read by the rasterizer to name those passes' programs.
@@ -387,9 +388,12 @@ void RunEventWriteEop(Vulkan::Rasterizer& rasterizer, const u8* data) {
         const char* env = std::getenv("LBP3_ASYNC_FENCES");
         return env && env[0] == '1';
     }();
-    if (async_fences && !Lbp3Toggle::Disabled(Lbp3Toggle::AsyncFences)) {
+    // lbppc: not with LBPPC_ASYNC_DOWNLOADS (that label would not wait for queued download bytes).
+    if (async_fences && !Lbp3Toggle::Disabled(Lbp3Toggle::AsyncFences) && !LbppcAsyncDownloads::Enabled()) {
         Lbp3Copy::AfterCopies([eop] { SignalEop(eop); });
-    } else if (Vulkan::DrawPipe::OnStageB() && !Lbp3Toggle::Disabled(Lbp3Toggle::RecorderFences)) {
+    } else if ((Vulkan::DrawPipe::OnStageB() || LbppcAsyncDownloads::Enabled()) &&
+               !Lbp3Toggle::Disabled(Lbp3Toggle::RecorderFences)) {
+        // lbppc: with LBPPC_ASYNC_DOWNLOADS on stage A too (behind queued download bytes, no GPU wait).
         // The draw recording thread does not wait: the Vulkan recording thread signals the
         // fence after the copies queued before it.
         rasterizer.SignalAfterHostCopies([eop] { SignalEop(eop); });
@@ -425,7 +429,8 @@ void RunReleaseMem(Vulkan::Rasterizer& rasterizer, const u8* data) {
     Lbp3Stats::NoteLabel(); // F43 Step 0 (Option B estimate)
     const auto task = *reinterpret_cast<const ReleaseMemTask*>(data);
     rasterizer.ProcessDownloadImages();
-    if (Vulkan::DrawPipe::OnStageB() && !Lbp3Toggle::Disabled(Lbp3Toggle::RecorderFences)) {
+    if ((Vulkan::DrawPipe::OnStageB() || LbppcAsyncDownloads::Enabled()) &&
+        !Lbp3Toggle::Disabled(Lbp3Toggle::RecorderFences)) {
         // As for EOP: the Vulkan recording thread writes the label after the copies queued
         // before it, the draw recording thread does not wait.
         rasterizer.SignalAfterHostCopies([task] { SignalReleaseMem(task); });
@@ -584,17 +589,35 @@ void RunZpassDump(Vulkan::Rasterizer& rasterizer, const u8* data) {
 void RunEventWriteEos(Vulkan::Rasterizer& rasterizer, const u8* data) {
     Lbp3Stats::NoteLabel(); // F43 Step 0 (Option B estimate)
     const auto& event_eos = *reinterpret_cast<const PM4CmdEventWriteEos*>(data);
-    // Copies deferred to the recording thread precede writes the guest sees.
-    rasterizer.WaitHostCopies();
-    rasterizer.WaitDeferredSignals();
-    rasterizer.ProcessDownloadImages();
-    event_eos.SignalFence([](void* address, u64 value, u32 num_bytes) {
+    const auto eos_write = [](void* address, u64 value, u32 num_bytes) {
         auto* memory = Core::Memory::Instance();
         Lbp3WriteLog::Note(reinterpret_cast<u64>(address), &value, num_bytes, Lbp3WriteLog::Fence);
         if (!memory->TryWriteBacking(address, &value, num_bytes)) {
             memcpy(address, &value, num_bytes);
         }
-    });
+    };
+    // lbppc (LBPPC_ASYNC_DOWNLOADS=1, lbppc_async_downloads.h): as EOP does on stage B, the label is
+    // written after the copies and the earlier labels, and after download bytes still queued: the GPU
+    // thread does not wait for the GPU here. On either thread (A or B): measured, this end-of-shader
+    // label follows the per-frame downloads on the GPU command thread (stage A).
+    if (LbppcAsyncDownloads::Enabled() &&
+        event_eos.command == PM4CmdEventWriteEos::Command::SignalFence &&
+        !Lbp3Toggle::Disabled(Lbp3Toggle::RecorderFences)) {
+        rasterizer.ProcessDownloadImages();
+        rasterizer.SignalAfterHostCopies([eos = event_eos, eos_write] { eos.SignalFence(eos_write); });
+        return;
+    }
+    // Copies deferred to the recording thread precede writes the guest sees.
+    rasterizer.WaitHostCopies();
+    rasterizer.WaitDeferredSignals();
+    rasterizer.ProcessDownloadImages();
+    if (LbppcAsyncDownloads::Enabled()) {
+        rasterizer.WaitDeferredSignals(); // lbppc: not before the download bytes queued just now
+    }
+    if (LbppcAsyncDownloads::Check() && event_eos.command == PM4CmdEventWriteEos::Command::SignalFence) {
+        LbppcAsyncDownloads::LabelWritten(LbppcAsyncDownloads::Get().jobs_issued.load(std::memory_order_relaxed));
+    }
+    event_eos.SignalFence(eos_write);
     if (event_eos.command == PM4CmdEventWriteEos::Command::GdsStore) {
         ASSERT(event_eos.size == 1);
         const auto start = std::chrono::steady_clock::now();
@@ -2106,6 +2129,18 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             }
             if (rasterizer && !drain_all) {
                 rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonCompute);
+            }
+            // lbppc (LBPPC_ASYNC_DOWNLOADS=1, lbppc_async_downloads.h): the label is written after the
+            // copies, the earlier labels and the download bytes still queued, without the GPU thread
+            // waiting for the GPU (measured: this wait took over the one the downloads left).
+            if (rasterizer && LbppcAsyncDownloads::Enabled() &&
+                release_mem->data_sel != DataSelect::GdsMemStore &&
+                !Lbp3Toggle::Disabled(Lbp3Toggle::RecorderFences)) {
+                rasterizer->OnFence();
+                const ReleaseMemTask task{*release_mem, queue.pipe_id};
+                rasterizer->SignalAfterHostCopies([task] { SignalReleaseMem(task); });
+                compute_release_unflushed = true;
+                break;
             }
             // lbp3: copies deferred to the recording thread precede writes the guest sees, and
             // so do graphics fences deferred to it (the pipe was drained before this packet).

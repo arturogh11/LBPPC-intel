@@ -2066,3 +2066,74 @@ the sync path downloads every frame.
 Diagnostics kept (off unless `LBPPC_PROFILE=1`): `Sync downloads:` (texture_cache.cpp), `EOS GDS stores:`
 (liverpool.cpp), the `Readback:` line's "with GPU data" count (buffer_cache.cpp). Tools (git-ignored out/tools):
 gasbatch.ps1 (gas route launches, `-Affinity <hex>`), gasperf.py, hostprof.py, hostdiff.py.
+
+## Per-frame sync downloads off the GPU thread (`LBPPC_ASYNC_DOWNLOADS`, 2026-12-01): built, OFF by default
+
+The design above, built behind `LBPPC_ASYNC_DOWNLOADS=1` (default 0 = the GPU thread waits, as before).
+`video_core/renderer_vulkan/lbppc_async_downloads.h` describes it; in short:
+- `TextureCache::ProcessDownloadImages` (sync path) records the copies as before, then `Flush()`es instead of
+  `Finish()` and hands the batch ("job") to the scheduler's new guest-write thread (`Scheduler::QueueGuestWrite`): it
+  waits for that submission's tick, writes the bytes (`WriteDownload`, the old loop incl. the #43 `LBPPC_DISPATCH_LOG`
+  line), then the job counts as done. The job is a deferred signal, so `WaitDeferredSignals()` (WriteData, flip, ZPASS,
+  the GDS-store EOS, ...) still waits for it. Staging goes back to the pool on the GPU thread.
+- Labels: `SignalAfterHostCopies` runs each label through `RunOrQueueGuestWrite`: at once when nothing is queued, else
+  behind the queued jobs (FIFO), so a label issued after a download is never written before its bytes. With the switch
+  on, the labels that follow the downloads use that path on stage A too (it is where they run here: the first build only
+  deferred jobs and the GPU thread waited for them at the next label instead): EOS SignalFence (`RunEventWriteEos`),
+  EOP / RELEASE_MEM (`RunEventWriteEop` / `RunReleaseMem`) and the compute queue's unpipelined RELEASE_MEM (not GDS
+  stores). `LBP3_ASYNC_FENCES` is ignored while the switch is on (it bypasses the queue).
+- Image downloads that write guest memory from the GPU thread (`DownloadImageMemory`, F111 captures) first let queued
+  jobs finish (`WaitAsyncDownloads`; counted as "overlap waits": 0 in every run).
+- Proof switch `LBPPC_ASYNC_DOWNLOADS_CHECK=1` (either mode): every job gets a number in GPU-thread order, every label
+  carries the number of the last job issued before it; when the label is written it counts "late" if that job's bytes
+  are not in guest memory yet, and hashes that job's guest memory against the downloaded bytes (XXH3; "mismatched").
+  `Async downloads:` line every 5 s (with `LBPPC_PROFILE=1` or the check), incl. the GPU thread's remaining waits by
+  caller.
+
+**The "queued 0" question:** not a bug. `LBP3_DEFERRED_READBACK=1` logs `queued 0` only in the windows before the
+level (loading); in play it queues 600 per 5 s (dA4.log: the same two images per frame, 120/s). (That mode also turns
+F111 captures off.)
+
+**Correctness (numbers only, no picture viewed):**
+- Label order / bytes: every run with the check on (on: acB1, adB2, adB3, hB1, hB2, cB1-cB3, pxB1-2; off: hA2, hA3,
+  cA1-cA3, pxA1-2): **late 0, mismatched 0, superseded 0**; each run verified 7,915-27,031 job ranges (both images and the
+  128 KiB volume, every frame).
+- #43 volume (manor, `LBPPC_DISPATCH_LOG=1`, acA1 off / acB1 on): first volume download line the same, `zero 32768 means
+  177.0 177.0 177.0 0.0 pitch 64`, then all-zero downloads in both (51 / 43 lines). The volume's bytes are among the
+  verified ranges above.
+- Picture: the flare movie (a2.plan, 1080p, pxA1/pxA2 off, pxB1/pxB2 on): all 13 frames per run within A-vs-A noise
+  (orange 1.19/1.42 % off, 1.30/1.24 % on at the orange frame, others within 0.02 %; black within 0.5 %; jump within
+  1.3 of the off runs except the first, 69.9/76.2 off vs 77.4/73.0 on). Pod / map probes 0.5-0.7 / 1.6-1.8 in all.
+- No error lines, no exits in 24 launches.
+
+**Performance** (manor gas route, out/runs/manor.plan, output 3840x2160 FSR 3.1 Native AA, RTX 4090, 7800X3D; runs
+interleaved A/B, CPU idle before each; `python out/tools/asyncsum.py <log>`):
+
+| GPU-bound: frame rate limit 120 (`LBPPC_FRAME_RATE_LIMIT=120`), 8 cores | off (gA1, hA2, hA3) | on (gB1, gB2, hB1, hB2) |
+|---|---|---|
+| presents/s in play (mean of runs) | 104.2 / 101.9 / 104.4 = 103.5 | 104.3 / 104.8 / 104.9 / 106.0 = 105.0 |
+| gas windows FPS | 101.9 / 94.0 / 101.5 = 99.1 | 105.5 / 105.0 / 106.2 / 106.3 = 105.8 |
+| calm windows FPS | 110.5 / 106.5 / 111.7 = 109.6 | 104.7 / 106.1 / 107.5 / 110.1 = 107.1 |
+| present interval p99 (median of 5 s windows) | 16.2 / 15.3 / 15.0 ms | 12.0 / 11.7 / 12.0 / 12.0 ms |
+| frames over 1.5x median | 754 / 902 / 703 | 607 / 572 / 562 / 509 |
+| GPU thread blocked on GPU ticks | 12.5 / 12.1 / 12.5 % | 0.1 % |
+| GPU thread CPU (gas / calm) | 72 / 63 % | 89-91 / 85-87 % |
+
+| CPU-bound: 4 cores (affinity F), limit 60 | off (cA1, cA2, cA3) | on (cB1, cB2, cB3) |
+|---|---|---|
+| presents/s in play | 56.1 / 56.9 / 56.2 = 56.4 | 58.1 / 58.2 / 58.3 = 58.2 |
+| gas windows FPS (min) | 57.5 (51.2) / 53.0 (32.3) / 56.7 (47.0) | 56.6 (47.2) / 59.7 (59.0) / 57.8 (51.4) |
+| frames over 1.5x median | 236 / 125 / 216 | 200 / 132 / 196 |
+| GPU thread blocked on GPU ticks | 6.9 / 7.2 / 6.6 % | 0.1 % |
+
+gB1/gB2 are the build before the compute RELEASE_MEM change (the GPU thread then still waited 7.4 s per run there);
+hB1/hB2 after it (remaining waits: 105 ms per run, WriteData). hA1 is left out (the level never loaded; 30 FPS all run).
+Reading: the GPU-thread wait is gone (12 % -> 0.1 %); gas windows +7 % and long frames -28 % when GPU-bound, +3 % presents
+on 4 cores; the calm windows at 120 are 2 % lower on average (within the off runs' own 106.5-111.7 spread). The GPU
+thread's CPU share rises ~20 points: it now runs on (more polling of compute queues parked at WAIT_REG_MEM on labels
+written later) instead of sleeping in the semaphore wait; the whole process rose ~3 % in one sampled window (205 vs 199 % of a core).
+**Proposal:** turn it on for beta 3 (or as a beta 2 tester switch first: the tester's 5070 Ti at 4K is the case it is
+for); default not changed here.
+
+Build: out/gpu-sync (-j4, c983de7 + the beta 2 version edits of 6e396c5 + this change). Tools (git-ignored out/tools): asyncbatch.ps1 (A/B launches,
+`-Res`, `-Affinity`, `-Plan`; stops instead of waiting when another launch runs), asyncsum.py.

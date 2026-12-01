@@ -12,6 +12,7 @@
 #include <functional>
 
 #include "lbp3_copy.h"
+#include "video_core/renderer_vulkan/lbppc_async_downloads.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "lbp3_toggles.h"
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
@@ -209,34 +210,135 @@ std::unique_ptr<RecordChunk> Scheduler::AcquireChunk() {
 }
 
 void Scheduler::SignalAfterHostCopies(std::function<void()> signal) {
+    // lbppc (LBPPC_ASYNC_DOWNLOADS / _CHECK): the label notes the last download job issued before it
+    // and, when written, checks that job's bytes are in guest memory (lbppc_async_downloads.h).
+    if (LbppcAsyncDownloads::Enabled() || LbppcAsyncDownloads::Check()) {
+        const u64 seq = LbppcAsyncDownloads::Get().jobs_issued.load(std::memory_order_relaxed);
+        signal = [inner = std::move(signal), seq] {
+            LbppcAsyncDownloads::LabelWritten(seq);
+            inner();
+        };
+    }
     if (!IsRecordingDeferred()) {
         WaitHostCopies();
+        if (gw_started.load(std::memory_order_acquire)) {
+            // lbppc: not before the download bytes still queued, nor earlier deferred labels.
+            WaitDeferredSignals();
+        }
         signal();
         return;
     }
     Lbp3Copy::FlushBatch();
     deferred_signals_issued.fetch_add(1, std::memory_order_relaxed);
-    Record([signal = std::move(signal), done = deferred_signals_done](vk::CommandBuffer) mutable {
-        Lbp3Copy::AfterCopies([signal = std::move(signal), done = std::move(done)] {
-            signal();
-            done->fetch_add(1, std::memory_order_release);
+    Record([this, signal = std::move(signal), done = deferred_signals_done](vk::CommandBuffer) mutable {
+        Lbp3Copy::AfterCopies([this, signal = std::move(signal), done = std::move(done)] {
+            // lbppc: runs at once unless download bytes are queued (LBPPC_ASYNC_DOWNLOADS).
+            RunOrQueueGuestWrite([signal, done] {
+                signal();
+                done->fetch_add(1, std::memory_order_release);
+            });
         });
     });
     KickRecording(true);
 }
 
-void Scheduler::WaitDeferredSignals() {
+void Scheduler::WaitDeferredSignals(std::source_location caller) {
     const u64 issued = deferred_signals_issued.load(std::memory_order_relaxed);
     if (deferred_signals_done->load(std::memory_order_acquire) >= issued ||
         Lbp3Toggle::Disabled(Lbp3Toggle::OrderedGuestWrites)) {
         return;
     }
     Lbp3Stats::WaitTimer timer{Lbp3Stats::host_copies_wait_ns};
+    // lbppc (LBPPC_ASYNC_DOWNLOADS): waits that may include queued download jobs (the GPU).
+    const bool jobs = gw_started.load(std::memory_order_relaxed);
+    const auto start = jobs ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     KickRecording(true);
     while (deferred_signals_done->load(std::memory_order_acquire) < issued) {
         // Helps the copy threads the signals wait for.
         Lbp3Copy::WaitAsync();
         std::this_thread::yield();
+    }
+    if (jobs) {
+        LbppcAsyncDownloads::NoteDirectWait(caller.file_name(), caller.line(),
+                                            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                std::chrono::steady_clock::now() - start).count());
+    }
+}
+
+void Scheduler::QueueGuestWrite(u64 tick, std::function<void()> write) {
+    deferred_signals_issued.fetch_add(1, std::memory_order_relaxed);
+    {
+        std::scoped_lock lk{gw_mutex};
+        if (!gw_started.load(std::memory_order_relaxed)) {
+            gw_thread = std::jthread(std::bind_front(&Scheduler::GuestWriterThread, this));
+            gw_started.store(true, std::memory_order_release);
+        }
+        gw_queue.push_back({tick, [write = std::move(write), done = deferred_signals_done] {
+                                write();
+                                done->fetch_add(1, std::memory_order_release);
+                            }});
+    }
+    gw_cv.notify_one();
+}
+
+void Scheduler::RunOrQueueGuestWrite(std::function<void()> write) {
+    if (!gw_started.load(std::memory_order_acquire)) {
+        write();
+        return;
+    }
+    {
+        std::unique_lock lk{gw_mutex};
+        if (!gw_queue.empty() || gw_busy) {
+            gw_queue.push_back({0, std::move(write)});
+            LbppcAsyncDownloads::Get().labels_queued.fetch_add(1, std::memory_order_relaxed);
+            lk.unlock();
+            gw_cv.notify_one();
+            return;
+        }
+    }
+    write();
+}
+
+void Scheduler::WaitGuestWrites() {
+    if (!gw_started.load(std::memory_order_acquire)) {
+        return;
+    }
+    while (true) {
+        {
+            std::scoped_lock lk{gw_mutex};
+            if (gw_queue.empty() && !gw_busy) {
+                return;
+            }
+        }
+        std::this_thread::yield();
+    }
+}
+
+void Scheduler::GuestWriterThread(std::stop_token stoken) {
+    Common::SetCurrentThreadName("lbppc:GuestWrites");
+    while (true) {
+        GuestWrite entry;
+        {
+            std::unique_lock lk{gw_mutex};
+            gw_cv.wait(lk, stoken, [this] { return !gw_queue.empty(); });
+            if (gw_queue.empty()) {
+                return; // stop requested
+            }
+            entry = std::move(gw_queue.front());
+            gw_queue.pop_front();
+            gw_busy = true;
+        }
+        if (entry.tick) {
+            const auto start = std::chrono::steady_clock::now();
+            work_semaphore.Wait(entry.tick);
+            LbppcAsyncDownloads::Get().job_wait_ns.fetch_add(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
+                    .count(),
+                std::memory_order_relaxed);
+        }
+        entry.write();
+        std::scoped_lock lk{gw_mutex};
+        gw_busy = false;
     }
 }
 

@@ -847,7 +847,17 @@ public:
     /// fences, flip): waits until every signal handed to SignalAfterHostCopies ran, so that
     /// the write cannot overtake an earlier fence. Otherwise the guest, seeing the later value,
     /// may free memory the earlier fence then writes into (corrupted heap, guest fault).
-    void WaitDeferredSignals();
+    void WaitDeferredSignals(std::source_location caller = std::source_location::current());
+
+    /// lbppc (LBPPC_ASYNC_DOWNLOADS, lbppc_async_downloads.h): `write` runs on the guest-write thread
+    /// once the GPU reached `tick` (submitted), after every guest write queued before it. Counts as a
+    /// deferred signal: WaitDeferredSignals() waits for it. Called by the thread recording (A or B).
+    void QueueGuestWrite(u64 tick, std::function<void()> write);
+    /// lbppc: runs `write` now when no guest write is queued, else queues it behind them (labels
+    /// stay behind the download bytes written before them).
+    void RunOrQueueGuestWrite(std::function<void()> write);
+    /// lbppc: waits until every queued guest write ran.
+    void WaitGuestWrites();
 
     /// lbp3: breadcrumb id of the open render pass (light breadcrumbs), 0 when none.
     [[nodiscard]] u32 CrumbPass() const noexcept {
@@ -980,6 +990,20 @@ private:
     bool recording_threaded{false};
     std::jthread recorder_thread;
     tracy::VkCtxScope* profiler_scope{};
+
+    // lbppc (LBPPC_ASYNC_DOWNLOADS): guest writes that wait for the GPU, in order. Declared last:
+    // the thread stops (and joins) before the rest of the scheduler goes.
+    void GuestWriterThread(std::stop_token stoken);
+    struct GuestWrite {
+        u64 tick;
+        std::function<void()> write;
+    };
+    std::mutex gw_mutex;
+    std::condition_variable_any gw_cv;
+    std::deque<GuestWrite> gw_queue;
+    bool gw_busy = false;              ///< the thread runs an entry (guarded by gw_mutex)
+    std::atomic<bool> gw_started{false};
+    std::jthread gw_thread;
 };
 
 } // namespace Vulkan

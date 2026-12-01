@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/lbppc_async_downloads.h"
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
 #include "video_core/texture_cache/aliasing.h"
 #include "video_core/texture_cache/host_compatibility.h"
@@ -126,6 +127,7 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
 }
 
 TextureCache::~TextureCache() {
+    scheduler.WaitGuestWrites(); // lbppc: queued download jobs use this cache (LBPPC_ASYNC_DOWNLOADS)
     if (deferred_readbacks) {
         scheduler.Finish();
         std::scoped_lock lock{readback_mutex};
@@ -243,6 +245,7 @@ void TextureCache::ProcessCaptureImages() {
         capture_dump_sources.clear();
     }
     if (pending.empty()) return;
+    WaitAsyncDownloads(); // lbppc: older download bytes land first (LBPPC_ASYNC_DOWNLOADS)
     const auto capture_start = std::chrono::steady_clock::now();
     scheduler.WaitHostCopies();
     scheduler.Finish();
@@ -412,6 +415,18 @@ void TextureCache::ProcessDownloadImages() {
         return;
     }
     std::unique_lock lk{download_images_mutex};
+    if (LbppcAsyncDownloads::Enabled()) {
+        // lbppc: staging of the async downloads already written goes back to the pool here.
+        std::vector<Vulkan::StagingBufferRef> done;
+        {
+            std::scoped_lock done_lock{async_done_mutex};
+            done.swap(async_done_staging);
+        }
+        for (const auto& staging : done) {
+            runtime.GetStagingPool().FreeDeferred(staging);
+        }
+    }
+    LbppcAsyncDownloads::Report();
     boost::container::small_vector<PendingDownload, 16> pending;
     for (const ImageId image_id : download_images) {
         if (auto download = RecordImageDownload(image_id)) {
@@ -420,6 +435,39 @@ void TextureCache::ProcessDownloadImages() {
     }
     download_images.clear();
     if (pending.empty()) {
+        return;
+    }
+    // lbppc (LBPPC_ASYNC_DOWNLOADS / _CHECK, lbppc_async_downloads.h): this batch's number, in order
+    // with the labels issued after it.
+    auto& async_state = LbppcAsyncDownloads::Get();
+    const bool async_track = LbppcAsyncDownloads::Enabled() || LbppcAsyncDownloads::Check();
+    const u64 job_seq = async_track ? async_state.jobs_issued.fetch_add(1, std::memory_order_relaxed) + 1 : 0;
+    if (LbppcAsyncDownloads::Enabled()) {
+        // The copies go to the GPU now; the guest-write thread waits for them, writes the bytes, and
+        // the labels issued after this point are written after that (Scheduler::QueueGuestWrite).
+        const u64 tick = scheduler.CurrentTick();
+        scheduler.Flush();
+        async_state.jobs.fetch_add(1, std::memory_order_relaxed);
+        scheduler.QueueGuestWrite(
+            tick, [this, downloads = std::vector<PendingDownload>(pending.begin(), pending.end()), job_seq] {
+                std::vector<LbppcAsyncDownloads::Range> ranges;
+                for (const PendingDownload& download : downloads) {
+                    download.staging.Invalidate();
+                    WriteDownload(download);
+                    if (LbppcAsyncDownloads::Check()) {
+                        ranges.push_back({download.guest_address, download.size,
+                                          LbppcAsyncDownloads::Hash(download.staging.mapped, download.size)});
+                    }
+                }
+                if (LbppcAsyncDownloads::Check()) {
+                    LbppcAsyncDownloads::NoteJob(job_seq, std::move(ranges));
+                }
+                LbppcAsyncDownloads::Get().jobs_done.store(job_seq, std::memory_order_release);
+                std::scoped_lock done_lock{async_done_mutex};
+                for (const PendingDownload& download : downloads) {
+                    async_done_staging.push_back(download.staging);
+                }
+            });
         return;
     }
     const auto sync_start = std::chrono::steady_clock::now();
@@ -455,29 +503,55 @@ void TextureCache::ProcessDownloadImages() {
             window = now;
         }
     }
+    std::vector<LbppcAsyncDownloads::Range> ranges;
     for (const PendingDownload& download : pending) {
         download.staging.Invalidate();
-        // lbppc diagnostics (#43, merge M-R5): LBPPC_DISPATCH_LOG: a downloaded volume's bytes (zero count, channel
-        // means), as DownloadImageMemory prints for its sync downloads; with their batched downloads (this path, the
-        // one CPU reads take) the line was missing, so the wind volume's download could not be seen in a log.
-        static const bool dispatch_log = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
-        static u32 volume_downloads = 0;
-        if (dispatch_log && download.is_volume && volume_downloads++ % 150 == 0) {
-            const u8* p = static_cast<const u8*>(download.staging.mapped);
-            u64 zeros = 0, sum[4] = {};
-            for (u32 k = 0; k < download.size; ++k) {
-                zeros += p[k] == 0;
-                sum[k & 3] += p[k];
-            }
-            const double n = double(std::max<u32>(download.size / 4, 1));
-            std::printf("Dispatch log: volume download %#llx bytes %u (batched) zero %llu means %.1f %.1f %.1f "
-                        "%.1f pitch %u\n",
-                        (unsigned long long)download.guest_address, download.size, (unsigned long long)zeros,
-                        sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n, download.pitch);
+        WriteDownload(download);
+        if (LbppcAsyncDownloads::Check()) {
+            ranges.push_back({download.guest_address, download.size,
+                              LbppcAsyncDownloads::Hash(download.staging.mapped, download.size)});
         }
-        Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(download.guest_address),
-                                                  download.staging.mapped, download.size);
         runtime.GetStagingPool().FreeDeferred(download.staging);
+    }
+    if (async_track) {
+        if (LbppcAsyncDownloads::Check()) {
+            LbppcAsyncDownloads::NoteJob(job_seq, std::move(ranges));
+        }
+        async_state.jobs_done.store(job_seq, std::memory_order_release);
+    }
+}
+
+void TextureCache::WriteDownload(const PendingDownload& download) {
+    // lbppc diagnostics (#43, merge M-R5): LBPPC_DISPATCH_LOG: a downloaded volume's bytes (zero count, channel
+    // means), as DownloadImageMemory prints for its sync downloads; with their batched downloads (this path, the
+    // one CPU reads take) the line was missing, so the wind volume's download could not be seen in a log.
+    static const bool dispatch_log = std::getenv("LBPPC_DISPATCH_LOG") != nullptr;
+    static u32 volume_downloads = 0;
+    if (dispatch_log && download.is_volume && volume_downloads++ % 150 == 0) {
+        const u8* p = static_cast<const u8*>(download.staging.mapped);
+        u64 zeros = 0, sum[4] = {};
+        for (u32 k = 0; k < download.size; ++k) {
+            zeros += p[k] == 0;
+            sum[k & 3] += p[k];
+        }
+        const double n = double(std::max<u32>(download.size / 4, 1));
+        std::printf("Dispatch log: volume download %#llx bytes %u (batched) zero %llu means %.1f %.1f %.1f "
+                    "%.1f pitch %u\n",
+                    (unsigned long long)download.guest_address, download.size, (unsigned long long)zeros,
+                    sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n, download.pitch);
+    }
+    Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(download.guest_address),
+                                              download.staging.mapped, download.size);
+}
+
+void TextureCache::WaitAsyncDownloads() {
+    if (!LbppcAsyncDownloads::Enabled()) {
+        return;
+    }
+    auto& s = LbppcAsyncDownloads::Get();
+    if (s.jobs_done.load(std::memory_order_acquire) < s.jobs_issued.load(std::memory_order_relaxed)) {
+        s.overlap_waits.fetch_add(1, std::memory_order_relaxed);
+        scheduler.WaitGuestWrites();
     }
 }
 
@@ -543,6 +617,7 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
     if (False(image.flags & ImageFlagBits::GpuModified)) {
         return;
     }
+    WaitAsyncDownloads(); // lbppc: older download bytes land first (LBPPC_ASYNC_DOWNLOADS)
     const u32 download_size = image.info.pitch * image.info.size.height * image.info.size.depth *
                               image.info.resources.layers * (image.info.num_bits / 8);
     ASSERT(download_size <= image.info.guest_size);

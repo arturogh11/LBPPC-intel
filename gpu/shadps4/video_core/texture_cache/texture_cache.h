@@ -549,6 +549,16 @@ private:
     std::optional<PendingDownload> RecordImageDownload(ImageId image_id);
     /// lbp3: staging bytes for a download of `image` (host-format size, at least guest_bytes).
     u64 StagingSize(const Image& image, const vk::BufferImageCopy& copy, u64 guest_bytes);
+    /// lbppc: writes a finished batched download to guest memory (on the GPU thread, or with
+    /// LBPPC_ASYNC_DOWNLOADS=1 on the scheduler's guest-write thread; lbppc_async_downloads.h).
+    void WriteDownload(const PendingDownload& download);
+    /// lbppc (LBPPC_ASYNC_DOWNLOADS): before another write of image bytes to guest memory from this
+    /// thread, the queued download bytes (older) are written first, so they cannot land over it.
+    void WaitAsyncDownloads();
+    /// lbppc (LBPPC_ASYNC_DOWNLOADS): staging the guest-write thread is done with; freed on the GPU
+    /// thread (the staging pool is not thread-safe).
+    std::mutex async_done_mutex;
+    std::vector<Vulkan::StagingBufferRef> async_done_staging;
 
     /// Thread function for copying downloaded images out to CPU memory.
     void DownloadedImagesThread(const std::stop_token& token);
