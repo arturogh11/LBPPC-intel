@@ -2001,3 +2001,10 @@ frame-to-frame change: Sackboy); sharpness = mean |Laplacian|, grey.
 
 Cost: GPU thread 5.5-5.7 -> 7.4-7.7 us/draw in the Pod with object motion on (frame pacing unchanged at 60 on the
 4090); the motion buffers were already allocated (225 MiB) whenever the bbport upscaler key was not off.
+
+Builds and tests: the launches ran the a7aab55-based build with `LBPPC_LBP3_OBJECT_MOTION=1` (with a temporal
+upscaler that is the new default path). Rebuilt on HEAD 3014dc6 + this change (out/gpu-blur, -j4, 0 errors):
+lbp-upscaling-test and motion-history-test pass; camera-motion-test and object-motion-cache-test segfault in this
+build dir **with and without this change** (HEAD's sources alone, same result; the Nov 30 out/gpu builds of both
+pass), so not from this change; for whoever owns the image-sync / gas commits to look at. Not launched on the HEAD
+build.
