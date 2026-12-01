@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// lbppc-intel: copyImageToBuffer by a compute shader, one 32-bit word of the buffer per invocation.
+// copyImageToBuffer writes are lost on Intel's Gen9 Windows driver (the destination keeps what it
+// held before: render targets written back to game memory came back as stale data).
+// The image is read through an unsigned integer view of its texel size (R8/R16/R32/RG32/RGBA32
+// UINT), so the words are its raw texel bits, as the transfer would copy them.
+
+#version 450 core
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform utexture2DArray image;
+layout(set = 0, binding = 1, std430) writeonly buffer Dst {
+    uint dst[];
+};
+
+layout(push_constant) uniform Params {
+    uint width;       // texels per row to copy
+    uint height;      // rows per layer to copy
+    uint layers;      // layers to copy
+    uint row_words;   // words between rows in the buffer
+    uint layer_words; // words between layers in the buffer
+    uint dst_offset;  // words from the bound start of dst
+    uint texel_bytes; // 1, 2, 4, 8 or 16
+    uint offset_x;    // first texel in the image
+    uint offset_y;
+} params;
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 65535u * 64u;
+    const uint copy_words = (params.width * params.texel_bytes) / 4u;
+    if (i >= copy_words * params.height * params.layers) {
+        return;
+    }
+    const uint wx = i % copy_words;
+    const uint t = i / copy_words;
+    const uint y = t % params.height;
+    const uint layer = t / params.height;
+    const uint out_index = params.dst_offset + layer * params.layer_words + y * params.row_words + wx;
+    const int iy = int(params.offset_y + y);
+    if (params.texel_bytes >= 4u) {
+        const uint words_per_texel = params.texel_bytes / 4u;
+        const uint x = wx / words_per_texel;
+        const uvec4 v = texelFetch(image, ivec3(int(params.offset_x + x), iy, int(layer)), 0);
+        dst[out_index] = v[wx % words_per_texel];
+    } else {
+        const uint texels_per_word = 4u / params.texel_bytes;
+        const uint bits = params.texel_bytes * 8u;
+        const uint mask = (1u << bits) - 1u;
+        uint word = 0u;
+        for (uint k = 0u; k < texels_per_word; ++k) {
+            const uint x = wx * texels_per_word + k;
+            const uint v = texelFetch(image, ivec3(int(params.offset_x + x), iy, int(layer)), 0).x;
+            word |= (v & mask) << (k * bits);
+        }
+        dst[out_index] = word;
+    }
+}

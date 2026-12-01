@@ -12,6 +12,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/texture_cache/blit_helper.h"
 #include "video_core/host_shaders/copy_words_comp.h"
+#include "video_core/host_shaders/image_to_words_comp.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include <vk_mem_alloc.h>
 #include "video_core/texture_cache/image.h"
@@ -216,6 +217,168 @@ bool Runtime::CopyBufferCompute(const VideoCore::Buffer* src, const VideoCore::B
         AccessBuffer(src, copy.srcOffset, copy.size, vk::PipelineStageFlagBits2::eComputeShader,
                      vk::AccessFlagBits2::eShaderStorageRead);
         AccessBuffer(dst, copy.dstOffset, copy.size, vk::PipelineStageFlagBits2::eComputeShader,
+                     vk::AccessFlagBits2::eShaderStorageWrite);
+    }
+    return true;
+}
+
+bool Runtime::DownloadImageCompute(VideoCore::Image* src, const VideoCore::Buffer* dst,
+                                   std::span<const vk::BufferImageCopy> copies) {
+    const auto& info = src->info;
+    const u32 texel_bytes = info.num_bits / 8;
+    if (info.props.is_depth || info.props.is_block || info.props.is_volume ||
+        info.num_samples != 1 || info.num_bits % 8 != 0 ||
+        (texel_bytes != 1 && texel_bytes != 2 && texel_bytes != 4 && texel_bytes != 8 &&
+         texel_bytes != 16)) {
+        return false;
+    }
+    for (const auto& copy : copies) {
+        const u32 row_len = copy.bufferRowLength ? copy.bufferRowLength : copy.imageExtent.width;
+        if ((copy.bufferOffset & 3) || ((row_len * texel_bytes) & 3) ||
+            ((copy.imageExtent.width * texel_bytes) & 3) || copy.imageExtent.depth != 1 ||
+            copy.imageOffset.z != 0 ||
+            !(copy.imageSubresource.aspectMask & vk::ImageAspectFlagBits::eColor)) {
+            return false;
+        }
+    }
+    const auto device = instance.GetDevice();
+    if (!image_copy_pipeline) {
+        const std::array<vk::DescriptorSetLayoutBinding, 2> bindings = {{
+            {.binding = 0, .descriptorType = vk::DescriptorType::eSampledImage,
+             .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute},
+            {.binding = 1, .descriptorType = vk::DescriptorType::eStorageBuffer,
+             .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute},
+        }};
+        image_copy_desc_layout = Check(device.createDescriptorSetLayoutUnique({
+            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+            .bindingCount = u32(bindings.size()),
+            .pBindings = bindings.data(),
+        }));
+        const vk::PushConstantRange push_range{
+            .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = 36};
+        const vk::DescriptorSetLayout set_layout = *image_copy_desc_layout;
+        image_copy_pipeline_layout = Check(device.createPipelineLayoutUnique({
+            .setLayoutCount = 1,
+            .pSetLayouts = &set_layout,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &push_range,
+        }));
+        const auto module = CompileSPV(IMAGE_TO_WORDS_COMP, device);
+        auto [result, pipeline] = device.createComputePipelineUnique(
+            VK_NULL_HANDLE, vk::ComputePipelineCreateInfo{
+                                .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
+                                          .module = module,
+                                          .pName = "main"},
+                                .layout = *image_copy_pipeline_layout,
+                            });
+        device.destroyShaderModule(module);
+        if (result != vk::Result::eSuccess) {
+            return false;
+        }
+        image_copy_pipeline = std::move(pipeline);
+        std::printf("lbppc-intel: image downloads use a compute shader\n");
+        std::fflush(stdout);
+    }
+    vk::Format view_format{};
+    switch (texel_bytes) {
+    case 1: view_format = vk::Format::eR8Uint; break;
+    case 2: view_format = vk::Format::eR16Uint; break;
+    case 4: view_format = vk::Format::eR32Uint; break;
+    case 8: view_format = vk::Format::eR32G32Uint; break;
+    default: view_format = vk::Format::eR32G32B32A32Uint; break;
+    }
+
+    SetBackingSamples(src, src->info.num_samples);
+    scheduler.EndRendering();
+    bool needs_flush = Transit(src, vk::ImageLayout::eGeneral,
+                               vk::PipelineStageFlagBits2::eComputeShader,
+                               vk::AccessFlagBits2::eShaderSampledRead);
+    for (const auto& copy : copies) {
+        const auto copy_size = BufferImageCopySize(copy, src->info.pixel_format);
+        needs_flush |= IsBufferAccessed(dst, copy.bufferOffset, copy_size, true);
+    }
+    if (needs_flush) {
+        FlushBarriers();
+    }
+
+    const u64 align = std::max<u64>(instance.StorageMinAlignment(), 4);
+    struct Job {
+        vk::ImageView view;
+        vk::DescriptorBufferInfo dst_info;
+        std::array<u32, 9> params;
+        u32 groups_x, groups_y;
+    };
+    std::vector<Job> jobs;
+    std::vector<vk::ImageView> views;
+    const vk::ImageViewUsageCreateInfo view_usage{.usage = vk::ImageUsageFlagBits::eSampled};
+    for (const auto& copy : copies) {
+        const auto& sub = copy.imageSubresource;
+        const u32 row_len = copy.bufferRowLength ? copy.bufferRowLength : copy.imageExtent.width;
+        const u32 img_h = copy.bufferImageHeight ? copy.bufferImageHeight : copy.imageExtent.height;
+        const u32 layers = std::max(sub.layerCount, 1u);
+        auto [res, view] = device.createImageView({
+            .pNext = &view_usage,
+            .image = src->GetImage(),
+            .viewType = vk::ImageViewType::e2DArray,
+            .format = view_format,
+            .subresourceRange = {.aspectMask = vk::ImageAspectFlagBits::eColor,
+                                 .baseMipLevel = sub.mipLevel,
+                                 .levelCount = 1,
+                                 .baseArrayLayer = sub.baseArrayLayer,
+                                 .layerCount = layers},
+        });
+        if (res != vk::Result::eSuccess) {
+            for (const auto v : views) {
+                device.destroyImageView(v);
+            }
+            return false;
+        }
+        views.push_back(view);
+        const u64 d = copy.bufferOffset;
+        const u64 d_base = Common::AlignDown(d, align);
+        const u64 row_words = u64(row_len) * texel_bytes / 4;
+        const u64 layer_words = row_words * img_h;
+        const u64 span_bytes = layer_words * 4 * layers;
+        const u32 words =
+            u32((copy.imageExtent.width * texel_bytes / 4) * copy.imageExtent.height * layers);
+        const u32 groups = (words + 63) / 64;
+        jobs.push_back({
+            .view = view,
+            .dst_info = {dst->Handle(), d_base, (d - d_base) + span_bytes},
+            .params = {copy.imageExtent.width, copy.imageExtent.height, layers, u32(row_words),
+                       u32(layer_words), u32((d - d_base) / 4), texel_bytes,
+                       u32(copy.imageOffset.x), u32(copy.imageOffset.y)},
+            .groups_x = std::min<u32>(groups, 65535u),
+            .groups_y = (groups + 65534u) / 65535u,
+        });
+    }
+    scheduler.Record([jobs = std::move(jobs), pipeline = *image_copy_pipeline,
+                      layout = *image_copy_pipeline_layout](vk::CommandBuffer cmdbuf) {
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
+        for (const auto& job : jobs) {
+            const vk::DescriptorImageInfo image_info{.imageView = job.view,
+                                                     .imageLayout = vk::ImageLayout::eGeneral};
+            const std::array<vk::WriteDescriptorSet, 2> writes = {{
+                {.dstBinding = 0, .descriptorCount = 1,
+                 .descriptorType = vk::DescriptorType::eSampledImage, .pImageInfo = &image_info},
+                {.dstBinding = 1, .descriptorCount = 1,
+                 .descriptorType = vk::DescriptorType::eStorageBuffer,
+                 .pBufferInfo = &job.dst_info},
+            }};
+            cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, writes);
+            cmdbuf.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0, 36,
+                                 job.params.data());
+            cmdbuf.dispatch(job.groups_x, job.groups_y, 1);
+        }
+    });
+    scheduler.DeferOperation([device, views = std::move(views)] {
+        for (const auto v : views) {
+            device.destroyImageView(v);
+        }
+    });
+    for (const auto& copy : copies) {
+        const auto copy_size = BufferImageCopySize(copy, src->info.pixel_format);
+        AccessBuffer(dst, copy.bufferOffset, copy_size, vk::PipelineStageFlagBits2::eComputeShader,
                      vk::AccessFlagBits2::eShaderStorageWrite);
     }
     return true;
@@ -461,6 +624,20 @@ void Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
             }
             // Unaligned for the compute copy: fall through to the plain way.
         }
+    }
+    // lbppc-intel: copyImageToBuffer writes are lost on Intel's Gen9 Windows driver (render
+    // targets written back to game memory kept stale data: the Pod scene came back as a G-buffer
+    // clear colour, so only bloom reached the screen). A compute shader copies instead.
+    // LBPPC_DOWNLOAD_COMPUTE=0/1 overrides.
+    static const bool download_compute = [&] {
+        if (const char* env = std::getenv("LBPPC_DOWNLOAD_COMPUTE")) {
+            return env[0] == '1';
+        }
+        return instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
+    }();
+    if (download_compute && !download_copies.empty() &&
+        DownloadImageCompute(src, dst, download_copies)) {
+        return;
     }
     SetBackingSamples(src, src->info.num_samples);
     scheduler.EndRendering();

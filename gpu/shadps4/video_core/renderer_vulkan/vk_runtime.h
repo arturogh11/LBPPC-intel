@@ -122,6 +122,13 @@ private:
     vk::UniqueDescriptorSetLayout copy_desc_layout;
     vk::UniquePipelineLayout copy_pipeline_layout;
     vk::UniquePipeline copy_pipeline;
+    /// lbppc-intel: copyImageToBuffer by a compute shader (its writes are lost on Intel's Gen9
+    /// Windows driver). False when it cannot (depth, compressed, 3D, multisampled, unaligned).
+    bool DownloadImageCompute(VideoCore::Image* src, const VideoCore::Buffer* dst,
+                              std::span<const vk::BufferImageCopy> copies);
+    vk::UniqueDescriptorSetLayout image_copy_desc_layout;
+    vk::UniquePipelineLayout image_copy_pipeline_layout;
+    vk::UniquePipeline image_copy_pipeline;
 
     void (*image_access_hook)(void*) = nullptr;
     void* image_access_context = nullptr;
