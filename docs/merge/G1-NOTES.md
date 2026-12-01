@@ -2197,3 +2197,22 @@ test_launcher_ini_sync DefaultsTest (new install, FG migration once, chosen FG k
 SetupStepTest, settings-union-test (mouse on, FG off, 1920x1080, sharpness 0.30 / DLSS 0.50, startup quality),
 lbp-upscaling-test (DefaultQuality). Built in out/gpu-defaults (-j4): the four settings tests and the three changed
 game sources (vk_temporal_upscaler.cpp, bbport_overlay.cpp, bbport_settings.cpp); no game launch.
+
+### Beta 2 smoke-run fixes (2026-12-01)
+
+- **Quality shown vs used:** every earlier launcher saved `upscaling_quality=quality` in launcher.json, chosen or not;
+  with no line in lbppc.ini the launcher showed DLSS Quality while run.py started Native AA. Rule now: the launcher's
+  quality is always lbppc.ini's line, else the default (`UC.from_ini` = `upscaling_env.choice_of`, unknown values too).
+  No marker needed: launcher.json's copy was never what the game ran, and a quality chosen in the launcher or the menu
+  is always written into lbppc.ini with it. Tests: test_upscaling_choice (shown = what run.py uses),
+  test_launcher_ini_sync `test_beta1_player_sees_what_the_game_runs` (launcher.json frame_gen dlss + quality,
+  lbppc.ini frame_gen=dlss only: FG off, DLSS Native AA shown and started; a chosen quality in lbppc.ini kept).
+- **APPCRASH in tcl86t.dll (0x80000003) on every close with the X, since the first packages:** LBPPC.exe is frozen with
+  PyInstaller `--windowed`, so `sys.stdout` / `sys.stderr` are None. `Launcher.close` flushed them before
+  `os._exit(0)`: the AttributeError skipped `os._exit`, and Python's normal shutdown ran with the Tk main window
+  destroyed inside its own click event, the log/friends threads alive: a Tcl panic. Reproduced from source with
+  pythonw.exe (no console streams): title-bar click 0x80000003 twice, same module offset 0xfee74 as the testers'
+  events; an `after` close (as --play's) survived it, which is why --play never crashed. Fix: the flush only for
+  streams that exist, destroy guarded, `os._exit` always reached. After: pythonw click x3, WM_CLOSE, after: exit 0, no
+  event; a frozen build (out/pyi-defaults-dist, package.sh's PyInstaller arguments) closed with its X 6 times: no new
+  LBPPC.exe APPCRASH. Test: test_launcher_ini_sync CloseTest (close() reaches os._exit with both streams None).

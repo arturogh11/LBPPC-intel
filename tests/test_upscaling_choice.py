@@ -68,9 +68,25 @@ class UpscalingChoiceTest(unittest.TestCase):
         self.assertEqual(UC.from_ini({'upscaling': 'off'}, {'upscaling': 'off'}, default='dlss')['upscaling'], 'off')
         settings = UC.from_ini({'upscaling': 'dlss', 'upscaling_quality': 'performance'}, {'upscaling': 'off'})
         self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('dlss', 'performance'))
+        # Unknown lines: launcher.json's choice; the quality the game will use (run.py reads an unknown one as the
+        # default), never launcher.json's own.
         settings = UC.from_ini({'upscaling': 'xess', 'upscaling_quality': 'ultra'},
                                {'upscaling': 'fsr1', 'upscaling_quality': 'balanced'})
-        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('fsr1', 'balanced'))
+        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('fsr1', 'native'))
+
+    def test_quality_shown_is_the_one_the_game_uses(self):
+        # 0.2.0-beta2 smoke run: every earlier launcher saved upscaling_quality=quality in launcher.json; with no line in
+        # lbppc.ini the launcher showed DLSS Quality while the game ran Native AA.
+        stale = {'upscaling': 'off', 'upscaling_quality': 'quality'}
+        self.assertEqual(UC.from_ini({}, dict(stale), default='dlss')['upscaling_quality'], 'native')
+        self.assertEqual(UC.from_ini({'upscaling': 'dlss'}, dict(stale))['upscaling_quality'], 'native')
+        # A quality in lbppc.ini (chosen in the launcher or the menu) is shown as it is.
+        for quality in ('quality', 'balanced', 'performance', 'native'):
+            got = UC.from_ini({'upscaling_quality': quality}, dict(stale), default='dlss')
+            self.assertEqual((got['upscaling'], got['upscaling_quality']), ('dlss', quality))
+        # Each agrees with what run.py starts the game with.
+        for values in ({}, {'upscaling_quality': 'balanced'}, {'upscaling_quality': 'nonsense'}):
+            self.assertEqual(UC.from_ini(values, dict(stale))['upscaling_quality'], UC.UE.choice_of(values)[1])
 
     def test_hints(self):
         text, fields, warn = UC.hint('dlss', 'quality', '3840x2160', {})

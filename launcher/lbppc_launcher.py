@@ -3190,11 +3190,22 @@ class Launcher(tk.Tk):
             self.store()  # a field still being typed in has not lost focus, which is when it saves
         except Exception:  # noqa: BLE001 - closing must not fail
             pass
-        self.destroy()
+        try:
+            self.destroy()
+        except Exception:  # noqa: BLE001 - os._exit below must run whatever happens
+            pass
         # Leave without Python's shutdown: it freed the remaining Tk images after Tcl had gone, and with the log
         # reader and friends threads still running, which ended in "alloc: invalid block" on every close.
-        sys.stdout.flush()
-        sys.stderr.flush()
+        # 0.2.0-beta2: LBPPC.exe (PyInstaller --windowed, like pythonw) has no console, so sys.stdout and sys.stderr
+        # are None: their flush() raised, os._exit never ran, and closing with the window's X (a click inside a Tk
+        # event) ended in Python's shutdown with Tk half gone: a Tcl panic (APPCRASH in tcl86t.dll, 0x80000003) on
+        # every close since the first packages. --play's close (from an after callback) happened to survive it.
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                if stream is not None:
+                    stream.flush()
+            except (OSError, ValueError, AttributeError):
+                pass
         os._exit(0)
 
 

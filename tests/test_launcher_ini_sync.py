@@ -202,6 +202,29 @@ class DefaultsTest(LauncherFiles):
         L.INI.write_text('frame_gen=fsr3\n', encoding='utf-8')
         self.assertEqual(L.load_settings()['frame_gen'], 'fsr3')
 
+    def test_beta1_player_sees_what_the_game_runs(self):
+        # The 0.2.0-beta2 smoke run's case: a beta 1 launcher.json (DLSS frame generation, quality 'quality', both
+        # never chosen) and an lbppc.ini with only frame_gen=dlss. The launcher must show what run.py starts.
+        L.SETTINGS.write_text(json.dumps({'frame_gen': 'dlss', 'upscaling': 'off', 'upscaling_quality': 'quality',
+                                          'frame_rate_default': '60'}), encoding='utf-8')
+        L.INI.write_text('frame_gen=dlss\n', encoding='utf-8')
+        settings = L.load_settings()
+        self.assertEqual((settings['frame_gen'], settings['upscaling'], settings['upscaling_quality']),
+                         ('off', 'dlss', 'native'))
+        env = {'LBPPC_RENDER_RES': settings['resolution']}
+        line = L.UC.UE.session(env, L.INI)
+        self.assertIn('DLSS Native AA (default for this PC)', line)
+        self.assertEqual(env['BB_UPSCALE_PRESET'], str(L.UC.UE.QUALITIES.index(settings['upscaling_quality'])))
+        L.save_settings(settings)
+        self.assertNotIn('upscaling_quality', self.ini())  # still the default, still following the PC
+        self.assertEqual(L.load_settings()['upscaling_quality'], 'native')
+        # A quality the player chose (in lbppc.ini) stays, shown and used.
+        L.INI.write_text('upscaling_quality=quality\n', encoding='utf-8')
+        settings = L.load_settings()
+        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('dlss', 'quality'))
+        env = {'LBPPC_RENDER_RES': '1920x1080'}
+        self.assertIn('DLSS Quality', L.UC.UE.session(env, L.INI))
+
     def test_fsr1_choice_from_before_0_2_0_is_kept(self):
         # FSR 1 lived only in launcher.json: written into lbppc.ini once, so the PC's default does not replace it.
         L.SETTINGS.write_text(json.dumps({'upscaling': 'fsr1', 'frame_gen_default': 'off'}), encoding='utf-8')
@@ -211,6 +234,34 @@ class DefaultsTest(LauncherFiles):
         # A choice in the file always wins over the default.
         L.INI.write_text('upscaling=off\n', encoding='utf-8')
         self.assertEqual(L.load_settings()['upscaling'], 'off')
+
+
+@unittest.skipIf(L is None, SKIP)
+class CloseTest(unittest.TestCase):
+    """0.2.0-beta2: LBPPC.exe (PyInstaller --windowed) has sys.stdout / sys.stderr None; close() must still reach
+    os._exit (before, their flush() raised and Python's shutdown with Tk half gone panicked Tcl: APPCRASH in
+    tcl86t.dll, 0x80000003, on every close with the window's X)."""
+
+    def test_close_exits_without_console_streams(self):
+        calls = []
+
+        class Fake:
+            process = None
+
+            def store(self):
+                calls.append('store')
+
+            def destroy(self):
+                calls.append('destroy')
+
+        saved = sys.stdout, sys.stderr, L.os._exit
+        sys.stdout = sys.stderr = None
+        L.os._exit = lambda code: calls.append(('exit', code))
+        try:
+            L.Launcher.close(Fake())
+        finally:
+            sys.stdout, sys.stderr, L.os._exit = saved
+        self.assertEqual(calls, ['store', 'destroy', ('exit', 0)])
 
 
 if __name__ == '__main__':
