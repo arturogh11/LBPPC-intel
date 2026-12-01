@@ -335,8 +335,12 @@ def main(argv):
     # A release ships the game as bin/LBPPC-Game.exe; a checkout builds out/LBPPC-Game.exe (out/LBPPC-Game elsewhere).
     name = 'LBPPC-Game.exe' if os.name == 'nt' else 'LBPPC-Game'
     probe = HERE / 'bin' / name if (HERE / 'bin' / name).is_file() else HERE / 'out' / name
+    # LBPPC_GAME_EXE (development only): run another build of the game, e.g. a worker's own build dir.
+    if os.environ.get('LBPPC_GAME_EXE') and not (HERE / 'bin' / name).is_file():
+        probe = Path(os.environ['LBPPC_GAME_EXE'])
     if not probe.is_file():
-        sys.exit(f'{probe.relative_to(HERE).as_posix()} not found: build it with build.sh (MSYS2 CLANG64 on Windows)')
+        shown = probe.relative_to(HERE).as_posix() if probe.is_relative_to(HERE) else str(probe)
+        sys.exit(f'{shown} not found: build it with build.sh (MSYS2 CLANG64 on Windows)')
     # LBPPC_USER_DIR (tests): saves and settings somewhere other than user/.
     user = Path(os.environ['LBPPC_USER_DIR']) if os.environ.get('LBPPC_USER_DIR') else DATA / 'user'
     user.mkdir(parents=True, exist_ok=True)
