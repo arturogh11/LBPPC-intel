@@ -371,7 +371,17 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
                           std::span<const vk::BufferImageCopy> upload_copies) {
     // lbppc-intel: copyBufferToImage out of the sparse arena reads zeros on Intel: the bytes go
     // through a staging buffer by the compute copy first.
-    if (SparseDetour(instance, src) && !upload_copies.empty()) {
+    // Out of host-memory staging too: copyBufferToImage from it also came out empty (linear
+    // textures such as the UI glyph atlas: no text anywhere). LBPPC_UPLOAD_DETOUR=0/1 overrides.
+    static const bool host_detour = [&] {
+        if (const char* env = std::getenv("LBPPC_UPLOAD_DETOUR")) {
+            return env[0] == '1';
+        }
+        return instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
+    }();
+    const bool detour = SparseDetour(instance, src) ||
+                        (host_detour && src->mem_type != VideoCore::MemoryType::DeviceLocal);
+    if (detour && !upload_copies.empty()) {
         u64 lo = ~0ull, hi = 0;
         for (const auto& copy : upload_copies) {
             lo = std::min<u64>(lo, copy.bufferOffset);
