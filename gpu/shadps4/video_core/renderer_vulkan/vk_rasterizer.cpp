@@ -1713,7 +1713,7 @@ void Rasterizer::JoinBindHelper(void* context) {
 
 bool Rasterizer::BindResources(const Pipeline* pipeline) {
     if (IsComputeImageCopy(pipeline) || IsComputeMetaClear(pipeline) ||
-        IsComputeImageClear(pipeline)) {
+        IsComputeImageClear(pipeline) || IsComputeFillClear(pipeline)) {
         return false;
     }
 
@@ -2244,6 +2244,96 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
         .extent = image1.info.resources,
     };
     runtime.ClearImage(&image1, range, clear);
+    return true;
+}
+
+bool Rasterizer::IsComputeFillClear(const Pipeline* pipeline) {
+    // lbppc: LBP3 clears its render targets with a compute shader that fills a buffer with a
+    // 32-bit word under a mask (buffers: word count, mask, destination, value). Run as written it
+    // fills game memory, and every target it covers is then uploaded again from memory: about
+    // 10 dispatches and 6 full-screen uploads a frame at the Pod (~16 ms on an Intel HD 630).
+    // A fill with a full mask over exactly one colour target is the same as clearing that image.
+    // LBPPC_FILL_CLEAR=0 keeps the shader.
+    static const bool enabled = [] {
+        const char* env = std::getenv("LBPPC_FILL_CLEAR");
+        return !(env && env[0] == '0');
+    }();
+    if (!enabled || !pipeline->IsCompute()) {
+        return false;
+    }
+    const auto& info = pipeline->GetStage(Shader::SwStage::Compute);
+    if (u32(info.pgm_hash) != 0xe0ada38cu || info.buffers.size() != 4 || !info.images.empty()) {
+        return false;
+    }
+    const auto& d_count = info.buffers[0];
+    const auto& d_mask = info.buffers[1];
+    const auto& d_dst = info.buffers[2];
+    const auto& d_value = info.buffers[3];
+    if (d_count.is_written || d_mask.is_written || !d_dst.is_written || d_value.is_written ||
+        d_count.IsSpecial() || d_mask.IsSpecial() || d_dst.IsSpecial() || d_value.IsSpecial()) {
+        return false;
+    }
+    const AmdGpu::Buffer b_count = d_count.GetSharp(info);
+    const AmdGpu::Buffer b_mask = d_mask.GetSharp(info);
+    const AmdGpu::Buffer b_dst = d_dst.GetSharp(info);
+    const AmdGpu::Buffer b_value = d_value.GetSharp(info);
+    for (const auto* b : {&b_count, &b_mask, &b_value}) {
+        if (!b->base_address || b->GetSize() < 4 ||
+            buffer_cache.IsRegionGpuModified(b->base_address, 4)) {
+            return false;
+        }
+    }
+    const u32 count = *reinterpret_cast<const u32*>(b_count.base_address);
+    const u32 mask = *reinterpret_cast<const u32*>(b_mask.base_address);
+    const u32 value = *reinterpret_cast<const u32*>(b_value.base_address);
+    const u64 size = u64(count) * 4;
+    if (mask != 0xffffffffu || size == 0 || b_dst.GetSize() < size) {
+        return false;
+    }
+    const auto image_id = texture_cache.FindImageFromRange(b_dst.base_address, size, false);
+    if (!image_id) {
+        return false;
+    }
+    VideoCore::Image& image = texture_cache.GetImage(image_id);
+    if (image.info.guest_address != b_dst.base_address || image.info.guest_size != size ||
+        image.info.props.is_depth || image.info.props.is_block || image.info.num_samples != 1) {
+        return false;
+    }
+    // The word as the image's texels.
+    vk::ClearValue clear{};
+    const auto unorm = [](u32 byte) { return float(byte & 0xff) / 255.0f; };
+    const auto srgb_to_linear = [](float c) {
+        return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    };
+    const vk::Format format = image.info.pixel_format;
+    if (value == 0) {
+        clear.color.uint32 = std::array<u32, 4>{0, 0, 0, 0};
+    } else if (image.info.num_bits == 32 &&
+               (format == vk::Format::eR8G8B8A8Unorm || format == vk::Format::eR8G8B8A8Srgb ||
+                format == vk::Format::eB8G8R8A8Unorm || format == vk::Format::eB8G8R8A8Srgb)) {
+        std::array<float, 4> c{unorm(value), unorm(value >> 8), unorm(value >> 16),
+                               unorm(value >> 24)};
+        if (format == vk::Format::eB8G8R8A8Unorm || format == vk::Format::eB8G8R8A8Srgb) {
+            std::swap(c[0], c[2]);
+        }
+        if (format == vk::Format::eR8G8B8A8Srgb || format == vk::Format::eB8G8R8A8Srgb) {
+            for (int i = 0; i < 3; ++i) {
+                c[i] = srgb_to_linear(c[i]);
+            }
+        }
+        clear.color.float32 = c;
+    } else if (format == vk::Format::eR32Uint || format == vk::Format::eR32Sint) {
+        clear.color.uint32 = std::array<u32, 4>{value, 0, 0, 0};
+    } else if (format == vk::Format::eR32Sfloat) {
+        clear.color.float32 = std::array<float, 4>{std::bit_cast<float>(value), 0, 0, 0};
+    } else {
+        return false;
+    }
+    const VideoCore::SubresourceRange range = {
+        .base = {.level = 0, .layer = 0},
+        .extent = image.info.resources,
+    };
+    runtime.ClearImage(&image, range, clear);
     return true;
 }
 

@@ -330,6 +330,8 @@ private:
     bool IsComputeMetaClear(const Pipeline* pipeline);
     bool IsComputeImageCopy(const Pipeline* pipeline);
     bool IsComputeImageClear(const Pipeline* pipeline);
+    /// lbppc: LBP3's word fill shader over a whole render target becomes an image clear.
+    bool IsComputeFillClear(const Pipeline* pipeline);
 
 private:
     friend class VideoCore::BufferCache;
