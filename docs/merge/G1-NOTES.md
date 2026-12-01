@@ -1663,8 +1663,8 @@ input would smear FSR 3.1 the same way; the tester did not try FSR 3.1):
   Quality)") and `LBP3_GPU_PROFILE=1` now has an "upscaler Run (DLSS)" label ending at the upscaler, so K vs M shows as
   GPU time. The in-game menu has no DLSS model row (the option table in lbp3_menu_options is updated, 8 entries).
   Not built here: no MSVC / DLSS SDK on this PC (packaging/windows/build_dlss.sh needs both).
-- `LBPPC_DLSS_SHARPEN=1` (off by default, not judged by eye): DLSS gets the menu's Sharpness through the host
-  sharpener (the full 0..2 range, as FSR 4).
+- DLSS gets the menu's Sharpness through the host sharpener (the full 0..2 range, as FSR 4); `LBPPC_DLSS_SHARPEN=0`:
+  none, as before. (First committed off; on after the measurements below.)
 - Diagnostics: `BB_DUMP_TRIGGER=<file>` (+ `BB_DUMP_FRAMES`) now also dumps the LBP3 profile's upscaler inputs (input,
   motion, output, depth of consecutive frames) with an "Upscaler dump N: ... jitter x y, reset, camera step, jitter
   sign" log line.
@@ -1681,3 +1681,47 @@ vectors as given / jitter flipped / no vectors, output sharpness and change. Run
 LBPPC_RENDER_RES=1920x1080 LBP3_GPU_PROFILE=1`, then `python out/tools/smearstats.py out/runs/smear1 out/runs/smear1.log`;
 then the same with `LBPPC_UPSCALE_QUALITY=native`. A slope near 0 points at unjittered draws (next: `LBP3_B5CULL_TRACE`
 lists each scene draw's jitter); -1 at the sign; a high warp error with vectors at the vectors.
+
+### Measurements after the reboot (RTX 4090, output 1920x1080, Pod; numbers only, dumps not viewed)
+
+Five launches with out/tools/smeardrive.py (lock taken and freed, no other LBPPC running, 22 GB free, PC idle):
+smear1 (DLSS Quality, six states), smear2 (DLAA, six states), smear3 (Quality in the airship level, holding right
+with jumps), smear4 / smear5 (DLAA / Quality after the sharpening change). out/tools/smearstats.py per state, 8
+consecutive drawn frames (the dumps' jitters follow Halton index by index: every drawn frame, real and extra, is one
+upscaler frame).
+
+- **The draws carry exactly the jitter the upscaler is told.** Measured input shift / told shift: slope +0.89..+1.01
+  in every jittered state (the gradient fit reads large shifts a little short); 0.00 with the jitter off (measured
+  shift < 0.025 px). Warp error (grey 0..255, input t-1 moved onto t): with the told jitter 0.70-1.27, with it flipped
+  1.55-4.00, so the sign is right. With the jitter off the inputs agree to 0.10-0.11: the scene itself is still.
+- **Vectors:** the Pod's camera step is 0.000 and mean |mv| 0.000 px (no stray vectors on a still scene). In the
+  airship run (camera step 0.17-0.33 units/frame, mean |mv| 0.02-0.03 px: slow drift only) the warp error with the
+  vectors is at or below the one without (1.14 vs 1.14 .. 1.00 vs 1.05). A run with real camera motion is still to do.
+- **Sharpness (mean |Laplacian|, grey), output vs this frame's input moved back by its jitter:**
+
+| State | DLAA out (input 4.33) | Quality out at 1920 / at render size (unjittered input ~4.1) | output change/frame DLAA / Q |
+|---|---|---|---|
+| DLSS M (4.5) | 3.32 | 2.88 / 4.4-4.5 | 0.24 / 0.13 |
+| DLSS K (old default) | 2.91 | 2.61 / 4.00 | 0.04 / 0.05 |
+| DLSS M, jitter sign flipped | 3.03-3.13 | 2.50-2.71 / 3.7-3.9 | 0.3-0.6 |
+| DLSS M, no jitter | 2.92-2.97 | 2.61-2.65 / 4.0 | 0.16 / 0.16 |
+| FSR 3.1 (RCAS 0.30) | 4.11 | 3.22 / 4.40 | 0.07 / 0.05 |
+| FSR 3.1, sign flipped | 3.23-3.32 | 3.17 / 3.77 | 0.1 |
+| DLSS M + host sharpening 0.30 (new) | 3.43-3.47 | 2.98-2.99 / 4.50-4.56 | 0.24 / 0.14 |
+| DLSS M, sharpen=0 (old) | 3.35 | 2.90-2.91 / 4.48-4.51 | 0.23 / 0.13 |
+| DLSS K + host sharpening | 3.10 | 2.80 / 4.15 | 0.04 / 0.05 |
+
+**Result: no input fault.** Jitter (applied, value, sign) and motion vectors are right; the inputs are consistent
+frame to frame. On a still scene, K, the old default, keeps 67 % of the input's detail at DLAA, which is no more
+than DLSS with the jitter off (2.92-2.97): it does not use the jitter's extra detail. M keeps 77 %, FSR 3.1 + RCAS
+95 %. DLSS also had no sharpening at all.
+So "smeary" here is DLSS's own reconstruction plus no sharpening, not a wrong input. Fix: DLSS 4.5 (M) by default
+(+14 % detail at DLAA, +10 % at Quality) and host sharpening for DLSS (+3-4 % at 0.30, no change in frame-to-frame
+stability: 0.24 vs 0.23). M changes more per frame on a still picture than K (0.24 vs 0.04 at DLAA: possible
+shimmer, for the eye check). Not measured: a moving camera (the airship route drifted only), 4K output, the tester's
+RTX 50.
+
+**K vs M GPU time** (LBP3_GPU_PROFILE, "upscaler Run (DLSS)" segment incl. the motion pass; 4090): Quality 1280x720 ->
+1920x1080: K 0.81-1.09 ms, M 3.74-3.80 ms; DLAA 1920x1080: K 0.75-1.04 ms, M 2.20-2.33 ms. The game is paced at 60 Hz
+(16.66 ms/frame in every state), so on the 4090 the frame rate did not change; at 4K or on slower RTX cards M's
+~+1.5..2.9 ms per drawn frame (60 per second with the extra frames) will show.

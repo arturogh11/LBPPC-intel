@@ -962,10 +962,11 @@ void TemporalUpscaler::ExtraSharpen(vk::CommandBuffer cmdbuf, vk::Image target, 
     // fsr4vk has no internal RCAS. Its full sharpening range is applied here.
     // lbppc (smear report, 0.2.0-beta1): DLSS has ignored its InSharpness since DLSS 2.5.1, so the menu's Sharpness
     // (0.30 by default, RCAS in FSR 3.1) did nothing with DLSS: DLSS was the only unsharpened upscaler.
-    // LBPPC_DLSS_SHARPEN=1 gives DLSS the full range here as FSR 4 has (off by default: not judged by eye yet).
+    // DLSS now gets the full range here, as FSR 4 has (measured: G1-NOTES "DLSS smear report");
+    // LBPPC_DLSS_SHARPEN=0: none, as before.
     static const bool dlss_sharpen = [] {
         const char* v = std::getenv("LBPPC_DLSS_SHARPEN");
-        return v && v[0] == '1';
+        return !(v && v[0] == '0');
     }();
     const bool host_sharpen =
         BbSettings::UsesHostSharpen(settings.upscaler, UseFsr4()) || (dlss_sharpen && UseDlss());
@@ -1428,8 +1429,11 @@ void TemporalUpscaler::Run() {
         profiler->Mark(0xF5A0'0001ull, [] { return std::string{"after the upscaler"}; });
     }
     if (dispatched) {
-        // lbppc (smear fix): BB_DUMP_TRIGGER=<file>: the upscaler's inputs and output of the next BB_DUMP_FRAMES
-        // frames (numbers only; tools read them), with this frame's jitter and camera step in the log.
+        if (BbSettings::Get().upscaler != BbSettings::UpscalerTaa) {
+            ExtraSharpen(cmdbuf, produced.image, false, ow, oh, produced.view);
+        }
+        // lbppc (smear fix): BB_DUMP_TRIGGER=<file>: the upscaler's inputs and (sharpened, as shown) output of the next
+        // BB_DUMP_FRAMES frames (numbers only; tools read them), with this frame's jitter and camera step in the log.
         if (const int dump = DumpFrame(); dump >= 0) {
             float move = -1.0f, turn = -1.0f;
             camera_motion.FrameStep(move, turn);
@@ -1446,9 +1450,6 @@ void TemporalUpscaler::Run() {
         }
         reset = false;
         dispatched_last_frame = true;
-        if (BbSettings::Get().upscaler != BbSettings::UpscalerTaa) {
-            ExtraSharpen(cmdbuf, produced.image, false, ow, oh, produced.view);
-        }
         if (sr) {
             // lbp3: F108: the result stays at the output size; the display pass reads it.
             RecordSrCompose(cmdbuf, produced.view, color_view, w, h, ow, oh);
