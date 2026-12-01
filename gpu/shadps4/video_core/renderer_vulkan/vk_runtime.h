@@ -95,6 +95,9 @@ public:
     /// lbppc: every texel of a single-level 32-bit colour image becomes
     /// (texel & ~mask) | (value & mask), by a compute shader. False when it cannot.
     bool FillImageMasked(VideoCore::Image* image, u32 mask, u32 value);
+    /// lbppc: [offset, offset + size) of the buffer filled with a word by a compute shader.
+    /// False when it cannot (unaligned).
+    bool FillBufferCompute(const VideoCore::Buffer* dst, u64 offset, u64 size, u32 value);
 
     void SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool copy_backing = true);
 
@@ -136,6 +139,9 @@ private:
     vk::UniqueDescriptorSetLayout fill_desc_layout;
     vk::UniquePipelineLayout fill_pipeline_layout;
     vk::UniquePipeline fill_pipeline;
+    vk::UniqueDescriptorSetLayout fill_words_desc_layout;
+    vk::UniquePipelineLayout fill_words_pipeline_layout;
+    vk::UniquePipeline fill_words_pipeline;
 
     void (*image_access_hook)(void*) = nullptr;
     void* image_access_context = nullptr;

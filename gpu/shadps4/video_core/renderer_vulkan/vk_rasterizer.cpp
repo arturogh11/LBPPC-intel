@@ -2291,7 +2291,55 @@ bool Rasterizer::IsComputeFillClear(const Pipeline* pipeline) {
     // No single target is larger (a 64 MiB fill over many images would only miss the lookup,
     // which logs a warning each time).
     constexpr u64 MaxTargetBytes = 32ull << 20;
-    if (mask == 0 || size == 0 || size > MaxTargetBytes || b_dst.GetSize() < size) {
+    if (size > MaxTargetBytes) {
+        // A zero fill over memory many images share (LBP3: 64 MiB under its 512x256 and
+        // 256x8192 targets): as run, every image there is written back to memory first and
+        // reloaded after (BufferWriteImageSync), ~37 ms a frame on an Intel HD 630. Instead the
+        // memory is zeroed by a compute fill and each image there cleared to zero, so they agree
+        // without either. Only when every such image lies wholly inside the range.
+        if (mask != 0xffffffffu || value != 0 || b_dst.GetSize() < size || size > 0xffffffffull) {
+            return false;
+        }
+        boost::container::small_vector<VideoCore::ImageId, 16> images;
+        texture_cache.ImagesUnderBufferWrite(b_dst.base_address, size, false, images);
+        const VAddr end = b_dst.base_address + size;
+        for (const auto id : images) {
+            const auto& image = texture_cache.GetImage(id);
+            if (image.info.guest_address < b_dst.base_address ||
+                image.info.guest_address + image.info.guest_size > end ||
+                image.info.props.is_block || image.info.num_samples != 1) {
+                return false;
+            }
+        }
+        const auto [buffer, offset] = buffer_cache.ObtainBuffer(b_dst.base_address, u32(size), true);
+        if (!runtime.FillBufferCompute(buffer, offset, size, 0)) {
+            return false;
+        }
+        vk::ClearValue zero{};
+        zero.color.uint32 = std::array<u32, 4>{0, 0, 0, 0};
+        boost::container::small_vector<VideoCore::ImageId, 4> reload;
+        for (const auto id : images) {
+            auto& image = texture_cache.GetImage(id);
+            // Placeholders (no backing image, undefined format) reload from the zeroed memory
+            // when used, as after the guest's own fill.
+            if (!image.backing || image.info.pixel_format == vk::Format::eUndefined ||
+                False(image.flags & VideoCore::ImageFlagBits::Registered)) {
+                reload.push_back(id);
+                continue;
+            }
+            runtime.ClearImage(&image, {.base = {.level = 0, .layer = 0},
+                                        .extent = image.info.resources},
+                               zero);
+            // Image and memory now hold the same zeros.
+            image.flags &= ~(VideoCore::ImageFlagBits::NotInBuffer |
+                             VideoCore::ImageFlagBits::GpuDirty);
+        }
+        if (!reload.empty()) {
+            texture_cache.MarkImagesGpuDirty(reload);
+        }
+        return true;
+    }
+    if (mask == 0 || size == 0 || b_dst.GetSize() < size) {
         return false;
     }
     const auto image_id = texture_cache.FindImageFromRange(b_dst.base_address, size, false);

@@ -14,6 +14,7 @@
 #include "video_core/host_shaders/copy_words_comp.h"
 #include "video_core/host_shaders/image_to_words_comp.h"
 #include "video_core/host_shaders/masked_fill_comp.h"
+#include "video_core/host_shaders/fill_words_comp.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include <vk_mem_alloc.h>
 #include "video_core/texture_cache/image.h"
@@ -1131,6 +1132,87 @@ void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRang
     dst->flags |= VideoCore::ImageFlagBits::GpuModified;
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
     dst->MarkGpuWritten();
+}
+
+bool Runtime::FillBufferCompute(const VideoCore::Buffer* dst, u64 offset, u64 size, u32 value) {
+    if ((offset | size) & 3 || size == 0) {
+        return false;
+    }
+    const auto device = instance.GetDevice();
+    if (!fill_words_pipeline) {
+        const vk::DescriptorSetLayoutBinding binding{
+            .binding = 0, .descriptorType = vk::DescriptorType::eStorageBuffer,
+            .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute};
+        fill_words_desc_layout = Check(device.createDescriptorSetLayoutUnique({
+            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+            .bindingCount = 1,
+            .pBindings = &binding,
+        }));
+        const vk::PushConstantRange push_range{
+            .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = 12};
+        const vk::DescriptorSetLayout set_layout = *fill_words_desc_layout;
+        fill_words_pipeline_layout = Check(device.createPipelineLayoutUnique({
+            .setLayoutCount = 1,
+            .pSetLayouts = &set_layout,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &push_range,
+        }));
+        const auto module = CompileSPV(FILL_WORDS_COMP, device);
+        auto [result, pipeline] = device.createComputePipelineUnique(
+            VK_NULL_HANDLE, vk::ComputePipelineCreateInfo{
+                                .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
+                                          .module = module,
+                                          .pName = "main"},
+                                .layout = *fill_words_pipeline_layout,
+                            });
+        device.destroyShaderModule(module);
+        if (result != vk::Result::eSuccess) {
+            return false;
+        }
+        fill_words_pipeline = std::move(pipeline);
+    }
+    scheduler.EndRendering();
+    if (IsBufferAccessed(dst, offset, size, true)) {
+        FlushBarriers();
+    }
+    const u64 align = std::max<u64>(instance.StorageMinAlignment(), 4);
+    struct Job {
+        vk::DescriptorBufferInfo dst_info;
+        std::array<u32, 3> params;
+        u32 groups_x, groups_y;
+    };
+    std::vector<Job> jobs;
+    constexpr u64 MaxWords = 64ull << 20;
+    for (u64 done = 0; done < size;) {
+        const u64 bytes = std::min<u64>(size - done, MaxWords * 4);
+        const u64 d = offset + done;
+        const u64 d_base = Common::AlignDown(d, align);
+        const u32 words = u32(bytes / 4);
+        const u32 groups = (words + 63) / 64;
+        jobs.push_back({
+            .dst_info = {dst->Handle(), d_base, (d - d_base) + bytes},
+            .params = {words, u32((d - d_base) / 4), value},
+            .groups_x = std::min<u32>(groups, 65535u),
+            .groups_y = (groups + 65534u) / 65535u,
+        });
+        done += bytes;
+    }
+    scheduler.Record([jobs = std::move(jobs), pipeline = *fill_words_pipeline,
+                      layout = *fill_words_pipeline_layout](vk::CommandBuffer cmdbuf) {
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
+        for (const auto& job : jobs) {
+            const vk::WriteDescriptorSet write{.dstBinding = 0, .descriptorCount = 1,
+                                               .descriptorType = vk::DescriptorType::eStorageBuffer,
+                                               .pBufferInfo = &job.dst_info};
+            cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, write);
+            cmdbuf.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0, 12,
+                                 job.params.data());
+            cmdbuf.dispatch(job.groups_x, job.groups_y, 1);
+        }
+    });
+    AccessBuffer(dst, offset, size, vk::PipelineStageFlagBits2::eComputeShader,
+                 vk::AccessFlagBits2::eShaderStorageWrite);
+    return true;
 }
 
 bool Runtime::FillImageMasked(VideoCore::Image* image, u32 mask, u32 value) {
