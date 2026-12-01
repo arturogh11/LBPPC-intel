@@ -313,6 +313,12 @@ static double vr_ex_start, vr_ex_sum; static int vr_ex_n;
 static int fr_vr_ok, fr_live; static double fr_applied = 60.0, fr_low, fr_low_acc; /* lbp3: F119 */
 static unsigned vr_cnt[8], vr_aborts, vr_downs, vr_ups, vr_late_frames, vr_frames, vr_singles; static double vr_late_sum, vr_late_max, vr_f_max, vr_f_win, vr_f_n;
 static FILE *vr_log;
+/* lbppc F120 (beta2 report, monstertrex: uncapped "sits at 60, randomly unlocks, back to 60 on a prize bubble"): the up-lock (vr_step_failed, 2 s .. 32 s) is for a
+ * rate that really did not fit. (a) A down within VR_HITCH_PASSES passes of a hitch pass (over vr_hitch_ms: a pipeline-build wait, a load, a pickup's first effect) steps
+ * down as before but starts no lock (LBP3_60FPS_VRHITCH=<ms>, 0 = off). (b) A lock ends early, once per lock streak, when the up-fit stays 15/s above the rate
+ * that failed for 45 passes: the scene got lighter (his log: 30 s at 60 with every fit above 128/s and 0 late frames) (LBP3_60FPS_VRRELEASE=0 off). */
+#define VR_HITCH_PASSES 8
+static double vr_hitch_ms = 55.0; static int vr_hitch_recent, vr_release = 1, vr_release_ok, vr_released; static unsigned vr_free_downs, vr_releases;
 static size_t dj_n; static unsigned dj_applied, dj_skipped; /* delay journal, see dj_word */
 float lbp3_60fps_extra_t(void) { return extra_t; } /* runtime_lbp3_mouse.c */
 static int pass_has_mid; /* (defined with the adaptive fallback state) */
@@ -2190,9 +2196,11 @@ static void stats_tick(uint64_t game) {
             memset(ps_sum, 0, sizeof(ps_sum)); memset(ps_max, 0, sizeof(ps_max)); ps_n = 0;
         }
         if (vr_on) {
-            printf("LBP3 60fps: F94: passes with 2/3/4/5/6 presents %u %u %u %u %u, single %u; rate %.0f; ups %u, downs %u, extras cut %u; GPU %.2f avg %.2f max ms, main thread %.2f per extra %.2f per pass, recording %.2f; frames late %u of %u (avg %.2f, max %.2f ms); delay journal %zu words, written %u, skipped %u%c",
+            printf("LBP3 60fps: F94: passes with 2/3/4/5/6 presents %u %u %u %u %u, single %u; rate %.0f; ups %u, downs %u, extras cut %u; GPU %.2f avg %.2f max ms, main thread %.2f per extra %.2f per pass, recording %.2f; frames late %u of %u (avg %.2f, max %.2f ms); delay journal %zu words, written %u, skipped %u; F120: up-lock %d passes at %.0f/s, downs after a hitch not locked %u, locks ended early %u%c",
                    vr_cnt[2], vr_cnt[3], vr_cnt[4], vr_cnt[5], vr_cnt[6], vr_singles, vr_q * 30.0, vr_ups, vr_downs, vr_aborts, vr_f_n ? vr_f_win / vr_f_n : 0.0, vr_f_max, vr_x, vr_b, vr_y,
-                   vr_late_frames, vr_frames, vr_late_frames ? vr_late_sum / vr_late_frames : 0.0, vr_late_max, dj_n, dj_applied, dj_skipped, 10);
+                   vr_late_frames, vr_frames, vr_late_frames ? vr_late_sum / vr_late_frames : 0.0, vr_late_max, dj_n, dj_applied, dj_skipped,
+                   vr_up_lock, vr_lock_q * 30.0, vr_free_downs, vr_releases, 10);
+            vr_free_downs = vr_releases = 0;
             memset(vr_cnt, 0, sizeof(vr_cnt)); vr_aborts = vr_downs = vr_ups = vr_late_frames = vr_frames = vr_singles = 0; vr_late_sum = vr_late_max = vr_f_max = vr_f_win = vr_f_n = 0.0; dj_applied = dj_skipped = 0;
         }
         if (memq_fast || memq_slow) {
@@ -7436,6 +7444,7 @@ static double vr_fit(double margin, double add) {
 }
 static void vr_set_q(double q) { vr_q = q < 2.0 ? 2.0 : q > vr_cap ? vr_cap : q; vr_level = (int)ceil(vr_q - 1e-6); if (vr_log) fprintf(vr_log, "%.3f Q %.1f f %.2f%c", now_ms(), vr_q * 30.0, vr_f, 10); }
 static void vr_step_failed(void) { /* a step up soon followed by a step down: that rate (not the ones below it) waits twice as long for the next try */
+    if (vr_since_up < 90 && vr_hitch_recent > 0) { ++vr_free_downs; return; } /* lbppc F120 (a): the hitch's, not the rate's */
     if (vr_since_up < 90) { vr_lock_len = vr_lock_len * 2 > 960 ? 960 : vr_lock_len * 2; vr_up_lock = vr_lock_len; vr_lock_q = vr_q; }
 }
 static void vr_control(void) {
@@ -7462,6 +7471,8 @@ static void vr_control(void) {
     vr_ex_n = 0; vr_ex_sum = 0.0;
     if (vr_fixed) return;
     if (vr_since_up < (1 << 20)) ++vr_since_up;
+    if (vr_since_up == 90) vr_released = 0; /* lbppc F120: a step up that held: the next lock may end early again */
+    if (vr_hitch_recent > 0) --vr_hitch_recent;
     if (vr_up_lock > 0) --vr_up_lock;
     if (vr_down_wait > 0) --vr_down_wait;
     /* lbp3: F94 round 3: continuous: down to what fits, on the 5/s grid. The dead zone (down at 100 %, up only when q + 5/s fits at 96 %) is about 10/s */
@@ -7479,8 +7490,11 @@ static void vr_control(void) {
         ++vr_downs;
         return;
     }
-    if (vr_up_lock == 0 && vr_lock_q > 0.0) { vr_lock_q = 0.0; if (vr_lock_len > 60) vr_lock_len /= 2; } /* its wait is over; a clean try shortens the next */
     const double up = vr_fit(1.04, 0.3);
+    if (vr_release && vr_up_lock > 0 && !vr_released && up >= vr_lock_q + 3.0 * VR_STEP - 1e-6) { /* lbppc F120 (b) */
+        if (++vr_release_ok >= 45) { vr_up_lock = 0; vr_released = 1; vr_release_ok = 0; ++vr_releases; }
+    } else vr_release_ok = 0;
+    if (vr_up_lock == 0 && vr_lock_q > 0.0) { vr_lock_q = 0.0; if (vr_lock_len > 60) vr_lock_len /= 2; } /* its wait is over; a clean try shortens the next */
     if (vr_q < vr_cap - 1e-6 && !(vr_up_lock > 0 && vr_q + VR_STEP >= vr_lock_q - 1e-6) && up >= vr_q + VR_STEP - 1e-6) {
         if (++vr_up_ok >= (vr_lock_len > 60 ? 45 : 15)) {
             double s = floor((up - vr_q) * 0.5 / VR_STEP + 1e-6) * VR_STEP; /* far below what fits (a heavy moment over): half the way, at most 15/s at a time */
@@ -7969,6 +7983,7 @@ static ABI uint64_t lbp3_main_flip(int arg) {
         const double interval = t - last_real_flip_ms;
         const int hitch = interval > adapt_hitch_ms || pass_steps != 1;
         const int late = interval > (vr_on ? 50.0 : 40.0) && !hitch; /* lbp3: F94: in the 60 mode a late pass means a missed vblank, 50 ms; timed flips have no such step */
+        if (vr_hitch_ms > 0.0 && (interval > vr_hitch_ms || pass_steps != 1)) vr_hitch_recent = VR_HITCH_PASSES; /* lbppc F120 (a): before this pass's late-pass down below */
         if (hitch && interval > 40.0) ++st_hitches3;
         { static unsigned late_lines;
           if (interval > 40.0 && late_lines < 200) { ++late_lines; printf("LBP3 60fps: slow pass %.1f ms (extra frame %.1f ms, rest %.1f ms)%s%c", interval, last_mid_ms, interval - last_mid_ms, hitch ? " hitch, not counted" : "", 10); } }
@@ -11164,6 +11179,8 @@ void runtime_lbp3_60fps_install(unsigned char *image, uint64_t size) {
         if (adapt_window_late > ADAPT_WINDOW) adapt_window_late = ADAPT_WINDOW;
     }
     if ((v = getenv("LBP3_60FPS_ADAPT_HITCH")) && *v) adapt_hitch_ms = atof(v);
+    if ((v = getenv("LBP3_60FPS_VRHITCH")) && *v) vr_hitch_ms = atof(v); /* lbppc F120 (a), 0 off */
+    if ((v = getenv("LBP3_60FPS_VRRELEASE")) && *v) vr_release = atoi(v) != 0; /* lbppc F120 (b) */
     if ((v = getenv("LBP3_60FPS_ADAPT_FALLBACK")) && *v) adapt_fallback_passes = atoi(v);
     if ((v = getenv("LBP3_60FPS_LOG")) && *v) log_stats = atoi(v) != 0;
     if ((v = getenv("LBP3_60FPS_OBJECTS")) && *v) obj_lerp = strcmp(v, "pal") != 0;

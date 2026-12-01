@@ -2241,3 +2241,46 @@ game sources (vk_temporal_upscaler.cpp, bbport_overlay.cpp, bbport_settings.cpp)
   test_upscaling_choice, test_launcher_ini_sync (beta 1 files: FG off, DLSS Quality shown and started;
   `test_old_mouse_off_becomes_on_once`, `test_mouse_migration_keeps_on_and_other_files`), lbp-upscaling-test
   (DefaultQuality == Quality, RenderSize 1280x720).
+
+## Beta 2 report, monstertrex (5070 Ti, 165 Hz, 4K DLSS Quality, uncapped; 2026-12-01): F120 up-lock fix
+
+Text log only (`out/tester-reports/monstertrex-20261201/r/logs/run-20261201-233238.log`; launcher.json not opened).
+The scene was 2560x1440 -> 3840x2160 for the whole log: his saved `upscaling_quality=native` came after it.
+
+**Issue 2 ("uncapped sits at 60, randomly unlocks to 70+, back to 60 on a prize bubble").** The lead (REVEALFX
+drops the rate) is refuted: REVEALFX only holds effect clip steps; nothing in a pickup touches `vr_q`. The only rate
+changers are `vr_control`'s fit down, the late-pass down (two passes > 50 ms in a row) and the up-lock. Per-window fits
+recomputed from the F94 lines (GPU / main thread / recording) show two cases:
+- **The up-lock** (`vr_step_failed`: any down within 90 passes of an up doubles the lock, 60 -> 960 passes = 2 s .. 32 s,
+  and the failed rate waits it out). Lines 10232-10451 (Introduction): 30 s at 60 with every fit 128-178/s, 0-16 late
+  frames of 300, GPU thread 65 % idle, `ups 0`; it climbed (75) right when a 960-pass lock would run out after the
+  downs at 9712/9836/10021. Same at 13343-13964 (Needlepoint): one try per ~30 s. Hitch passes (pipeline-build waits:
+  "Pipelines: ... N waits, 50-100 ms waited" in every level window; 21 of the 113 logged slow passes in levels > 60 ms)
+  right after a step up count as a failed step, so a pickup's first effect locks the rate for up to 32 s: "randomly
+  unlocks" = the lock running out.
+- **A real ceiling** in heavy scenes (Needlepoint 12251-13274, Introduction 8471-9522): GPU thread 0-12 % idle and
+  30-40 % blocked on GPU ticks (`texture_cache.cpp:474`, the per-frame sync download `scheduler.Finish()`;
+  `LBPPC_ASYNC_DOWNLOADS` off), recording 15-18 ms per frame -> the fit itself is ~60/s and most frames are late even
+  there. That is the case `LBPPC_ASYNC_DOWNLOADS=1` (section above) is for; his 30-40 % is 3x the manor test's 12 %.
+
+**Fix (on by default; each part has an off switch):**
+- (a) A down within 8 passes of a hitch pass (pass > 55 ms or not one sim step; `LBP3_60FPS_VRHITCH=<ms>`, 0 = off)
+  still steps down but starts no lock: the rate climbs back by the normal 15-pass rule once the fit allows.
+- (b) A lock ends early, once per lock streak, when the up-fit stays >= the failed rate + 15/s for 45 passes (the scene
+  got lighter); a retry that fails again waits the full lock as before (`LBP3_60FPS_VRRELEASE=0` off).
+- F94 line: `; F120: up-lock N passes at R/s, downs after a hitch not locked N, locks ended early N`.
+Build: out/gpu, ninja -j4, rc 0, 0 errors, no new warnings. No launch: no test drives a level, and the Pod on the 4090
+sits at the cap where the lock never engages. Check in the next tester log with the new F94 fields.
+
+**Issue 3 (drops to 30):** no 30 fps fallback anywhere (`fallbacks 0` in every window). The 30s are single-present
+catch-up passes after a late pass (1-7 per 5 s in Introduction/Needlepoint, `single N`), slow frames of 75-190 ms with
+pipeline-build waits (Introduction: 39 slow frames, max 596 ms; 966 compiles, 419 blocking waits, 2.9 s waited) and
+level starts (10-17 passes/s). Heavy windows run near their ceiling (above), so each hitch shows.
+
+**Issue 4 (layer movers stutter when they first load in, first levels after start):** first-use pipeline builds. The
+pipeline cache started empty for this shader build (`Pipeline cache: new ... 0 of 0 preloaded`); Introduction:
+10,231 draws skipped while building (async shaders: the object is not drawn until its pipeline exists) + 419 waits;
+Bunkum / Needlepoint ~400 skipped each. The pipeline cache (storage database, flushed in play) and the driver cache
+(saved every 20 s and at exit) keep them, so a second launch of the same build should preload them (not checked on his
+PC: ask for the second run's `Pipeline cache: N of M pipelines preloaded` line). Interpolation of layer moves (LAYERDELAY, PLAYERFIX `layer`) shows small errors in the same log; not the
+cause. No change.
