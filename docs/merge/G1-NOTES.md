@@ -2008,3 +2008,14 @@ lbp-upscaling-test and motion-history-test pass; camera-motion-test and object-m
 build dir **with and without this change** (HEAD's sources alone, same result; the Nov 30 out/gpu builds of both
 pass), so not from this change; for whoever owns the image-sync / gas commits to look at. Not launched on the HEAD
 build.
+
+**Cause of that segfault (2026-12-01): not a commit, the DLSS DLLs in out/gpu-blur.** A fresh configure + build of
+HEAD a0ca1ec (out/thb) and the incremental out/gpu both pass; the out/gpu-blur test exes copied to a folder without
+DLSS DLLs pass; the HEAD test exes next to `lbppc_dlss.dll` + `nvngx_dlss.dll` (both needed; either alone passes)
+segfault every time. The tests' `main` returns (a breakpoint on `exit` hits first); the access violation is in
+nvoglv64.dll during exit: `Dlss::Get()`'s atexit handler shut NGX down after the test had destroyed the Vulkan device
+NGX was initialized on. **Fix:** `Instance::~Instance` shuts NGX down first (`Dlss::ShutdownFor(device)`, only if NGX
+was initialized on that device, so a short-lived second Instance cannot stop DLSS for the live one); the atexit
+handler then has nothing left to do. With the DLSS DLLs beside them: camera-motion-test 6/6 PASS, rc 0;
+object-motion-cache-test PASS, rc 0 (twice each); without them as before. The game takes the same order on any exit
+that destroys the Instance (an exit crash avoided where DLSS is installed).

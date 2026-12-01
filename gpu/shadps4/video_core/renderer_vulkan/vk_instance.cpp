@@ -210,6 +210,10 @@ Instance::Instance(const Frontend::WindowSystemInfo& window_info, s32 physical_d
 }
 
 Instance::~Instance() {
+    // lbppc: NGX first, while the device it was initialized on still exists (vk_dlss.h).
+    if (Dlss* dlss = Dlss::Get()) {
+        dlss->ShutdownFor(*device);
+    }
     ImGui::Core::Shutdown(GetDevice());
     vmaDestroyAllocator(allocator);
 }
