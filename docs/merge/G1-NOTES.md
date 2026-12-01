@@ -2019,3 +2019,50 @@ was initialized on that device, so a short-lived second Instance cannot stop DLS
 handler then has nothing left to do. With the DLSS DLLs beside them: camera-motion-test 6/6 PASS, rc 0;
 object-motion-cache-test PASS, rc 0 (twice each); without them as before. The game takes the same order on any exit
 that destroys the Instance (an exit crash avoided where DLSS is installed).
+
+## Gas-cloud cost (tester's 30-40 FPS windows; 2026-12-01): measured, no fix shipped
+
+**Repro:** the gas worker's route (out/runs/manor.plan: Stitchem Manor, hold right) with the game held to 4 of the
+7800X3D's 8 cores (`out/tools/gasbatch.ps1 -Affinity F`): gas windows 40-55 FPS (min 30, 60 fps fallbacks), calm
+windows 60.0, the tester's pattern (GPU thread 10-12 us/draw vs 3, 25-50k pages made writable/s vs 730). On all 8
+cores the same scene holds ~57-59. Run-to-run spread of the gas-window FPS on 4 cores is large (40.2-54.3 for the
+same build and switches), so one run per arm decides nothing; pairs below ran back to back, CPU idle before each
+except where noted. Summaries: `python out/tools/gasperf.py <log>`.
+
+**What the faults and uploads are** (`LBPPC_FAULT_TRACE=1`, `LBP3_BUFFER_STATS=1`, `LBPPC_PROFILE=1`):
+- Real write faults rise from ~1,100/s to 2,400-4,700/s, in the gas buffers (0x103b9..-0x103cd.., 0x10525..,
+  ~1,000-1,800 per 5 s per MiB) plus the per-frame rings 0x1002800000 / 0x1005000000. The Frame stats "write faults/s"
+  (25-57k) counts pages made writable: each real fault opens its 256 KiB fault window (64 pages).
+- Re-uploads: 0x103 region 39 -> 250-400 MB/s, 0x100 region 134 -> 200-330 MB/s.
+- ~900 guest writes/s land on GPU-marked pages and ask the GPU thread for a readback; **every one found no GPU-written
+  bytes** (new `Readback:` field "with GPU data": 0 of 1,364-4,553 per 5 s). Each still holds a game thread
+  while the GPU thread drains its draw pipe (8-11 ms per stall frame on 4 cores).
+- GPU thread (host profiler, `LBPPC_PROFILE_HOST_FILE`, `out/tools/hostdiff.py`): in gas windows +20 % polling the
+  compute queues parked at WAIT_REG_MEM (on counters the game's CPU writes), +6 % in `Scheduler::Finish` under
+  ProcessDownloadImages. New `Sync downloads:` line: **every frame, in every scene**, the CPU-read storage images
+  0x103b99d400 / 0x103c96f400 (32 KiB) and 0x1053783000 (128 KiB, the #43 volume) are downloaded with a full GPU wait:
+  60 waits/s, 300-815 ms per 5 s of GPU-thread blocking (6-16 %). On a GPU-bound card that wait is a whole frame of GPU
+  work each time: the likeliest reason for the tester's "GPU ticks" share and the 60-90 jumps even outside gas.
+- No EOS GDS stores in this scene (new `EOS GDS stores:` line never printed).
+
+**Tried, none clearly better (not kept):**
+
+| 4 cores, gas windows FPS (2 runs each unless noted) | before | after |
+|---|---|---|
+| queue polling yields (`std::this_thread::yield`) / sleeps 100 us when all queues wait | 42.8 | 42.7 / 41.0 (polling rounds 10M/s -> 15k/s, GPU thread CPU unchanged) |
+| `LBP3_HOT_PAGES=1` (existing) | 59.6 (8 cores) | 26.2 (re-uploads 6.5 GB/s) |
+| `LBP3_FAULT_WINDOW=4` (no window, existing) | 59.6 (8 cores) | 59.7, real faults 4k -> 114k/s |
+| `LBPPC_WRITE_FAULT_NO_READBACK=1` (test switch, unsafe) | 40.8 | 35.1 (1 run, 25 % CPU load before) |
+| clear the GPU mark when a readback finds no GPU data | 54.3, 42.4 | 46.0, 41.3 (readbacks/5 s unchanged: the GPU re-marks the pages every frame) |
+| `LBP3_DEFERRED_READBACK=1` (existing, off) | 41.4, 40.2 | 40.7, 49.4; GPU thread idle 11 % -> 23 % |
+
+**Next step (design, not built):** take the per-frame sync downloads off the GPU thread without changing what the
+guest sees: record the copy, and write both the copied bytes and the EOS/EOP label that follows them from a thread
+that waits on the GPU tick, with every later label write queued behind it (labels stay in order, so a game that sees a
+later fence also sees the picture). Needs a GPU-bound test (the 4090 here is ~60 % idle; the tester's 5070 Ti at 4K
+is not) and the #43 wind volume check. Also worth a look: why `LBP3_DEFERRED_READBACK=1` reports "queued 0" for images
+the sync path downloads every frame.
+
+Diagnostics kept (off unless `LBPPC_PROFILE=1`): `Sync downloads:` (texture_cache.cpp), `EOS GDS stores:`
+(liverpool.cpp), the `Readback:` line's "with GPU data" count (buffer_cache.cpp). Tools (git-ignored out/tools):
+gasbatch.ps1 (gas route launches, `-Affinity <hex>`), gasperf.py, hostprof.py, hostdiff.py.

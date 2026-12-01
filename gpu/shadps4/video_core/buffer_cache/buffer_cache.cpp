@@ -266,7 +266,7 @@ namespace {
 // lbppc (LBPPC_PROFILE=1): every 5 s, the guest writes and reads that had to wait for GPU-written data to be
 // copied back ("Readback:"), by 1 MiB region, with the time each waited: the GPU thread finishes all queued
 // GPU work for each one.
-void NoteReadback(VAddr address, u64 size, bool is_write, u64 ns) {
+void NoteReadback(VAddr address, u64 size, bool is_write, u64 ns, u64 downloaded) {
     static const bool enabled = [] {
         const char* env = std::getenv("LBPPC_PROFILE");
         return env && env[0] == '1';
@@ -274,6 +274,11 @@ void NoteReadback(VAddr address, u64 size, bool is_write, u64 ns) {
     if (!enabled) {
         return;
     }
+    // lbppc: how many of them found GPU data to copy back at all (the rest were GPU-marked pages
+    // with no GPU-written bytes in the window).
+    static std::atomic<u64> with_data{0}, data_bytes{0};
+    with_data += downloaded != 0;
+    data_bytes += downloaded;
     struct Region {
         u64 count{}, ns{}, bytes{}, writes{};
     };
@@ -300,8 +305,10 @@ void NoteReadback(VAddr address, u64 size, bool is_write, u64 ns) {
     std::sort(sorted.begin(), sorted.end(),
               [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
     char line[1024];
-    int len = std::snprintf(line, sizeof(line), "Readback: %llu in 5 s, %.1f ms waited:",
-                            static_cast<unsigned long long>(count), total_ns / 1e6);
+    int len = std::snprintf(line, sizeof(line), "Readback: %llu in 5 s (%llu with GPU data, %.1f KB), %.1f ms waited:",
+                            static_cast<unsigned long long>(count),
+                            static_cast<unsigned long long>(with_data.exchange(0)),
+                            data_bytes.exchange(0) / 1024.0, total_ns / 1e6);
     for (size_t i = 0; i < sorted.size() && i < 6 && len > 0 && len < int(sizeof(line)) - 96; ++i) {
         const auto& [key, r] = sorted[i];
         len += std::snprintf(line + len, sizeof(line) - len, "%s %#llx: %llu (%llu writes), %.1f ms, %.1f KB",
@@ -337,6 +344,7 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
             const char* env = std::getenv("LBPPC_WRITE_FAULT_NO_READBACK");
             return env && env[0] == '1';
         }();
+        last_download_bytes = 0;
         if (is_write && no_write_readback) {
             gpu_modified_ranges.Subtract(window_start, window_end - window_start);
             memory_tracker->UnmarkRegionAsGpuModified(window_start, window_end - window_start, true);
@@ -349,7 +357,8 @@ void BufferCache::ReadMemory(VAddr device_addr, u64 size, bool is_write, bool as
         NoteReadback(device_addr, size, is_write,
                      std::chrono::duration_cast<std::chrono::nanoseconds>(
                          std::chrono::steady_clock::now() - started)
-                         .count());
+                         .count(),
+                     last_download_bytes);
     };
     if (assume_locks) {
         flush_request();
@@ -407,6 +416,7 @@ void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 siz
             window = now;
         }
     }
+    last_download_bytes = total_size_bytes;
     if (total_size_bytes == 0) {
         return;
     }

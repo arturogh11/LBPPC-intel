@@ -422,7 +422,39 @@ void TextureCache::ProcessDownloadImages() {
     if (pending.empty()) {
         return;
     }
+    const auto sync_start = std::chrono::steady_clock::now();
     scheduler.Finish();
+    // lbppc (diagnostics, LBPPC_PROFILE=1): the synchronous CPU-read downloads: which images, how
+    // often, and how long the GPU thread waited for the GPU each time (every 5 s).
+    static const bool profile = [] {
+        const char* env = std::getenv("LBPPC_PROFILE");
+        return env && env[0] == '1';
+    }();
+    if (profile) {
+        static std::map<std::pair<VAddr, u32>, u64> images;
+        static u64 waits = 0, wait_ns = 0;
+        static auto window = std::chrono::steady_clock::now();
+        const auto now = std::chrono::steady_clock::now();
+        ++waits;
+        wait_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(now - sync_start).count();
+        for (const PendingDownload& download : pending) {
+            ++images[{download.guest_address, download.size}];
+        }
+        if (now - window >= std::chrono::seconds(5)) {
+            std::string line = fmt::format("Sync downloads: {} waits in 5 s, {:.1f} ms waiting for the GPU:",
+                                           waits, wait_ns / 1e6);
+            int shown = 0;
+            for (const auto& [key, n] : images) {
+                if (shown++ < 8) {
+                    line += fmt::format(" {:#x} ({} bytes) x{}", key.first, key.second, n);
+                }
+            }
+            std::puts(line.c_str());
+            images.clear();
+            waits = wait_ns = 0;
+            window = now;
+        }
+    }
     for (const PendingDownload& download : pending) {
         download.staging.Invalidate();
         // lbppc diagnostics (#43, merge M-R5): LBPPC_DISPATCH_LOG: a downloaded volume's bytes (zero count, channel

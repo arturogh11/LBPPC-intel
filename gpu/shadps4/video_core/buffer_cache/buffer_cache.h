@@ -246,6 +246,8 @@ private:
     StreamBuffer stream_buffer;
     Buffer gds_buffer;
     RangeSet gpu_modified_ranges;
+    /// lbppc (diagnostics): bytes the last DownloadMemory copied back (0: nothing GPU-written there).
+    u64 last_download_bytes = 0;
 
     std::unique_ptr<FaultManager> fault_manager;
     std::unique_ptr<Buffer> bda_pagetable_buffer;

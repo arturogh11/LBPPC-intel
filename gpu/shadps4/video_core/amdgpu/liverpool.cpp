@@ -597,9 +597,28 @@ void RunEventWriteEos(Vulkan::Rasterizer& rasterizer, const u8* data) {
     });
     if (event_eos.command == PM4CmdEventWriteEos::Command::GdsStore) {
         ASSERT(event_eos.size == 1);
+        const auto start = std::chrono::steady_clock::now();
         rasterizer.Finish();
         const u32 value = rasterizer.ReadDataFromGds(event_eos.gds_index);
         *event_eos.Address() = value;
+        // lbppc (diagnostics, LBPPC_PROFILE=1): GDS stores make the GPU thread wait for the GPU.
+        static const bool profile = [] {
+            const char* env = std::getenv("LBPPC_PROFILE");
+            return env && env[0] == '1';
+        }();
+        if (profile) {
+            static u64 count = 0, ns = 0;
+            static auto window = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            ++count;
+            ns += std::chrono::duration_cast<std::chrono::nanoseconds>(now - start).count();
+            if (now - window >= std::chrono::seconds(5)) {
+                std::printf("EOS GDS stores: %llu in 5 s, %.1f ms waiting for the GPU\n",
+                            (unsigned long long)count, ns / 1e6);
+                count = ns = 0;
+                window = now;
+            }
+        }
     }
 }
 } // namespace
