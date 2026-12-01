@@ -1725,3 +1725,102 @@ RTX 50.
 1920x1080: K 0.81-1.09 ms, M 3.74-3.80 ms; DLAA 1920x1080: K 0.75-1.04 ms, M 2.20-2.33 ms. The game is paced at 60 Hz
 (16.66 ms/frame in every state), so on the 4090 the frame rate did not change; at 4K or on slower RTX cards M's
 ~+1.5..2.9 ms per drawn frame (60 per second with the extra frames) will show.
+
+## Bubble drops and image reload churn (0.2.0-beta1 tester, RTX 5070 Ti, Ryzen 7 3700X, 4K; 2026-12-01)
+
+Report: collecting prize bubbles drops to ~30 FPS briefly; the frame rate jumps around (60-90 at 4K). Tester log
+(out/tester-reports/b1-monstertrex/x/last_run.log): DLSS Quality 2560x1440 -> 3840x2160, 60 fps extra frames on;
+`Image sync` lines 40-100 GB reloaded per 30 s. All measurements below: RTX 4090, output 3840x2160, FSR 3.1 (the
+DLSS files are not installed on this PC), Newton's Airship by out/tools/perfdrive.py (the map route lands there; a
+Needlepoint Peaks route was not found), numbers only, no picture viewed. Other workers built and launched in between;
+A/B pairs ran back to back with the CPU idle (2-13 % load before each launch).
+
+### 1. Image reload churn: what is written back and reloaded
+
+`LBPPC_IMAGE_SYNC_TRACE=1` (new, diagnostics): every 30 s the image sync work per writer shader and image. **All of
+it comes from one shader, LBP3's surface fill cs `5c5e1be6e0ada38c`** (render-target clears done as buffer writes).
+BufferWriteImageSync treats it like any buffer write: each image in the fill's range with GPU-drawn data is first
+copied into the buffer (written back), then reloaded from it after the fill. For a fill that covers an image
+completely that write-back is wasted (every byte is overwritten; the reload is already a clear, F36). For a masked
+fill that F81 FillMasked applies to the image itself, both are wasted: the image already holds the result, and the
+reload (marked after ApplyMaskedFill) copied the same result over it again. Per frame at 2560x1440 that was 5 full
+images written back (2560x1440 targets, the 16 512x256 reveal tiles, 512x4096) and 2 reloaded.
+
+**Fix (`LBPPC_FILL_SYNC_SKIP`, default on; `=0` = before):** for the fill's own destination binding
+(`ImageSyncSkip`, video_core/texture_cache/image_sync_skip.h): images wholly inside a full-mask fill are not
+written back (still reloaded, by a clear); the image a masked fill is applied to is neither written back nor
+reloaded (it stays NotInBuffer, so a later write over it still writes it back; if ApplyMaskedFill does not apply
+after all, the image reloads as before and the `Image sync` line counts a fallback). Partial overlaps keep the full
+write-back + reload. Test: `image-sync-skip-test` (the rule, no GPU): passes.
+
+| Airship level, per 30 s (same build, switch only; nA1 / nB1, nB2) | write-backs | reloads | reload GB |
+|---|---|---|---|
+| `LBPPC_FILL_SYNC_SKIP=0` (before) | 45,000 | 3,600 | 51.7 |
+| default (new) | 5,400 (39,600 spared) | 1,800 (1,800 spared) | 25.9 |
+| Pod, before / new | 12,600 / 1,800 | 3,600 / 1,800 | 51.8 / 25.9 |
+
+GPU profile (`LBP3_GPU_PROFILE=1`, level, 30 blocks of 300 frames, ms per drawn frame): image download 2560x1440
+1.673 -> 0.284, 512x256 0.190 -> 0, 512x4096 0.159 -> 0, image upload 2560x1440 0.558 -> 0.287: **image sync 2.58 ->
+0.57 ms per drawn frame (-2.0 ms)**. The 4090 is ~60 % idle at this load and clocks down, so other passes got
+slower in the same run (labelled busy 6.03 -> 5.90 ms only); on a GPU-bound card (the tester at 4K: frames waiting
+to present 30 ms, `GPU ticks` blocked up to 41 %) the 2 ms is headroom. Native 4K (DLAA-size render): what remains is
+1.50 download + 0.60 upload ms/frame.
+
+**Remaining (not changed):** a 0x3c0000 fill (1280x720 bytes) at the start of a 2560x1440 target (0x1081670000: the
+fill size not raised by the resolution change) and the 256x8192 RGBA16F reveal volumes partly under two fills: those
+still write back and reload every frame (~0.57 ms at 2560x1440). Fixing them needs a per-region write-back or a
+scaled fill size.
+
+**Picture (numbers only):** Pod shown frame A vs B mean |grey diff| 0.59 / 0.64 at 160x90 (B vs B noise 0.80 /
+0.28), channel means equal within 0.2. The flare movie (a2.plan, 1080p, `flA` / `flB`): orange / black / frame-jump
+series frame by frame the same (orange 1.46 % vs 1.55 % at the one orange frame, others within 0.03 %; black within
+0.6 %). Level shots are not comparable (the camera still moves: B vs B 13-15).
+
+### 2. Bubble pickups: the picture capture
+
+On our route one event per run shows the pattern: `F111 THUMBWAIT` arms for ~30 frames, then two consecutive frames
+read back the capture target synchronously (texture_cache.cpp ProcessCaptureImages: `scheduler.Finish()`, then a
+memcpy into guest memory on the GPU thread); at native 4K each is 66 MB (29.5 MB at the tester's 4K DLSS Quality),
+the frame has +34 dispatches and the guest's writes that land on GPU-written pages wait for the busy GPU thread
+(`write faults ... waiting for GPU readbacks` 22 ms in that frame). In the tester's Needlepoint Peaks section the five
+`F111 capture readback` events (log lines 19054, 27904, 27968, 28282, 28590) are each followed by slow frames. I could
+not confirm by eye that the event is the prize pickup itself (owner check: collect a prize and look for an
+`F111 capture readback` line).
+
+Measured (new timing in the `F111 capture readback` line; cap1/cap3 = before, cap2 = after):
+
+| | GPU wait | copy | frames | 60 fps pass |
+|---|---|---|---|---|
+| one copy (`LBPPC_CAPTURE_COPY_THREADS=1`) | 7.1-9.9 ms | 12.9-13.3 ms | 49-50 + 67 ms | 66.7-66.9 ms (late) |
+| 4 threads (default) | 7.2-9.5 ms | 5.0-5.3 ms | one 49.8 ms | 50.2 ms |
+
+**Fix:** the capture copy is split over 4 threads for captures >= 8 MB (`LBPPC_CAPTURE_COPY_THREADS`, 1..8; 1 = one
+memcpy as before). Same bytes, same order of completion before the guest's fence. The GPU wait stays: it is the
+whole GPU queue, longer on a GPU-bound card. Next step (not done, risky for photos): a deferred capture readback
+(copy queued, read-watch on the pages, the CPU waits only if it reads early), only safe if every reader of the picture
+(the JPEG encoder path included) reads through the faulting view.
+
+Also seen, not changed: `THUMBWAIT` re-arms every frame until the capture target is bound (30 frames here); with a
+shader cache being rebuilt (the tester's case after the update) those frames wait for compiles, matching the
+"stalls during shader compiles".
+
+### 3. The tester's 30-40 FPS windows (for the gas worker)
+
+The tester's long drops (log lines 14300-18000, 19000-25000, 27300-28600) are frames with 47 dispatches instead of
+13: the gas-cloud compute shaders (93470a9e, f8ca5fa4, d3f1bde4, db624fa6, 1db9533c, 8e534fb4 writing 0x103b9..-
+0x103bd.. and 0x10541..), buffer uploads 11-13 MB/frame (3 MB otherwise), write faults 10,000-52,000/s (600-800
+otherwise), GPU thread 2-6.6 us/draw (0.2-0.6) and idle 8-15 % (45-50 %): the GPU command thread saturates, passes
+go late (6-18 per 5 s) and the 60 fps logic falls back to 30 (1-3 fallbacks per 5 s). Readback waits are not it
+(37 ms over the whole session). `LBPPC_FAULT_TRACE=1` (new) prints write faults per 1 MiB region every 5 s; on our
+airship route ~1,400 faults/s in 0x1005000000 / 0x1002800000 / 0x1034300000 / 0x1001a00000 / 0x1000600000, with a
+12,000/5 s spike in 0x103d800000 / 0x103bc00000 (gas and capture memory) at the event above.
+
+### Builds, tools
+
+Game exe built from HEAD a7aab55 + this change only (other workers' uncommitted edits in this worktree left out: a
+copy in the session scratchpad, -j4, 0 errors), copied to out/LBPPC-Game.exe; image-sync-skip-test passes.
+Tools (git-ignored out/tools): perfdrive.py (one launch, takes out/launch.lock for that launch only, Pod shots, PRE
+plan, idle + run with jumps), perfstats.py (sync / GPU profile / FPS / faults / stalls per log), gpulabels.py (GPU
+label costs A vs B), perfshots.py and flarescore.py (picture numbers, never shown; need clang64 python for PIL),
+lockrun.py (any launch command under the lock). Runs: out/runs/nA1, nB1, nB2 (level A/B), flA / flB (flare movie),
+cap1-cap3 (capture), diag2 / trace1 / np1 (traces).

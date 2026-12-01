@@ -26,6 +26,7 @@
 #include "shader_recompiler/resource.h"
 #include "video_core/texture_cache/blit_helper.h"
 #include "video_core/texture_cache/image.h"
+#include "video_core/texture_cache/image_sync_skip.h"
 #include "video_core/texture_cache/image_view.h"
 #include "video_core/texture_cache/sampler.h"
 #include "video_core/texture_cache/tile_manager.h"
@@ -120,10 +121,29 @@ public:
     /// buffer write reaches: those whose GPU-drawn data is not in the buffer cache, oldest write first
     /// (to be written back before the write), or all of them (to reload after it). Images the buffer
     /// cannot represent (depth, MSAA, scene proxies) are left out of both, as before.
+    /// lbppc (LBPPC_FILL_SYNC_SKIP, default on, =0 off): what a surface fill makes unnecessary.
+    /// Images wholly inside a full-mask fill's range are not written back (the fill overwrites
+    /// every byte of them; they refresh by a clear, F36). The one image a masked fill is applied
+    /// to directly (F81 FillMasked) is neither written back nor reloaded (the image already holds
+    /// the fill's result; it stays NotInBuffer, so a later write over it still writes it back).
+    using SyncSkip = ImageSyncSkip;
+    static bool FillSyncSkipEnabled();
     void ImagesUnderBufferWrite(VAddr address, size_t size, bool not_in_buffer_only,
-                                boost::container::small_vector<ImageId, 16>& out);
+                                boost::container::small_vector<ImageId, 16>& out,
+                                const SyncSkip& skip = {});
+    /// lbppc: images FillSyncSkip spared (written back, reload marks), for the Image sync line.
+    static inline std::atomic<u64> sync_skipped_writebacks{0}, sync_skipped_reloads{0};
     /// lbppc: the images reload from the buffer cache before their next use.
     void MarkImagesGpuDirty(std::span<const ImageId> ids);
+    /// lbppc (diagnostics, LBPPC_IMAGE_SYNC_TRACE=1): image sync per writer and image, every 30 s.
+    static bool ImageSyncTraceOn();
+    static void ImageSyncTraceNote(char kind, u64 shader, VAddr write_address, u64 write_size,
+                                   const Image& image);
+    static void ImageSyncTraceReport();
+    /// The shader whose buffer write is being synced (for the trace only).
+    static inline u64 image_sync_shader = 0;
+    static inline VAddr image_sync_write_address = 0;
+    static inline u64 image_sync_write_size = 0;
     /// lbppc: whether the image's memory can be written back to the buffer cache and reloaded from it.
     static bool BufferCanHoldImage(const Image& image) {
         return !image.info.props.is_depth && image.info.num_samples == 1 && !image.scene_proxy &&
@@ -429,8 +449,9 @@ public:
     ImageId MaskedFillTarget(VAddr address, u64 size);
     /// After the fill's arena write: applies it to `image_id` (Runtime::MaskFillImage) instead
     /// of leaving the image to refresh from the arena; the arena range is no longer modelled
-    /// as a known value (FILLKEEP).
-    void ApplyMaskedFill(ImageId image_id, VAddr address, u64 size, u32 mask, u32 value);
+    /// as a known value (FILLKEEP). lbppc: false when the image is still there but the fill was
+    /// not applied to it (it must reload from the arena).
+    bool ApplyMaskedFill(ImageId image_id, VAddr address, u64 size, u32 mask, u32 value);
     /// lbp3 F82 diagnostics: the image the last masked fill was applied to, and a mask fill on
     /// it outside a guest fill (LBP3_F82_DIAG experiments only).
     ImageId LastMaskedFillImage() const {

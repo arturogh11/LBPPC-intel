@@ -595,6 +595,11 @@ private:
     boost::container::small_vector<VideoCore::ImageId, 16> image_reloads;
     u64 image_sync_written_back = 0;
     u64 image_sync_reloaded = 0;
+    /// lbppc (LBPPC_FILL_SYNC_SKIP): the surface fill being recorded (its destination range) and
+    /// the images it makes the write-back / reload unnecessary for; size 0 = none.
+    VAddr sync_fill_address = 0;
+    u64 sync_fill_size = 0;
+    VideoCore::ImageSyncSkip sync_fill_skip{};
     void ApplyImageReloads();
     struct ImageReloadGuard {
         Rasterizer& rasterizer;

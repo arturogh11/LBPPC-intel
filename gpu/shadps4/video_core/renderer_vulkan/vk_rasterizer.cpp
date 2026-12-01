@@ -3329,6 +3329,11 @@ void Rasterizer::DispatchDirect() {
     DispatchRecord(pipeline);
 }
 
+namespace {
+/// lbppc (LBPPC_FILL_SYNC_SKIP): masked fills whose image skipped its sync but then took no fill.
+std::atomic<u64> g_sync_skip_fallbacks{0};
+} // namespace
+
 void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     const ImageReloadGuard image_reload_guard{*this};
     FrameCapture::Poll();
@@ -3430,10 +3435,31 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         }
     }
 
+    // lbppc (LBPPC_FILL_SYNC_SKIP): a full-mask fill overwrites every byte of the images wholly
+    // inside its range (no write-back needed); a masked fill applied to its image (F81) leaves
+    // that image holding the result (neither write-back nor reload needed).
+    sync_fill_address = 0, sync_fill_size = 0, sync_fill_skip = {};
+    if (exact_fill && VideoCore::TextureCache::FillSyncSkipEnabled() &&
+        !BbToggle::Disabled(BbToggle::BufferWriteImageSync)) {
+        if (exact_mask == 0xffffffffU) {
+            sync_fill_address = exact_address, sync_fill_size = exact_size;
+            sync_fill_skip.inside_address = exact_address;
+            sync_fill_skip.inside_size = exact_size;
+        }
+    }
+    if (masked_target && VideoCore::TextureCache::FillSyncSkipEnabled()) {
+        sync_fill_address = exact_address, sync_fill_size = exact_size;
+        sync_fill_skip = {};
+        sync_fill_skip.image = masked_target;
+    }
     u64 gas_index = 0;
     lbppc_gas_collect = LbppcGasSample(cs.pgm_hash, gas_index);
     lbppc_gas_bindings.clear();
-    if (!BindResources(pipeline)) {
+    const bool bound = BindResources(pipeline);
+    sync_fill_address = 0, sync_fill_size = 0;
+    const VideoCore::ImageId sync_skipped_image = sync_fill_skip.image;
+    sync_fill_skip = {};
+    if (!bound) {
         lbppc_gas_collect = false;
         if (exact_fill && fill_keep_on) {
             texture_cache.EndSurfaceFill(false);
@@ -3557,8 +3583,13 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         texture_cache.EndSurfaceFill(true);
     }
     if (masked_target) {
-        texture_cache.ApplyMaskedFill(masked_target, exact_address, exact_size, exact_mask,
-                                      exact_value);
+        const bool applied = texture_cache.ApplyMaskedFill(masked_target, exact_address,
+                                                           exact_size, exact_mask, exact_value);
+        if (!applied && sync_skipped_image == masked_target) {
+            // Not applied after all: the image reloads from the buffer as without the skip.
+            image_reloads.push_back(masked_target);
+            ++g_sync_skip_fallbacks;
+        }
     }
     if (exact_fill && fill_keep_on) { // lbp3 F113 MASKSKIP model (after ApplyMaskedFill's arena note)
         // A skipped fill left bytes that already matched it: the same state as a recorded one
@@ -4977,14 +5008,21 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                 // draw or dispatch (ApplyImageReloads).
                 const bool image_sync =
                     desc.is_written && !BbToggle::Disabled(BbToggle::BufferWriteImageSync);
+                // The surface fill's own destination: what the fill makes unnecessary is skipped.
+                const bool fill_binding = image_sync && sync_fill_size != 0 &&
+                                          vsharp.base_address == sync_fill_address &&
+                                          size == sync_fill_size;
                 if (image_sync) {
-                    image_sync_written_back += buffer_cache.WriteBackImages(vsharp.base_address, size);
+                    VideoCore::TextureCache::image_sync_shader = stage.pgm_hash;
+                    image_sync_written_back += buffer_cache.WriteBackImages(
+                        vsharp.base_address, size, fill_binding ? &sync_fill_skip : nullptr);
                 }
                 const auto [buffer, offset] = buffer_cache.ObtainBuffer(
                     vsharp.base_address, size, desc.is_written, desc.is_formatted);
                 if (image_sync) {
-                    texture_cache.ImagesUnderBufferWrite(vsharp.base_address, size, false,
-                                                         image_reloads);
+                    texture_cache.ImagesUnderBufferWrite(
+                        vsharp.base_address, size, false, image_reloads,
+                        fill_binding ? sync_fill_skip : VideoCore::ImageSyncSkip{});
                 }
                 const u64 offset_aligned = Common::AlignDown(offset, alignment);
                 const u64 adjust = offset - offset_aligned;
@@ -5063,12 +5101,19 @@ void Rasterizer::ApplyImageReloads() {
     static auto window = std::chrono::steady_clock::now();
     if (image_sync_reloaded && std::chrono::steady_clock::now() - window > std::chrono::seconds(30)) {
         std::printf("Image sync in the last 30 s: %llu images written back before buffer writes, %llu "
-                    "marked to reload after, %llu reloaded (%llu MB)\n",
+                    "marked to reload after, %llu reloaded (%llu MB); fills spared %llu write-backs, "
+                    "%llu reloads (%llu fallbacks)\n",
                     (unsigned long long)image_sync_written_back, (unsigned long long)image_sync_reloaded,
                     (unsigned long long)VideoCore::gpu_dirty_uploads.exchange(0),
-                    (unsigned long long)(VideoCore::gpu_dirty_upload_bytes.exchange(0) >> 20));
+                    (unsigned long long)(VideoCore::gpu_dirty_upload_bytes.exchange(0) >> 20),
+                    (unsigned long long)VideoCore::TextureCache::sync_skipped_writebacks.exchange(0),
+                    (unsigned long long)VideoCore::TextureCache::sync_skipped_reloads.exchange(0),
+                    (unsigned long long)g_sync_skip_fallbacks.exchange(0));
         image_sync_written_back = image_sync_reloaded = 0;
         window = std::chrono::steady_clock::now();
+    }
+    if (VideoCore::TextureCache::ImageSyncTraceOn()) {
+        VideoCore::TextureCache::ImageSyncTraceReport();
     }
 }
 
@@ -6618,6 +6663,34 @@ bool Rasterizer::InvalidateMemory(VAddr addr, u64 size, bool assume_locks) {
 }
 
 bool Rasterizer::OnWriteFault(VAddr addr, bool assume_locks) {
+    // lbppc (diagnostics, LBPPC_FAULT_TRACE=1): write faults by 1 MiB region every 5 s, largest first.
+    static const bool fault_trace = [] {
+        const char* env = std::getenv("LBPPC_FAULT_TRACE");
+        return env && env[0] == '1';
+    }();
+    if (fault_trace) {
+        static std::mutex trace_mutex;
+        static std::map<u64, u64> regions;
+        static auto window = std::chrono::steady_clock::now();
+        std::scoped_lock lk{trace_mutex};
+        ++regions[addr >> 20];
+        if (std::chrono::steady_clock::now() - window >= std::chrono::seconds(5)) {
+            window = std::chrono::steady_clock::now();
+            std::vector<std::pair<u64, u64>> sorted(regions.begin(), regions.end());
+            std::sort(sorted.begin(), sorted.end(),
+                      [](const auto& a, const auto& b) { return a.second > b.second; });
+            u64 total = 0;
+            for (const auto& [k, n] : sorted) {
+                total += n;
+            }
+            std::string line = fmt::format("Fault trace: {} write faults in 5 s:", total);
+            for (size_t i = 0; i < sorted.size() && i < 10; ++i) {
+                line += fmt::format(" {:#x}: {}", sorted[i].first << 20, sorted[i].second);
+            }
+            std::puts(line.c_str());
+            regions.clear();
+        }
+    }
     DrainDrawPipe();
     if (!InvalidateMemory(addr, 8, assume_locks)) {
         return false;

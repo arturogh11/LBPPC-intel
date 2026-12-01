@@ -37,6 +37,7 @@ class StagingBufferPool;
 namespace VideoCore {
 
 class TextureCache;
+struct ImageSyncSkip;
 struct Image;
 class MemoryTracker;
 class PageManager;
@@ -138,7 +139,8 @@ public:
     /// lbppc (BbToggle::BufferWriteImageSync): before a shader writes [device_addr, +size) as a buffer,
     /// the images there with GPU-drawn data the buffer lacks are written into it, oldest first, so the
     /// write lands on the same bytes as on the PS4. Returns the number of images written back.
-    u32 WriteBackImages(VAddr device_addr, u64 size);
+    /// `skip` (optional): images a surface fill makes this unnecessary for (ImageSyncSkip).
+    u32 WriteBackImages(VAddr device_addr, u64 size, const ImageSyncSkip* skip = nullptr);
 
 private:
     /// lbppc: copies of each mip of the image for TileImage / DownloadImage, at offsets from its start.

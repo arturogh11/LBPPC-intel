@@ -513,6 +513,11 @@ add_executable(pad-use-test EXCLUDE_FROM_ALL ../tests/test_pad_use.cpp)
 target_include_directories(pad-use-test PRIVATE shim)
 target_compile_options(pad-use-test PRIVATE -UNDEBUG)
 
+# lbppc (0.2.0-beta2): the image sync fill skip rule: ninja -C out/gpu image-sync-skip-test, then run it. No GPU.
+add_executable(image-sync-skip-test EXCLUDE_FROM_ALL ../tests/test_image_sync_skip.cpp)
+target_include_directories(image-sync-skip-test PRIVATE shim shadps4)
+target_compile_options(image-sync-skip-test PRIVATE -UNDEBUG)
+
 # bbport: when the video memory banner comes up: ninja -C out/gpu vram-warning-test, then run it.
 # No GPU.
 add_executable(vram-warning-test EXCLUDE_FROM_ALL ../tests/test_vram_warning.cpp)

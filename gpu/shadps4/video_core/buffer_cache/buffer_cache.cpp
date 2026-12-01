@@ -967,9 +967,10 @@ boost::container::small_vector<vk::BufferImageCopy, 8> BufferCache::ImageToBuffe
     return buffer_copies;
 }
 
-u32 BufferCache::WriteBackImages(VAddr device_addr, u64 size) {
+u32 BufferCache::WriteBackImages(VAddr device_addr, u64 size, const ImageSyncSkip* skip) {
     boost::container::small_vector<ImageId, 16> images;
-    texture_cache.ImagesUnderBufferWrite(device_addr, size, true, images);
+    texture_cache.ImagesUnderBufferWrite(device_addr, size, true, images,
+                                         skip ? *skip : ImageSyncSkip{});
     if (images.empty()) {
         return 0;
     }

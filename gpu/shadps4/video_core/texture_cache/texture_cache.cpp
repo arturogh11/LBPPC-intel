@@ -14,8 +14,11 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
+#include <vector>
 #include <xxhash.h>
+#include "common/alignment.h"
 #include "video_core/amdgpu/liverpool.h"
 
 #include "bbport_overlay.h"
@@ -240,8 +243,12 @@ void TextureCache::ProcessCaptureImages() {
         capture_dump_sources.clear();
     }
     if (pending.empty()) return;
+    const auto capture_start = std::chrono::steady_clock::now();
     scheduler.WaitHostCopies();
     scheduler.Finish();
+    const double capture_wait_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - capture_start)
+            .count();
     for (const PendingDownload& download : pending) {
         download.staging.Invalidate();
         if (download.guest_address >> 63) {
@@ -260,12 +267,51 @@ void TextureCache::ProcessCaptureImages() {
             runtime.GetStagingPool().FreeDeferred(download.staging);
             continue;
         }
-        Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(download.guest_address),
-                                                  download.staging.mapped, download.size);
+        const auto copy_start = std::chrono::steady_clock::now();
+        // lbppc (0.2.0-beta2): a capture at 4K is 30-66 MB; one memcpy of it held the GPU thread
+        // ~13 ms (4090 PC) twice per capture, and guest writes waiting on that thread with it.
+        // Split over up to 4 threads (LBPPC_CAPTURE_COPY_THREADS, 1 = one copy as before).
+        static const u32 copy_threads = [] {
+            const char* env = std::getenv("LBPPC_CAPTURE_COPY_THREADS");
+            const u32 n = env ? u32(std::strtoul(env, nullptr, 10)) : 4u;
+            std::printf("F111 capture copy threads: %u (LBPPC_CAPTURE_COPY_THREADS)\n",
+                        std::clamp(n, 1u, 8u));
+            return std::clamp(n, 1u, 8u);
+        }();
+        const u32 parts = download.size >= (8u << 20) ? copy_threads : 1u;
+        if (parts > 1) {
+            const u64 chunk = Common::AlignUp(download.size / parts, 4096);
+            std::vector<std::thread> helpers;
+            helpers.reserve(parts - 1);
+            for (u32 p = 1; p < parts; ++p) {
+                const u64 begin = chunk * p;
+                if (begin >= download.size) {
+                    break;
+                }
+                const u64 bytes = std::min<u64>(chunk, download.size - begin);
+                helpers.emplace_back([&download, begin, bytes] {
+                    Core::Memory::Instance()->TryWriteBacking(
+                        std::bit_cast<u8*>(download.guest_address + begin),
+                        static_cast<const u8*>(download.staging.mapped) + begin, bytes);
+                });
+            }
+            Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(download.guest_address),
+                                                      download.staging.mapped,
+                                                      std::min<u64>(chunk, download.size));
+            for (auto& helper : helpers) {
+                helper.join();
+            }
+        } else {
+            Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(download.guest_address),
+                                                      download.staging.mapped, download.size);
+        }
+        const double copy_ms = std::chrono::duration<double, std::milli>(
+                                   std::chrono::steady_clock::now() - copy_start)
+                                   .count();
         if (capture_downloads++ < 64) {
-            std::printf("F111 capture readback %#llx (%llu bytes)\n",
+            std::printf("F111 capture readback %#llx (%llu bytes; GPU wait %.1f ms, copy %.1f ms)\n",
                         static_cast<unsigned long long>(download.guest_address),
-                        static_cast<unsigned long long>(download.size));
+                        static_cast<unsigned long long>(download.size), capture_wait_ms, copy_ms);
             std::fflush(stdout);
             // LBP3_F111_DUMP=<dir>: each read-back picture as <dir>/cap_<n>_<address>.raw (BGRA).
             if (const char* dir = std::getenv("LBP3_F111_DUMP")) {
@@ -919,7 +965,79 @@ void RefreshTraceReport() {
     s.uploads.clear();
     s.deferred.clear();
 }
+
+/// lbppc (diagnostics, LBPPC_IMAGE_SYNC_TRACE=1): which buffer writes reach which images under
+/// BufferWriteImageSync ('W' written back before the write, 'M' marked to reload after it) and
+/// which images then reload ('R', with the shader that last marked them), summed and printed
+/// every 30 s, largest first.
+struct ImageSyncTraceStats {
+    std::mutex m;
+    // kind, shader, write address, write size, image address, image bytes, w | h << 16, format
+    std::map<std::tuple<char, u64, u64, u64, u64, u64, u32, u32>, u64> counts;
+    std::unordered_map<u64, std::pair<u64, std::pair<u64, u64>>> last_marker; // image -> shader, write
+    std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+};
+ImageSyncTraceStats& SyncTrace() {
+    static ImageSyncTraceStats s;
+    return s;
+}
 } // namespace
+
+bool TextureCache::ImageSyncTraceOn() {
+    static const bool on = [] {
+        const char* env = std::getenv("LBPPC_IMAGE_SYNC_TRACE");
+        return env && env[0] == '1';
+    }();
+    return on;
+}
+
+void TextureCache::ImageSyncTraceNote(char kind, u64 shader, VAddr write_address, u64 write_size,
+                                      const Image& image) {
+    auto& s = SyncTrace();
+    std::scoped_lock lk{s.m};
+    if (kind == 'M') {
+        s.last_marker[image.info.guest_address] = {shader, {write_address, write_size}};
+    } else if (kind == 'R') {
+        const auto it = s.last_marker.find(image.info.guest_address);
+        if (it != s.last_marker.end()) {
+            shader = it->second.first;
+            write_address = it->second.second.first;
+            write_size = it->second.second.second;
+        }
+    }
+    ++s.counts[{kind, shader, write_address, write_size, image.info.guest_address,
+                image.info.guest_size, image.info.size.width | (image.info.size.height << 16),
+                u32(image.info.pixel_format)}];
+}
+
+void TextureCache::ImageSyncTraceReport() {
+    auto& s = SyncTrace();
+    std::scoped_lock lk{s.m};
+    const auto now = std::chrono::steady_clock::now();
+    if (now - s.last < std::chrono::seconds(30)) {
+        return;
+    }
+    s.last = now;
+    std::vector<std::pair<u64, decltype(s.counts)::key_type>> rows; // bytes, key
+    for (const auto& [k, n] : s.counts) {
+        rows.push_back({n * std::get<5>(k), k});
+    }
+    std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::printf("ImageSyncTrace: %zu keys in 30 s (largest 40 by bytes)\n", rows.size());
+    for (size_t i = 0; i < rows.size() && i < 40; ++i) {
+        const auto& k = rows[i].second;
+        const u32 wh = std::get<6>(k);
+        std::printf("ImageSyncTrace:  %c cs %016llx write %#llx+%#llx image %#llx %ux%u fmt %u "
+                    "%llu KB x%llu = %llu MB\n",
+                    std::get<0>(k), (unsigned long long)std::get<1>(k),
+                    (unsigned long long)std::get<2>(k), (unsigned long long)std::get<3>(k),
+                    (unsigned long long)std::get<4>(k), wh & 0xffff, wh >> 16, std::get<7>(k),
+                    (unsigned long long)(std::get<5>(k) >> 10),
+                    (unsigned long long)(rows[i].first / std::max<u64>(std::get<5>(k), 1)),
+                    (unsigned long long)(rows[i].first >> 20));
+    }
+    s.counts.clear();
+}
 
 void TextureCache::InvalidateMemoryFromGPU(VAddr address, size_t max_size, u64 source) {
     // Partial buffer writes still need the image's untouched bytes in guest memory.
@@ -1594,13 +1712,13 @@ ImageId TextureCache::MaskedFillTarget(VAddr address, u64 size) {
     return target;
 }
 
-void TextureCache::ApplyMaskedFill(ImageId image_id, VAddr address, u64 size, u32 mask,
+bool TextureCache::ApplyMaskedFill(ImageId image_id, VAddr address, u64 size, u32 mask,
                                    u32 value) {
     auto& stats = MaskedStats();
     if (!slot_images.IsAllocated(image_id)) {
         stats.lost.fetch_add(1, std::memory_order_relaxed);
         F85MaskedFill(address, size, 'x', {});
-        return;
+        return true; // gone: nothing to reload
     }
     Image& image = slot_images[image_id];
     // The bindings invalidated it (GpuDirty from the fill's arena write); anything else that
@@ -1611,7 +1729,7 @@ void TextureCache::ApplyMaskedFill(ImageId image_id, VAddr address, u64 size, u3
         True(image.flags & ImageFlagBits::Aliased)) {
         stats.lost.fetch_add(1, std::memory_order_relaxed);
         F85MaskedFill(address, size, 'x', {});
-        return;
+        return false;
     }
     image.flags &= ~ImageFlagBits::GpuDirty;
     image.fill_pending = false;
@@ -1626,6 +1744,7 @@ void TextureCache::ApplyMaskedFill(ImageId image_id, VAddr address, u64 size, u3
     F85MaskedFill(address, size, 'A', image_id);
     stats.applied.fetch_add(1, std::memory_order_relaxed);
     stats.total_applied.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
 void TextureCache::DiagMaskImage(ImageId image_id, u32 mask, u32 value) {
@@ -1641,8 +1760,19 @@ void TextureCache::BloomHold(ImageId image_id, bool store) { // lbp3: F96 BLOOMT
     }
 }
 
+bool TextureCache::FillSyncSkipEnabled() {
+    static const bool on = [] {
+        const char* env = std::getenv("LBPPC_FILL_SYNC_SKIP");
+        const bool enabled = !(env && env[0] == '0');
+        std::printf("Image sync: fill skip %s (LBPPC_FILL_SYNC_SKIP)\n", enabled ? "on" : "off");
+        return enabled;
+    }();
+    return on;
+}
+
 void TextureCache::ImagesUnderBufferWrite(VAddr address, size_t size, bool not_in_buffer_only,
-                                          boost::container::small_vector<ImageId, 16>& out) {
+                                          boost::container::small_vector<ImageId, 16>& out,
+                                          const SyncSkip& skip) {
     std::scoped_lock lock{mutex};
     ForEachImageInRegion(address, size, [&](ImageId image_id, Image& image) {
         if (!BufferCanHoldImage(image)) {
@@ -1651,6 +1781,16 @@ void TextureCache::ImagesUnderBufferWrite(VAddr address, size_t size, bool not_i
         if (not_in_buffer_only && (False(image.flags & ImageFlagBits::NotInBuffer) ||
                                    True(image.flags & ImageFlagBits::Dirty))) {
             return;
+        }
+        if (ImageSyncSkipLeavesOut(skip, not_in_buffer_only, image_id, image.info.guest_address,
+                                   image.info.guest_size)) {
+            (not_in_buffer_only ? sync_skipped_writebacks : sync_skipped_reloads)
+                .fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        if (ImageSyncTraceOn()) {
+            ImageSyncTraceNote(not_in_buffer_only ? 'W' : 'M', image_sync_shader, address, size,
+                               image);
         }
         out.push_back(image_id);
     });
@@ -3094,6 +3234,9 @@ void TextureCache::RefreshImage(Image& image) {
     if (is_gpu_dirty) {
         gpu_dirty_uploads.fetch_add(1, std::memory_order_relaxed);
         gpu_dirty_upload_bytes.fetch_add(image.info.guest_size, std::memory_order_relaxed);
+        if (ImageSyncTraceOn()) {
+            ImageSyncTraceNote('R', 0, 0, 0, image);
+        }
     }
     boost::container::small_vector<vk::BufferImageCopy, 14> image_copies;
     for (u32 m = 0; m < num_mips; m++) {
