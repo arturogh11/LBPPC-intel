@@ -2252,6 +2252,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         }
         camera_motion->SetJitter(upscaler->Jitter());
         object_motion->OnFrameStart();
+        ++gas_frame; // lbppc gas (T3): vk_gas_depth.cpp
         NoteFrameStart();
         static const char* scene_debug = std::getenv("LBP3_SCENE_DEBUG");
         scene_debug_frame = scene_debug && std::remove(scene_debug) == 0;
@@ -2491,6 +2492,10 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         }
         ++volume_draw_runs;
     }
+    // lbppc gas (T3, vk_gas_depth.cpp): the diagnostic dump sees the gas depth as the game left it, then the scene
+    // depth goes into it before the first gas face pass.
+    GasDumpBeforeDraw(pipeline);
+    GasDepthBeforeDraw(pipeline, Regs().depth_control.depth_write_enable);
     DREC_MARK(1);
     const bool bound = BindResources(pipeline);
     DREC_MARK(2);

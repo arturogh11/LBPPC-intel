@@ -1824,3 +1824,65 @@ plan, idle + run with jumps), perfstats.py (sync / GPU profile / FPS / faults / 
 label costs A vs B), perfshots.py and flarescore.py (picture numbers, never shown; need clang64 python for PIL),
 lockrun.py (any launch command under the lock). Runs: out/runs/nA1, nB1, nB2 (level A/B), flA / flB (flare movie),
 cap1-cap3 (capture), diag2 / trace1 / np1 (traces).
+
+## Gas in front of Sackboy / the front layer (T3, since 0.1.x; 2026-12-01)
+
+Worker: gas. RTX 4090, 1920x1080, 60 fps default, route out/runs/manor.plan (Pod, map, "The Gates of Stitchem Manor"
+movie, Manor level). Numbers only: depth and gas targets dumped to git-ignored out/runs/<run>/gas, read by scripts,
+never viewed, deleted after. Own builds (out/gpu-gas from a `git archive` copy, later out/gpu-gas2 = HEAD 6f64a45 +
+this change only), launched with `LBPPC_GAME_EXE`; out/LBPPC-Game.exe not touched.
+
+**How LBP3 draws the gas (from the shaders, spirv-cross of the cached SPIR-V, and per-draw logs):** DrawGasClouds runs
+in the frame's tail. Front / back faces of the gas volumes (ps 680522e4 into 0x107b018000, ps 6931948a into
+0x107b818000) are depth tested (LEQUAL, no write) against **0x1078938000**; the 960x540 march (ps f790c0f9) samples
+that same depth and fades by `clamp((depth - fragment z) * k)`; the composite (ps ebb656d6) adds all of it to the
+scene colour without a depth test. 0x1078938000 is not the scene depth (0x1071478000): it is the depth of the game's
+**velocity pass** (vs ed24e101 + ps a9a72c3f writes `(1, 0.498 + dy, 0.498 + dx, 1)`: screen motion from current and
+previous positions; their scene profile calls it the pre-pass). The scene depth's HTILE is cleared before the gas
+(ClearStuffWhileWaitingForMLAA), so the game uses the velocity depth.
+
+**Cause (measured):** the velocity pass has **no creatures**. Census of every draw that touches the gas depth over a
+3-minute run: only ed24e101 velocity draws (and the 9f99bb04 clears) write it; Sackboy and the other creatures
+(vs 95fc9845) write the scene depth only; their fuzz shells (vs afab4dd4) test the gas depth without writing. No draw
+into it is dropped by us (FilterDraw / no pipeline / outputless: 0 of them), no draw has DB_Z_READ_BASE !=
+DB_Z_WRITE_BASE (0), and the velocity draws' index counts match none of the creature draws'. At the gas, comparing
+the two depths (distance 1/(1-z), "missing" = scene nearer than the gas depth by > 2 %, letterbox rows left out):
+movie frames 0.1-6 % missing, level frames **4-30 %**, in creature-shaped blobs at 40-60 units (scene median ~200);
+some late frames 100 % (a plane at ~28 units covering the picture, in the scene depth only). Gas behind any of those
+had nothing to hide behind. Not the cause: depth units (G3: same z transform everywhere), staleness (the gas depth is
+this frame's: drawn after the frame's FinalComp, cleared after the gas), resolution (with DLSS Quality the gas depth
+and the scene depth are both 1280x720 at render size; f790's UV is 2 x FragCoord / textureSize of the same image; the
+FragCoord rescale of reduced scene proxies is not used by the 0.2.0 upscalers), other port: their tree has no gas
+handling.
+
+**Fix (`vk_gas_depth.cpp`, on by default; `LBPPC_GAS_SCENE_DEPTH=0` = as before):** before the first gas face pass of
+a frame, the scene depth (the depth the last scene draw of this frame wrote: vs 8af210a5 / 9d4e1cf1 / 95fc9845) is
+drawn into the gas depth where it is nearer: one full-screen triangle exporting the sampled scene depth, depth test
+LESS, zero (rows the scene never drew) left out (host shader gas_depth_merge.frag). Found by the shaders' hashes, not
+addresses, so it works at any render size; scene proxies are left alone (logged "not merged").
+- After the merge: missing 0.0 % of drawn pixels in every sample (was up to 33 %).
+- A/B on the same scene (`LBPPC_GAS_AB=1`: off, on, off two frames apart; out/tools/gasab3.py), validation run, 8
+  threes: gas pixels (march alpha > 0.02) on the creature mask 6,079 / **4,540** / 4,121, alpha sum 2,384 / **612** /
+  1,652 (off / on / off); where the gas lay behind a creature the drop is large (507 / 86 / 578 and 654 / 111 / 787
+  pixels; front-face target 36 / 0 / 44, 92 / 0 / 45). What stays is gas in front of the creature (the march draws
+  volume slices; slices nearer than Sackboy still show, as they should). Elsewhere unchanged within the gas's own
+  frame-to-frame change: 204,167 / 210,105 / 227,222 pixels, alpha 47,519 / 49,234 / 61,906; pixels where the scene is
+  only 0.1-2 % nearer (gas hugging a surface) 4,914 / 3,399 / 7,229 (an earlier run: 39,843 / 56,900 / 71,634).
+- Validation layer 1.4.363 on the route with the merge: only the known `RuntimeSpirv-OpEntryPoint-08743` x4.
+- DLSS Quality (1280x720 -> 1920x1080): merged every frame (gas 0x10775e8000 1280x720, scene 1280x720), no "not
+  merged". Cost: one depth-only full-screen pass per frame (not measured separately; frame pacing unchanged at 60).
+
+**Owner check by eye:** Sackboy (or a sackbot) standing in or behind gas, in front of it, and the front layer with gas
+behind it: gas should now stop at his outline where it is behind him; gas in front of him still shows. A/B with
+`LBPPC_GAS_SCENE_DEPTH=0`. Also look at gas hugging floors and walls (should look as before).
+
+Diagnostics (off by default): `LBPPC_GAS_DUMP=<every n frames>[,<samples>]` (+ `LBPPC_GAS_DUMP_DIR`, `LBPPC_GAS_AB=1`)
+dump the gas / scene depths at the first face pass, the gas depth at the march and the gas targets at the composite
+(the addresses are the 1080p ones; at other render sizes the gas depth lives elsewhere). Tools (git-ignored):
+out/tools/gasdrive.py (one launch under out/launch.lock, lbppc.ini restored), gaswait.ps1 (waits on the lock by file
+events, no polling processes), gasstats.py, gasab.py, gasab3.py.
+
+Not changed: the composite ebb656d6 has 1/1920 and 1/1080 tap offsets (at other render sizes its 4-tap average is a
+little wider or narrower; adding it to RenderScale::Overridden would rebuild every player's shader cache once). The gas
+compute cost in "3. The tester's 30-40 FPS windows" above is the gas simulation, not this drawing order, and is not
+addressed here.

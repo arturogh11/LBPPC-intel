@@ -139,6 +139,7 @@ add_host_shader(buffer_multi_copy.comp buffer_multi_copy_comp)
 add_host_shader(depth_resample.frag depth_resample_frag)
 add_host_shader(depth_resample.frag depth_stencil_resample_frag HAS_STENCIL=1)
 add_host_shader(depth_resample.frag depth_stencil_bits_frag STENCIL_BITS=1)
+add_host_shader(gas_depth_merge.frag gas_depth_merge_frag) # lbppc gas (T3): vk_gas_depth.cpp
 add_host_shader(camera_motion.comp camera_motion_debug_comp DEBUG_OVERLAY=1)
 # Frame generation (vk_frame_generation.cpp): its depth input and the UI over generated frames.
 add_host_shader(frame_gen_inputs.comp frame_gen_inputs_comp)

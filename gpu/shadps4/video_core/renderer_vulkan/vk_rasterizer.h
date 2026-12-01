@@ -327,6 +327,17 @@ private:
 
     /// Display pass: counts the frame (Lbp3Stats::gpu_frames) and, with LBP3_BUFFER_STATS, the lag.
     void NoteFrameStart();
+    // lbppc gas (T3, "gas drawn in front of Sackboy / the front layer", vk_gas_depth.cpp): before the first gas face
+    // pass of a frame the scene depth is drawn into the gas depth where nearer (LBPPC_GAS_SCENE_DEPTH=0: not).
+    static bool GasSceneDepthOn();
+    void GasDepthBeforeDraw(const GraphicsPipeline* pipeline, bool depth_write);
+    void MergeGasDepth(VideoCore::ImageId gas, VideoCore::ImageId scene);
+    void GasDumpBeforeDraw(const GraphicsPipeline* pipeline); ///< LBPPC_GAS_DUMP diagnostics
+    u64 gas_frame = 0;                    ///< display passes seen
+    VideoCore::ImageId gas_scene_depth{}; ///< the depth the last scene draw wrote
+    u64 gas_scene_frame = ~0ull;          ///< the frame it was written in
+    u64 gas_merged_frame = ~0ull;         ///< the frame the gas depth was merged in
+    u64 gas_ab_off_frame = ~0ull;         ///< LBPPC_GAS_AB: a dumped frame drawn without the merge
     void F85NoteDraw(const GraphicsPipeline* pipeline); ///< lbp3: lbp3 F85 trace
     /// lbp3 F103 FILLSKIP (LBP3_FILL_SKIP): 0 off, 1 skip known-identical fills, 2 verify only.
     static u32 F103FillSkipMode();
