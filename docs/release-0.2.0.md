@@ -76,6 +76,10 @@ The menu is in English for now.
   named so in the list, with the reason.
 - In the menu you can switch between FSR 3.1, FSR 4 and DLSS while you play; Off and FSR 1 apply after a restart.
 - It works together with frame generation and 60 / 120 fps. FSR 1 is still there, as before.
+- **DLSS uses the DLSS 4.5 model** by default, and the **Sharpness** setting works with DLSS too. `dlss_model=1` in
+  `lbppc.ini` gives NVIDIA's own model choice instead.
+- With FSR 3.1, FSR 4 or DLSS on, things that move by themselves (Sackboy, grass, cloth, moving objects) give the
+  upscaler their own motion, so they no longer smear while you move.
 
 ### Other new features
 
@@ -117,6 +121,7 @@ list, choose **Import from LittleBigPlanet 3 PC...**.
 - **Intel HD 620/630** (#66, #53): the graphics driver's shader compiler could crash the game at the first gameplay.
   The game now catches that crash and goes on; the effect it was building is left out.
 - **The game could stop with a graphics error a few seconds after opening the Trophies page.**
+- **A possible crash while the game closes** with DLSS: DLSS is now shut down before the graphics device.
 - **A timing clash with NVIDIA Reflex while resizing the window.**
 
 ### Picture
@@ -129,6 +134,11 @@ list, choose **Import from LittleBigPlanet 3 PC...**.
   ready, instead of being skipped.
 - **Missing effects** (#68): an effect that failed to build once stayed missing for the whole session. It is now
   built again, and the effects in use are built first.
+- **Gas in front of Sackboy:** gas and smoke behind Sackboy and other creatures were drawn over them. Gas now stops
+  at their outline; gas that is really in front of them still shows.
+- **Fewer texture reloads:** the game no longer copies images back and forth that a clear overwrites anyway (about
+  2 ms of GPU work a frame less at 4K).
+- **Shorter hitch when the game takes a picture**, for example when you collect a prize bubble.
 - **Climbing and swinging objects that moved slower, then snapped** (#71, #38): with low latency on, a finished frame
   could wait a few extra milliseconds before it reached the screen. Frames now reach the screen on time.
 

@@ -1,4 +1,4 @@
-# LBPPC 0.2.0 beta 1: tester guide
+# LBPPC 0.2.0 beta 2: tester guide
 
 Thank you for testing! 0.2.0 is LBPPC's biggest release yet. Everything from 0.1.6 beta 4 is still in it, plus a
 60 fps mode, a bigger in-game menu, trophies, video recording, per-player controllers and more. Nobody has played all
@@ -22,7 +22,24 @@ game while the launcher is open. **The launcher's new texts are in English for n
 Importing a PS4 save and opening the saves folder are in the Save file list; the log file opens from the log window
 (Show log).
 
-**What's new in 0.2.0 beta 1**:
+**What's new in 0.2.0 beta 2** (fixes from your beta 1 reports):
+- **DLSS / FSR smear in motion**: grass, cloth and other things that move by themselves smeared into themselves with
+  an upscaler on. They now give the upscaler their own motion (before, only the camera's motion was passed on).
+  `LBPPC_LBP3_OBJECT_MOTION=0` in `beta.env`: as in beta 1.
+- **DLSS 4.5**: DLSS now uses NVIDIA's DLSS 4.5 model (keeps more detail). `dlss_model=1` in `lbppc.ini` (beside
+  `beta.env`, game closed): NVIDIA's own choice, as in beta 1. DLSS 4.5 costs a little more GPU time; tell us your
+  frame rate at 4K.
+- **DLSS sharpening**: the Sharpness setting now works with DLSS too (it did nothing before).
+  `LBPPC_DLSS_SHARPEN=0`: no sharpening with DLSS, as in beta 1.
+- **Gas in front of Sackboy**: gas and smoke behind Sackboy (or another creature) were drawn over him. They now stop
+  at his outline; gas really in front of him still shows. `LBPPC_GAS_SCENE_DEPTH=0`: as in beta 1.
+- **Fewer texture reloads** each frame (about 2 ms a frame less GPU work at 4K). `LBPPC_FILL_SYNC_SKIP=0`: as in
+  beta 1.
+- **Shorter hitch when the game takes a picture** (for example when you collect a prize bubble).
+  `LBPPC_CAPTURE_COPY_THREADS=1`: as in beta 1.
+- A possible crash while the game closes with DLSS: DLSS is now shut down before the graphics device.
+
+**What was new in 0.2.0 beta 1**:
 - **60 fps mode, now the default, online too**: launcher **Frame rate**, or the in-game menu's **Frame rate** page:
   30 (the original game), 60 (default), 120, match the display, or no limit. The game itself still steps 30 times a
   second; the extra frames are drawn in between. If you picked 30 yourself it stays 30; a 30 that an earlier beta's
@@ -78,16 +95,16 @@ Do **not** unzip it over your normal LBPPC folder.
 
 1. **Back up your saves first.** Open your normal LBPPC folder and copy the `user` folder somewhere safe
    (for example your Desktop, renamed to `user-backup`). That folder holds your saves and profile.
-2. Unzip `LBPPC-0.2.0-beta1-windows.zip` into a **new** folder, for example `C:\LBPPC-merge-beta`.
+2. Unzip `LBPPC-0.2.0-beta2-windows.zip` into a **new** folder, for example `C:\LBPPC-merge-beta`.
    You will get a folder called `LBPPC` with `LBPPC.exe` inside.
 3. To play with your own saves, copy your `user` folder (a copy, not the original) into the new `LBPPC` folder,
    next to `LBPPC.exe`. Your 0.1.6 settings come along with it.
-4. Start `LBPPC.exe` from the new folder. The title bar should say **0.2.0-beta1**.
+4. Start `LBPPC.exe` from the new folder. The title bar should say **0.2.0-beta2**.
 5. Choose your game folder (and the 1.28 update folder, if yours is separate) and let it set up, the same way you
    did the first time. Sign in again on the Online page if you play online.
 6. The first start builds the shader cache once (the first minutes may stutter). That is normal.
 
-**Linux (AppImage):** run `LBPPC-0.2.0-beta1-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
+**Linux (AppImage):** run `LBPPC-0.2.0-beta2-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
 the same place as before, so back up `~/.local/share/LBPPC/user` before you start it.
 
 ## 2. Test switches (A/B tests)
@@ -97,7 +114,15 @@ front of one line, save, start the game from the launcher. Put the `#` back to g
 time. The log's first lines say `Test switches: ...`. On Linux, a `beta.env` you already have in
 `~/.local/share/LBPPC` is kept as it is: add the line yourself.
 
-New in this beta:
+New in beta 2 (each brings back beta 1's behaviour for one fix; use them only to compare, or if something got
+worse):
+- `LBPPC_LBP3_OBJECT_MOTION=0`: moving things' own motion vectors off (DLSS / FSR smear test).
+- `LBPPC_DLSS_SHARPEN=0`: no sharpening with DLSS. The DLSS model of beta 1: `dlss_model=1` in `lbppc.ini`.
+- `LBPPC_GAS_SCENE_DEPTH=0`: gas drawn as in beta 1 (over Sackboy).
+- `LBPPC_FILL_SYNC_SKIP=0`: every texture reload as in beta 1.
+- `LBPPC_CAPTURE_COPY_THREADS=1`: the picture copy on one thread, as in beta 1.
+
+New in beta 1:
 - `LBPPC_60FPS_ONLINE=0`: online games at 30 again (as before 0.2.0), if co-op at 60 gives you trouble.
 - `LBPPC_FLIP_RATE_LATCH=1`: 60 fps only, if the frame rate falls back to 30 by itself in a busy level and stays there.
 - `LBPPC_F103_HOTENV=0`: only if something with bloom or glow looks different from 0.1.6 (a speed fix off).
@@ -111,6 +136,18 @@ words: which test, which switch was on, what you saw. With **F12 saves a bug rep
 in the game also saves a zip (in `out/reports`); add it if it shows the moment you mean.
 
 ## 4. What to test
+
+### New in beta 2
+- [ ] DLSS or FSR 3.1 at Quality, best at 4K (or 1440p): run through a level with grass, cloth and baskets. Is the
+      smear on them gone or much less? Any new ghost trails behind moving things or around Sackboy's outline? Your
+      frame rate compared with beta 1? A/B with `LBPPC_LBP3_OBJECT_MOTION=0`.
+- [ ] DLSS: sharper than beta 1? Try Sharpness 0.30 and 0.50 while moving: which looks better? Shimmering on a still
+      picture?
+- [ ] Gas and smoke around Sackboy: stand in, behind and in front of gas. Does gas now stop at his outline when it is
+      behind him? Gas along floors and walls: as before? A/B with `LBPPC_GAS_SCENE_DEPTH=0`.
+- [ ] Prize bubbles: collect some. Is the drop shorter than in beta 1? Do the pictures in your collected items look
+      right?
+- [ ] Anything worse than beta 1: missing or flickering surfaces, a wrong picture, a crash when the game closes.
 
 ### 60 fps (offline)
 - [ ] A new install starts at 60 (the launcher's Frame rate says 60 (beta)). Smooth? Then try Frame rate 30
@@ -237,7 +274,7 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 
 ## 5. Quick checklist
 
-- [ ] Backed up `user`, installed in a new folder, title bar says 0.2.0-beta1
+- [ ] Backed up `user`, installed in a new folder, title bar says 0.2.0-beta2
 - [ ] Settings and saves from 0.1.6 still there
 - [ ] Starts at 60; Frame rate 30 (original) in the launcher brings 30 back
 - [ ] 60 fps offline: smooth, right game speed, switching live works, 30 -> 60 asks for a restart
@@ -256,5 +293,6 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Create mode mouse offline and online; the free camera online (tell us if co-op goes out of step)
 - [ ] Recording (F9), F12 report, Discord status, save list
 - [ ] Co-op at 60 (two PCs, the default), reports from both players
-- [ ] Anything worse than beta 4
+- [ ] Beta 2: smear with DLSS / FSR in motion, DLSS sharpness, gas around Sackboy, prize bubbles
+- [ ] Anything worse than beta 1 or beta 4
 - [ ] One report per test, with which switch was on
