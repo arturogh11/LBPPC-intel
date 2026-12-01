@@ -30,8 +30,9 @@ inline constexpr std::array<const char*, QualityCount> QualityNames{"Native AA",
                                                                     "Performance"};
 /// Output / render per axis: the usual DLSS / FSR modes (BbSettings::PresetScale 0..3 has the same numbers).
 inline constexpr std::array<float, QualityCount> QualityScales{1.0f, 1.5f, 1.7f, 2.0f};
-/// No upscaling_quality line: Native AA since 0.2.0-beta2 (Ethan; scripts/upscaling_env.py DEFAULT_QUALITY).
-inline constexpr int DefaultQuality = Native;
+/// No upscaling_quality line: Quality (Ethan, 0.2.0-beta2 final; the first beta2 build had Native AA;
+/// scripts/upscaling_env.py DEFAULT_QUALITY). At 1920x1080 the scene draws at 1280x720.
+inline constexpr int DefaultQuality = Quality;
 
 /// The three that need the game's motion, depth and jitter (the others scale a finished picture or nothing).
 inline constexpr bool Temporal(int choice) {

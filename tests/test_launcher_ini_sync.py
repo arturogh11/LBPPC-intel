@@ -143,7 +143,7 @@ class IniSyncTest(LauncherFiles):
 @unittest.skipIf(L is None, SKIP)
 class DefaultsTest(LauncherFiles):
     """0.2.0-beta2 (Ethan): frame generation Off (the old default DLSS dropped once), 1920x1080, 60, the Upscaler's
-    default for this PC at Native AA, the Create mouse on."""
+    default for this PC at Quality, the Create mouse on (an old default mouse_create=0 dropped once)."""
 
     def setUp(self):
         super().setUp()
@@ -159,7 +159,7 @@ class DefaultsTest(LauncherFiles):
         settings = L.load_settings()  # no launcher.json, no lbppc.ini
         self.assertEqual((settings['frame_gen'], settings['resolution'], settings['frame_rate']),
                          ('off', '1920x1080', '60'))
-        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('dlss', 'native'))
+        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('dlss', 'quality'))
         self.assertEqual(L.DEFAULTS['frame_gen'], 'off')
         self.assertTrue(dict((k, on) for k, _n, on in L.LO.CONTROLS)['mouse_create'])
         L.save_settings(settings)
@@ -203,27 +203,69 @@ class DefaultsTest(LauncherFiles):
         self.assertEqual(L.load_settings()['frame_gen'], 'fsr3')
 
     def test_beta1_player_sees_what_the_game_runs(self):
-        # The 0.2.0-beta2 smoke run's case: a beta 1 launcher.json (DLSS frame generation, quality 'quality', both
-        # never chosen) and an lbppc.ini with only frame_gen=dlss. The launcher must show what run.py starts.
-        L.SETTINGS.write_text(json.dumps({'frame_gen': 'dlss', 'upscaling': 'off', 'upscaling_quality': 'quality',
+        # The 0.2.0-beta2 smoke run's case: a beta 1 launcher.json (DLSS frame generation, quality 'native' left by an
+        # earlier build, never chosen) and an lbppc.ini with only frame_gen=dlss. The launcher must show what run.py
+        # starts: Quality, scene 1280x720 at 1920x1080.
+        L.SETTINGS.write_text(json.dumps({'frame_gen': 'dlss', 'upscaling': 'off', 'upscaling_quality': 'native',
                                           'frame_rate_default': '60'}), encoding='utf-8')
         L.INI.write_text('frame_gen=dlss\n', encoding='utf-8')
         settings = L.load_settings()
         self.assertEqual((settings['frame_gen'], settings['upscaling'], settings['upscaling_quality']),
-                         ('off', 'dlss', 'native'))
+                         ('off', 'dlss', 'quality'))
         env = {'LBPPC_RENDER_RES': settings['resolution']}
         line = L.UC.UE.session(env, L.INI)
-        self.assertIn('DLSS Native AA (default for this PC)', line)
+        self.assertEqual(line, 'Upscaler: DLSS Quality (default for this PC): scene 1280x720, output 1920x1080')
         self.assertEqual(env['BB_UPSCALE_PRESET'], str(L.UC.UE.QUALITIES.index(settings['upscaling_quality'])))
+        hint, fields, _warn = L.UC.hint(settings['upscaling'], settings['upscaling_quality'], settings['resolution'],
+                                        {})
+        self.assertEqual(hint.format(**fields), 'Scene 1280 x 720, shown at 1920 x 1080.')
         L.save_settings(settings)
         self.assertNotIn('upscaling_quality', self.ini())  # still the default, still following the PC
-        self.assertEqual(L.load_settings()['upscaling_quality'], 'native')
+        self.assertEqual(L.load_settings()['upscaling_quality'], 'quality')
         # A quality the player chose (in lbppc.ini) stays, shown and used.
-        L.INI.write_text('upscaling_quality=quality\n', encoding='utf-8')
+        L.INI.write_text('upscaling_quality=native\n', encoding='utf-8')
         settings = L.load_settings()
-        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('dlss', 'quality'))
+        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('dlss', 'native'))
         env = {'LBPPC_RENDER_RES': '1920x1080'}
-        self.assertIn('DLSS Quality', L.UC.UE.session(env, L.INI))
+        self.assertIn('DLSS Native AA', L.UC.UE.session(env, L.INI))
+
+    def test_old_mouse_off_becomes_on_once(self):
+        # Up to 0.2.0-beta1 the mouse was off by default and the game's Save wrote mouse_create=0 every time; no
+        # mouse_create_default marker in launcher.json.
+        self.launcher_json(frame_gen='off', frame_gen_default='off')
+        L.INI.write_text('frame_gen=off\nmouse_create=0\nmouse_create_buttons=1\nshow_fps=1\n', encoding='utf-8')
+        L.load_settings()
+        self.assertNotIn('mouse_create', self.ini())  # no line = on
+        self.assertEqual((self.ini()['show_fps'], self.ini()['mouse_create_buttons']), ('1', '1'))
+        # The marker is in launcher.json at once (no save needed), the other keys kept.
+        stored = json.loads(L.SETTINGS.read_text())
+        self.assertEqual((stored['mouse_create_default'], stored['frame_gen_default']), ('on', 'off'))
+        # Turned off again (the Controls page writes only lbppc.ini; the game's Save writes the line too): stays off.
+        L.ini_set('mouse_create', '0')
+        L.load_settings()
+        self.assertEqual(self.ini()['mouse_create'], '0')
+        self.game_sets(mouse_create='0')
+        settings = L.load_settings()
+        L.save_settings(settings)
+        self.assertEqual(self.ini()['mouse_create'], '0')
+        self.assertEqual(json.loads(L.SETTINGS.read_text())['mouse_create_default'], 'on')
+
+    def test_mouse_migration_keeps_on_and_other_files(self):
+        # mouse_create=1 (chosen, or written by a beta2 game) stays; no lbppc.ini: nothing written there.
+        self.launcher_json()
+        L.INI.write_text('mouse_create=1\n', encoding='utf-8')
+        L.load_settings()
+        self.assertEqual(self.ini()['mouse_create'], '1')
+        L.INI.unlink()
+        L.SETTINGS.unlink()
+        L.load_settings()
+        self.assertFalse(L.INI.exists())
+        self.assertEqual(json.loads(L.SETTINGS.read_text()), {'mouse_create_default': 'on'})
+        # The password's locked copy and every other launcher.json key survive the marker's write.
+        L.SETTINGS.write_text(json.dumps({'password_protected': 'AAAA', 'game': 'D:/LBP3'}), encoding='utf-8')
+        L.store_marker('mouse_create_default', 'on')
+        self.assertEqual(json.loads(L.SETTINGS.read_text()),
+                         {'password_protected': 'AAAA', 'game': 'D:/LBP3', 'mouse_create_default': 'on'})
 
     def test_fsr1_choice_from_before_0_2_0_is_kept(self):
         # FSR 1 lived only in launcher.json: written into lbppc.ini once, so the PC's default does not replace it.

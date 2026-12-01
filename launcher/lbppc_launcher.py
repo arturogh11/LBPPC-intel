@@ -196,6 +196,9 @@ DEBUG_PANELS = [(N_('Logs'), ('frame_stats', 'profile', 'positions', 'friends_lo
 # frame_gen when nothing chose it: Off since 0.2.0-beta2 (Ethan: the game's own extra frames already give 60, and
 # DLSS frame generation softened Sackboy's idle; G1-NOTES "Smear in motion"). DLSS from 0.0.1 to 0.2.0-beta1.
 FRAME_GEN_DEFAULT = 'off'
+# The Create mode mouse (lbppc.ini mouse_create; no line = on since 0.2.0-beta2): turned on once for existing players
+# (forget_written_mouse_off; marker mouse_create_default).
+MOUSE_CREATE_DEFAULT = 'on'
 DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': FRAME_GEN_DEFAULT, 'latency': 'on',
             'upscaling': 'off', 'upscaling_quality': UC.DEFAULT_QUALITY, 'sharpening': 'medium', 'beta_notice_seen': False, 'frame_rate': FRAME_RATE_DEFAULT,
             # The default frame rate this launcher.json has seen (forget_written_frame_rate): '' before 0.2.0.
@@ -203,6 +206,8 @@ DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False
             # The default frame generation this launcher.json has seen (forget_written_frame_gen): '' before
             # 0.2.0-beta2.
             'frame_gen_default': '',
+            # The Create mouse default this launcher.json has seen (forget_written_mouse_off): '' before 0.2.0-beta2.
+            'mouse_create_default': '',
             # The setup's Trophies step was shown (TrophyStep): once per launcher.json, after a setup.
             'trophy_step_seen': False,
             'online': False, 'online_name': '', 'password': '', 'lbppc_signin': None, 'discord_presence': True, 'save_file': save_files.MAIN, 'discord_app_id': '',
@@ -374,6 +379,12 @@ def load_settings(sync=True):
     if settings.get('frame_gen_default') != FRAME_GEN_DEFAULT:
         forget_written_frame_gen(settings)
         settings['frame_gen_default'] = FRAME_GEN_DEFAULT
+    if settings.get('mouse_create_default') != MOUSE_CREATE_DEFAULT:
+        forget_written_mouse_off()
+        settings['mouse_create_default'] = MOUSE_CREATE_DEFAULT
+        # Stored at once: the Controls page writes a later "off" straight into lbppc.ini without saving launcher.json,
+        # and a second run of this would drop that choice.
+        store_marker('mouse_create_default', MOUSE_CREATE_DEFAULT)
     # An FSR 1 choice from before 0.2.0 was kept only in launcher.json: into lbppc.ini (once), so the default for this PC
     # (0.2.0-beta2, upscaling_env.default_choice: no line) never replaces it.
     if settings.get('upscaling') == 'fsr1' and UC.UE.KEY not in ini_values():
@@ -441,6 +452,44 @@ def forget_written_frame_gen(settings):
     INI.write_text('\n'.join(line for line in lines if line.split('=', 1)[0].strip() != 'frame_gen') + '\n',
                    encoding='utf-8')
     return True
+
+
+def forget_written_mouse_off():
+    """Once per launcher.json (0.2.0-beta2, the Create mode mouse on for everyone; marker mouse_create_default): up to
+    0.2.0-beta1 the mouse was off by default and the game's Save wrote mouse_create=0 into lbppc.ini every time it
+    saved, chosen or not (BbSettings Switches), so a 0 there is the old default and is dropped (no line = on).
+    launcher.json never held the mouse (the Controls page reads and writes lbppc.ini only). A player who turned it off
+    gets it on once and turns it off again; after this, off stays off."""
+    try:
+        lines = INI.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return False
+    if not any(line.split('=', 1)[0].strip() == 'mouse_create' for line in lines if '=' in line) or \
+            ini_values().get('mouse_create') == '1':
+        return False
+    INI.write_text('\n'.join(line for line in lines if line.split('=', 1)[0].strip() != 'mouse_create') + '\n',
+                   encoding='utf-8')
+    return True
+
+
+def store_marker(key, value):
+    """One key set in launcher.json as it is on disk, the rest untouched (a migration's marker, kept even when the
+    launcher closes without saving)."""
+    with _SETTINGS_LOCK:
+        try:
+            stored = json.loads(SETTINGS.read_text(encoding='utf-8'))
+            if not isinstance(stored, dict):
+                return
+        except OSError:
+            stored = {}
+        except ValueError:
+            return  # an unreadable file is left for save_settings to replace
+        stored[key] = value
+        try:
+            USER.mkdir(parents=True, exist_ok=True)
+            SETTINGS.write_text(json.dumps(stored, indent=2), encoding='utf-8')
+        except OSError:
+            pass
 
 
 _SETTINGS_LOCK = threading.Lock()  # the sign-in is saved from the friends list's thread too

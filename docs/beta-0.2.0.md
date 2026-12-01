@@ -8,9 +8,9 @@ This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and ke
 
 **60 fps is the new default, online too.** To go back to 30: the launcher's Game page, **Frame rate: 30 (original)**,
 or the in-game menu's **Frame rate** page (a 30 you choose stays 30). **New defaults in beta 2:** frame generation
-**Off**, the **Upscaler on** where your GPU has a good one (DLSS at Native AA on NVIDIA RTX; FSR 4 at Native AA on AMD
+**Off**, the **Upscaler on** where your GPU has a good one (DLSS at Quality on NVIDIA RTX; FSR 4 at Quality on AMD
 Radeon RX 9000 where it runs; Off on other GPUs), Resolution 1920 x 1080 for a new install, and the **Create mode
-mouse on**. Every other new extra (recording, the F12 report key, Discord status from the game) is off until you turn
+mouse on** for everyone (turned on once for existing players too). Every other new extra (recording, the F12 report key, Discord status from the game) is off until you turn
 it on in the in-game menu (Insert on the keyboard, or L3 + R3 on a controller) or in the launcher. You never need to
 edit a file for them.
 
@@ -29,12 +29,15 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   little blurred when he stands still. If your launcher still had the old default (DLSS frame generation) it is
   turned Off once; FSR 3.1 or Off you chose stays. Want it back? Pick it again in the launcher or the in-game menu:
   from then on it stays.
-- **Upscaler on, at Native AA:** DLSS (DLAA) on NVIDIA RTX, FSR 4 on AMD Radeon RX 9000 where your driver offers it
-  (from the second start: the first start checks what your GPU runs), Off on other GPUs. Native AA draws the full
-  Resolution and only smooths the edges. Only for players who never chose an Upscaler: a choice you made stays.
+- **Upscaler on, at Quality:** DLSS on NVIDIA RTX, FSR 4 on AMD Radeon RX 9000 where your driver offers it
+  (from the second start: the first start checks what your GPU runs), Off on other GPUs. Quality draws the scene at
+  two thirds of the Resolution (1280 x 720 at 1920 x 1080) and the upscaler brings it up to the full size; the menus
+  and text stay at the full size. Only for players who never chose an Upscaler or a Quality: a choice you made stays.
 - **DLSS sharpness 0.50** (DLSS has its own Sharpness now; FSR 3.1 and FSR 4 keep 0.30).
 - **Resolution 1920 x 1080** for a new install (as before).
-- **Create mode mouse on**, offline and online (Controls page to turn it off). A choice you saved before stays.
+- **Create mode mouse on**, offline and online, for everyone: if you had it off, it is turned on once with this
+  update (beta 1's game saved "off" even when you never chose it). Don't want it? Turn it off on the Controls page
+  (launcher or in-game menu): from then on it stays off.
 - **Setup asks about trophies:** after the game folder is set up, an optional step explains that trophies unlock
   without a key and offers the Trophy key field (the same as Extras > Trophy key). **Skip** is fine.
 
@@ -165,9 +168,10 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
 - [ ] DLSS: sharper than beta 1? DLSS's Sharpness is 0.50 now; try `dlss_sharpness=0.30` in `lbppc.ini` (game
       closed) while moving: which looks better? Shimmering on a still picture?
 - [ ] New defaults: with your beta 1 folder, is frame generation Off after the update (if you never picked it) and
-      your other choices kept? On a new folder (or a friend's PC): which Upscaler does it start with (NVIDIA RTX: DLSS
-      Native AA; Radeon RX 9000: FSR 4 from the second start; others Off)? The log's first lines say "Upscaler: ...
-      (default for this PC)". Frame rate and smoothness compared with beta 1?
+      your other choices kept, and is the Create mode mouse on? On a new folder (or a friend's PC): which Upscaler
+      does it start with (NVIDIA RTX: DLSS Quality; Radeon RX 9000: FSR 4 Quality from the second start; others
+      Off)? The log's first lines say "Upscaler: ... (default for this PC)". Frame rate and smoothness compared with
+      beta 1?
 - [ ] Setup's Trophies step (a new folder, or Set up... with no key saved): does it explain clearly, does Skip go on,
       does a key you paste (only your own; never post it) show "Trophy names: on" in Extras afterwards?
 - [ ] `LBPPC_ASYNC_DOWNLOADS=1` (`beta.env`) at 4K or with your GPU near 100 %: more frames, fewer hitches? Anything
@@ -240,7 +244,7 @@ LBPPC, Blueprint and Plain.
 - [ ] Launcher Game page, **Upscaler**: is the list right for your GPU (DLSS only on NVIDIA RTX, FSR 4 only on AMD
       Radeon RX 9000; the others named "not on this GPU" with the reason under the list)? The in-game menu's Display
       page the same (greyed, with the reason)?
-- [ ] DLSS (NVIDIA) or FSR 3.1 (any GPU) at **Quality**, in the pod and a story level: sharper or softer than Off?
+- [ ] DLSS (NVIDIA) or FSR 3.1 (any GPU) at **Quality** (the default), in the pod and a story level: sharper or softer than Off?
       Ghosting or smearing behind moving things (Sackboy running, the pod's globe)? Shimmering? Frames per second
       compared with Off (the counter's FPS)?
 - [ ] Try Native AA, Balanced and Performance too, and with frame generation on. Any crash or a black picture?

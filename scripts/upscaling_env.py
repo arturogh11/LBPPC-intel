@@ -11,7 +11,7 @@ checks the two agree).
   steps are the same (online too).
 - No `upscaling` line (the player never chose; 0.2.0-beta2, Ethan): the default for this PC (default_choice): DLSS on
   an NVIDIA RTX GPU with the DLSS files, FSR 4 on an AMD GPU where the game found FSR 4 runs (Radeon RX 9000), else
-  Off as before; at Native AA (DEFAULT_QUALITY). The line stays absent, so the default follows the PC; a choice in the
+  Off as before; at Quality (DEFAULT_QUALITY). The line stays absent, so the default follows the PC; a choice in the
   launcher or the in-game menu writes it.
 
 A LBPPC_UPSCALING a tester set (beta.env, the shell) wins over the file, as the other test switches do. The game writes
@@ -33,9 +33,10 @@ QUALITIES = ('native', 'quality', 'balanced', 'performance')  # lbppc_upscaling.
 QUALITY_NAMES = {'native': 'Native AA', 'quality': 'Quality', 'balanced': 'Balanced', 'performance': 'Performance'}
 # lbppc_upscaling.h QualityScales (floats there: 1.7f is 1.7000000476837158, kept so both round alike)
 SCALES = {'native': 1.0, 'quality': 1.5, 'balanced': 1.7000000476837158, 'performance': 2.0}
-# Native AA since 0.2.0-beta2 (Ethan): at the 1080p default it draws the full size and only smooths the edges
-# (lbppc_upscaling.h DefaultQuality).
-DEFAULT_QUALITY = 'native'
+# Quality (Ethan, 0.2.0-beta2 final; the first beta2 build had Native AA): at the 1080p default the scene draws at
+# 1280x720 and the upscaler brings it to 1920x1080 (lbppc_upscaling.h DefaultQuality). No line = this default, so
+# no migration: no released launcher wrote upscaling_quality=native unasked (0.2.0-beta1's default was Quality too).
+DEFAULT_QUALITY = 'quality'
 SET = ('LBPPC_UPSCALING', 'LBPPC_UPSCALE_PROFILE', 'LBPPC_OUTPUT_RES', 'BB_UPSCALE_PRESET')
 AVAILABILITY_FILE = 'upscalers.ini'
 # The DLSS files beside the game (packaging/windows/import_dlss.py); the bridge's name before 0.1.1 still loads.

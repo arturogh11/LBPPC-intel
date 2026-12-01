@@ -69,7 +69,7 @@ def from_ini(values, settings, default=None):
         settings['upscaling'] = default
     elif default == 'off' and settings.get('upscaling') != 'fsr1':
         settings['upscaling'] = 'off'
-    # The quality the game will use (0.2.0-beta2): lbppc.ini's line, else the default (Native AA), as run.py reads it
+    # The quality the game will use (0.2.0-beta2): lbppc.ini's line, else the default (Quality), as run.py reads it
     # (upscaling_env.choice_of). launcher.json's own copy is never what the game runs: every launcher before saved
     # 'quality' there whether chosen or not, and a quality chosen in the launcher or the menu is always written into
     # lbppc.ini with it. So no migration marker: the file decides, every time.

@@ -11,8 +11,9 @@ it is here).
 
 The game now runs at **60 fps by default**, online too (30, as on the PS4, is one choice away: Frame rate **30
 (original)** in the launcher or the in-game menu). DLSS, FSR 3.1 and FSR 4 upscaling are new: if you never chose an
-Upscaler, DLSS starts on at Native AA on NVIDIA RTX cards (FSR 4 on AMD Radeon RX 9000 where your driver offers it).
-Frame generation starts Off, the mouse in Create mode On; the other new extras are off until you turn them on.
+Upscaler, DLSS starts on at Quality on NVIDIA RTX cards (FSR 4 on AMD Radeon RX 9000 where your driver offers it).
+Frame generation starts Off, the mouse in Create mode On (for everyone, once); the other new extras are off until you
+turn them on.
 
 ## Before you play
 
@@ -79,8 +80,9 @@ The menu is in English for now.
 - In the menu you can switch between FSR 3.1, FSR 4 and DLSS while you play; Off and FSR 1 apply after a restart.
 - It works together with frame generation and 60 / 120 fps. FSR 1 is still there, as before.
 - **On by default where your GPU has a good one:** if you never chose an Upscaler, DLSS on NVIDIA RTX and FSR 4 on
-  AMD Radeon RX 9000 (where your driver offers it; the game checks at its first start) start on at **Native AA** at
-  the default 1920 x 1080. Other GPUs start with it Off. Any choice you make stays.
+  AMD Radeon RX 9000 (where your driver offers it; the game checks at its first start) start on at **Quality**: at
+  the default 1920 x 1080 the scene is drawn at 1280 x 720 and brought up to 1920 x 1080. Other GPUs start with it
+  Off. Any choice you make stays.
 - **DLSS uses the DLSS 4.5 model** by default and is now sharpened, with its own Sharpness (0.50; FSR keeps 0.30).
   `dlss_model=1` in `lbppc.ini` gives NVIDIA's own model choice instead.
 - With FSR 3.1, FSR 4 or DLSS on, things that move by themselves (Sackboy, grass, cloth, moving objects) give the
@@ -205,8 +207,10 @@ list, choose **Import from LittleBigPlanet 3 PC...**.
 - **Frame generation is Off by default.** The DLSS frame generation every launcher before 0.2.0 picked by itself is
   turned Off once; FSR 3.1 you chose stays, and DLSS you pick again after the update stays too.
 - **The Upscaler starts on where your GPU has a good one** (DLSS on NVIDIA RTX, FSR 4 on AMD Radeon RX 9000 where it
-  runs; Native AA), if you never chose one; otherwise Off. Your own choice, FSR 1 included, stays.
-- **The mouse in Create mode is on by default** for new installs (a setting you saved before stays). Dive In stays
+  runs; at Quality), if you never chose one; otherwise Off. Your own choice, FSR 1 and its Quality included, stays.
+- **The mouse in Create mode is on for everyone:** on by default, and turned on once for existing players (the
+  game before 0.2.0 saved it off whether you chose that or not). Turn it off on the Controls page and it stays off.
+  Dive In stays
   off, the game starts with one local player, and Discord status from the game, recording and the F12 report are all
   off. The Resolution of a new install is 1920 x 1080, as before.
 - The in-game menu is bigger, has seven pages and a new look (see above). If you used the old default look you are
@@ -219,8 +223,8 @@ These are still open. Reports help:
 
 - **Laptops and built-in graphics** may not keep up at 60. Lower your settings on the launcher's Game page: Frame
   rate **30 (original)**, Frame generation **Off**, and a lower Resolution (an Upscaler brings the picture up to your
-  screen). A lower Resolution helps the most. At 1440p or 4K, an Upscaler at **Quality** instead of Native AA runs
-  much lighter.
+  screen). A lower Resolution helps the most. An Upscaler at **Balanced** or **Performance** runs lighter than the
+  default Quality.
 - **Particles, smoke and gas in strong wind** (#43) can behave strangely.
 - **Climbing:** Sackboy can sometimes jump to another spot while climbing, and hop on some ground. The timing fix
   above may help; tell us if it still happens.

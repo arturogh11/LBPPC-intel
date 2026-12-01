@@ -2146,7 +2146,7 @@ Build: out/gpu-sync (-j4, c983de7 + the beta 2 version edits of 6e396c5 + this c
 | Resolution | 1920x1080 for new installs (unchanged, verified) | launcher `DEFAULTS['resolution']`; `upscaling_env.session` output fallback; `BbSettings::OutputDefault` |
 | Frame rate | 60 (unchanged, verified) | `frame_rate_env.DEFAULT_LIMIT`, `BbSettings::FrameRateDefault`, launcher `FRAME_RATE_DEFAULT` |
 | Upscaler | the default for this PC when lbppc.ini has no `upscaling` line: DLSS on NVIDIA RTX (with the DLSS files beside the game), FSR 4 on AMD where the game found FSR 4 runs, else Off | `scripts/upscaling_env.py default_choice` (run.py, start and menu restart, `game_dir` = the game exe's folder); launcher `read_ini_choices` -> `UC.from_ini(default=...)` shows the same |
-| Upscaler quality | **Native AA** when no `upscaling_quality` line (was Quality) | `upscaling_env.DEFAULT_QUALITY`, `LbpUpscaling::DefaultQuality`; the menu's start quality falls back to it, and Load takes the session's (`BB_UPSCALE_PRESET`) when run.py started the default |
+| Upscaler quality | **Quality** when no `upscaling_quality` line (Native AA in the first beta2 build; see "Quality default and the Create mouse once" below) | `upscaling_env.DEFAULT_QUALITY`, `LbpUpscaling::DefaultQuality`; the menu's start quality falls back to it, and Load takes the session's (`BB_UPSCALE_PRESET`) when run.py started the default |
 | DLSS sharpness | **0.50**, DLSS only | new lbppc.ini key `dlss_sharpness` (`Values::dlss_sharpness`, `SharpnessFor`; `LBPPC_DLSS_SHARPNESS` session override); host sharpener (`ExtraSharpen`) and the bridge's value use it with DLSS; `sharpness` 0.30 stays for FSR 3.1 / FSR 4 / TAA. The dev upscaler page's slider edits the DLSS one while DLSS runs. The launcher has no temporal sharpness control (its Sharpening is FSR 1's), so nothing there to keep in step |
 | Create mode mouse | **on** (offline and online) | `Values::mouse_create{true}`, `launcher_options.CONTROLS`, `frame_rate_env.MOUSE_CREATE_DEFAULT` (no line: hooks installed, `LBPPC_FREECAM=1` at 30) |
 | `LBPPC_ASYNC_DOWNLOADS` | stays off; commented `beta.env` line for 4K / GPU-bound players | packaging/beta.env |
@@ -2165,7 +2165,7 @@ Build: out/gpu-sync (-j4, c983de7 + the beta 2 version edits of 6e396c5 + this c
   never replaces it.
 - Create mode mouse: new installs and files without the line. The game's Save writes `mouse_create=` every time, so an
   existing `mouse_create=0` (chosen or written) stays: not migrated (a once-only flip like frame generation is possible
-  if Ethan wants it).
+  if Ethan wants it). Superseded: turned on once, see the section below.
 - DLSS sharpness: a new key, so everyone gets 0.50 until they change it.
 
 **FSR 4 availability:** the Windows package ships no FSR 4 files (no `fsr4_shaders` INT8 model, no `fsr4vk`
@@ -2216,3 +2216,28 @@ game sources (vk_temporal_upscaler.cpp, bbport_overlay.cpp, bbport_settings.cpp)
   streams that exist, destroy guarded, `os._exit` always reached. After: pythonw click x3, WM_CLOSE, after: exit 0, no
   event; a frozen build (out/pyi-defaults-dist, package.sh's PyInstaller arguments) closed with its X 6 times: no new
   LBPPC.exe APPCRASH. Test: test_launcher_ini_sync CloseTest (close() reaches os._exit with both streams None).
+
+### Quality default and the Create mouse once (0.2.0-beta2 final, Ethan; 2026-12-01)
+
+- **Upscaler quality default: Quality** (was Native AA in the first beta2 build): `upscaling_env.DEFAULT_QUALITY`,
+  `LbpUpscaling::DefaultQuality` (the in-game menu's start quality falls back to it); the launcher shows lbppc.ini's
+  line, else Quality (`UC.from_ini`). At 1920x1080: run.py's line "Upscaler: DLSS Quality (default for this PC): scene
+  1280x720, output 1920x1080", BB_UPSCALE_PRESET=1, and the launcher hint "Scene 1280 x 720, shown at 1920 x 1080".
+  No migration: no line = the code's default, and no released launcher wrote `upscaling_quality=native` unasked
+  (0.2.0-beta1's default was Quality; the launcher writes the line only when the Upscaler or Quality is changed there,
+  the game's Save only when the menu changed one). Only the never-handed-out first beta2 build could have written
+  `native`, and only with an Upscaler change. A chosen `upscaling_quality` line is kept.
+- **Create mode mouse on once for existing players:** `forget_written_mouse_off` (launcher, once per launcher.json,
+  marker `mouse_create_default=on`) drops a `mouse_create=0` line from lbppc.ini (no line = on). Up to 0.2.0-beta1 the
+  default was off and the game's Save wrote `mouse_create=0` on every save (BbSettings `Switches`), so a 0 cannot be told
+  from a choice. launcher.json never held the mouse (checked back to the Controls page's first version: its "Mouse in
+  the game" is input.ini's mouse mode, a different thing), so there is nothing to change there but the marker. The
+  marker is written into launcher.json at once (`store_marker`, the file's other keys untouched), because the
+  Controls page writes a later "off" straight into lbppc.ini without saving launcher.json; after it, off stays off.
+- **test_launcher_input** (known failure "mouse settings survive writing and reading"): not the Create mouse; the
+  input.ini mouse mode is read as off while `input_settings.MOUSE_SUPPORTED` is False, by design. The test now
+  expects that (also for "writing is stable" and R1's default mouse button); it passes.
+- Tests: test_upscaling_env (Quality default, 1080p session 1280x720 -> 1920x1080, a chosen native kept),
+  test_upscaling_choice, test_launcher_ini_sync (beta 1 files: FG off, DLSS Quality shown and started;
+  `test_old_mouse_off_becomes_on_once`, `test_mouse_migration_keeps_on_and_other_files`), lbp-upscaling-test
+  (DefaultQuality == Quality, RenderSize 1280x720).

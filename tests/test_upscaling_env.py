@@ -65,9 +65,9 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(env, {'LBPPC_RENDER_RES': '2560x1440', 'BB_FSR1': '1'})
         self.assertEqual(up.session(env, Path('missing-dir/lbppc.ini'), adapters=['AMD Radeon RX 6800']), '')
 
-    def test_default_quality_is_native_aa(self):
-        self.assertEqual(up.DEFAULT_QUALITY, 'native')
-        self.assertIn('inline constexpr int DefaultQuality = Native;', HEADER)
+    def test_default_quality_is_quality(self):
+        self.assertEqual(up.DEFAULT_QUALITY, 'quality')
+        self.assertIn('inline constexpr int DefaultQuality = Quality;', HEADER)
 
     def test_default_choice_before_the_first_start(self):
         # A new install (no upscalers.ini yet): Windows' adapter names. DLSS on an NVIDIA RTX with the DLSS files.
@@ -111,18 +111,19 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(up.game_gpu(data), (0x1002, 'AMD Radeon RX 9070 XT'))
         self.assertEqual(up.availability(data), {'fsr3': None, 'fsr4': None, 'dlss': 'needs an NVIDIA RTX GPU'})
 
-    def test_default_session_native_aa_at_1080p(self):
-        # 0.2.0-beta2 (Ethan): a new install on an RTX PC starts with DLSS at Native AA (DLAA) at 1920x1080.
+    def test_default_session_quality_at_1080p(self):
+        # 0.2.0-beta2 (Ethan): a new install on an RTX PC starts with DLSS at Quality: scene 1280x720, output 1920x1080.
         env = {'LBPPC_RENDER_RES': '1920x1080', 'BB_FSR1': '0'}
         line = up.session(env, self.ini('frame_rate_limit=60\n'), adapters=['NVIDIA GeForce RTX 3060'])
-        self.assertEqual(line, 'Upscaler: DLSS Native AA (default for this PC): scene 1920x1080, output 1920x1080')
+        self.assertEqual(line, 'Upscaler: DLSS Quality (default for this PC): scene 1280x720, output 1920x1080')
         self.assertEqual((env['LBPPC_UPSCALING'], env['LBPPC_UPSCALE_PROFILE'], env['BB_UPSCALE_PRESET']),
-                         ('dlss', 'lbp3', '0'))
-        self.assertNotIn('LBPPC_OUTPUT_RES', env)
+                         ('dlss', 'lbp3', '1'))
+        self.assertEqual((env['LBPPC_RENDER_RES'], env['LBPPC_OUTPUT_RES']), ('1280x720', '1920x1080'))
         # A saved quality without a choice (the in-game menu changed only the quality): kept with the default.
         env = {'LBPPC_RENDER_RES': '1920x1080'}
-        up.session(env, self.ini('upscaling_quality=quality\n'), adapters=['NVIDIA GeForce RTX 3060'])
-        self.assertEqual((env['LBPPC_RENDER_RES'], env['LBPPC_OUTPUT_RES']), ('1280x720', '1920x1080'))
+        up.session(env, self.ini('upscaling_quality=native\n'), adapters=['NVIDIA GeForce RTX 3060'])
+        self.assertEqual(env['LBPPC_RENDER_RES'], '1920x1080')
+        self.assertNotIn('LBPPC_OUTPUT_RES', env)
         # A choice made (the line) always wins over the default, Off included.
         env = {'LBPPC_RENDER_RES': '1920x1080'}
         self.assertEqual(up.session(env, self.ini('upscaling=off\n'), adapters=['NVIDIA GeForce RTX 3060']),
@@ -158,9 +159,8 @@ class SessionTest(unittest.TestCase):
     def test_default_quality_and_default_resolution(self):
         env = {}
         up.session(env, self.ini('upscaling=fsr4\nupscaling_quality=nonsense\n'))
-        # 0.2.0-beta2: Native AA when the quality is missing or unknown, at the default 1920x1080.
-        self.assertEqual(env['LBPPC_RENDER_RES'], '1920x1080')
-        self.assertNotIn('LBPPC_OUTPUT_RES', env)
+        # 0.2.0-beta2: Quality when the quality is missing or unknown, at the default 1920x1080.
+        self.assertEqual((env['LBPPC_RENDER_RES'], env['LBPPC_OUTPUT_RES']), ('1280x720', '1920x1080'))
 
     def test_restart_starts_from_the_base(self):
         # A restart from the menu: the base (before any session) again, then the file's new choice.
