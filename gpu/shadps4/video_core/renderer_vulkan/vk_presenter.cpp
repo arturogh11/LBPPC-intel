@@ -454,6 +454,9 @@ static vk::Format GetFrameViewFormat(const Libraries::VideoOut::PixelFormat form
     return {};
 }
 
+// lbppc (blur/smear fix): the index of the frame dump PrepareFrame just made, for driver.cpp's present kind line.
+std::atomic<int> g_frame_dumped{-1};
+
 // bbport: raw copy of an image for BB_FRAME_DUMP_TRIGGER, written once the GPU is done.
 static void DumpRaw(const Instance& instance, Scheduler& scheduler, vk::CommandBuffer cmdbuf,
                     vk::Image image, vk::ImageLayout layout, u32 w, u32 h, const char* name,
@@ -773,6 +776,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
             DumpRaw(instance, draw_scheduler, cmdbuf, hudless_frame.image, vk::ImageLayout::eGeneral,
                     frame->width, frame->height, "hudless", frame_dump_index);
         }
+        g_frame_dumped = frame_dump_index;
         ++frame_dump_index;
     }
 

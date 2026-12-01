@@ -1886,3 +1886,118 @@ Not changed: the composite ebb656d6 has 1/1920 and 1/1080 tap offsets (at other 
 little wider or narrower; adding it to RenderScale::Overridden would rebuild every player's shader cache once). The gas
 compute cost in "3. The tester's 30-40 FPS windows" above is the gas simulation, not this drawing order, and is not
 addressed here.
+
+## Smear in motion and Sackboy idle blur (0.2.0-beta1; 2026-12-01)
+
+Worker: blur/smear. RTX 4090, 240 Hz display, 60 fps (limit 60, extra frames on). Own build out/gpu-blur from a
+`git archive` of a7aab55 + this change only (submodules by junction, -j4), launched with `LBPPC_GAME_EXE`;
+out/LBPPC-Game.exe not touched. Numbers only: dumps under git-ignored out/runs/<run>, read by scripts, never viewed,
+deleted after. Tools (git-ignored out/tools): blurdrive.py (smeardrive + frame dumps, `RUN=2` pans the free camera
+right/left every 2.5 s with `freecam=1 freecam_pad=1` from the menu file), smearmotion.py (upscaler dumps in motion),
+blurstats.py (frame dumps: a region's sharpness, per present kind, generated vs real frames).
+
+**New diagnostics:** the log names the present kind of each dumped frame: `Upscaler dump N shown as E|R` and
+`Frame dump N shown as E|R|S` ('E' the 60 fps extra frame, 'R' real, 'S' single; driver.cpp at the flip). Toggle bit
+29 (`BB_TOGGLE_FILE` 536870912) now also turns the object vectors off in LBPPC's camera path (camera vectors alone),
+as it did in their profile's path.
+
+### Found: LBP3 had no object motion vectors at all
+
+The shared object motion (vk_object_motion, pipeline selection in vk_pipeline_cache.cpp) only instruments draws with 5+
+colour targets and a bone palette: Bloodborne's G-buffer. LBP3 draws its scene into one target with world-space,
+CPU-deformed vertices, so no LBP3 draw ever matched (still Pod dumps: max |mv| 0.0002 px with Sackboy idling; FG
+motion in his region exactly 0). Every temporal upscaler and frame generation got camera vectors only: anything that
+moves by itself (Sackboy, swaying grass and cloth, moving things) was reprojected along the camera. Their tree
+(0b07b21) selects by vertex shader hash for LBP3 (min 0 targets, EsGs allowed, `ObjectMotionVs`, no vector from draws
+that do not write depth); that part of vk_pipeline_cache.cpp was not merged (the file was kept as ours), the
+rasterizer half was.
+
+**Fix:** their selection ported (GPL-2.0, theirs) behind `SceneProfile::Lbp3ObjectMotion()`, with LBPPC's camera
+(LbpCamera + camera_motion.comp, which already merges object vectors). **On by default with a temporal upscaler**
+(run.py's `LBPPC_UPSCALE_PROFILE=lbp3`); `LBPPC_LBP3_OBJECT_MOTION=0` = before (camera vectors only); `=1` also
+without an upscaler (frame generation alone: no measured gain, below). The object motion line now reads e.g.
+"103472 draws, 88308 stored, 88067 with history, 241 unmatched" per 600 frames (was "3 draws").
+
+### Problem A: smear in motion (tester: RTX 5070 Ti, 3840x2160, DLSS Quality, 60 fps extra frames)
+
+blur-a2: output 3840x2160 (`LBPPC_RENDER_RES=3840x2160`, DLSS Quality: scene 2560x1440), the Pod with the free camera
+panning (camera step ~10 units per drawn frame, mean |mv| 3-23 render px per frame), states switched live, 8
+consecutive drawn frames each. blur-a1: 1920x1080 (scene 1280x720), airship level running right (slow camera,
+0.13-0.7 px/frame). Per pair of drawn frames: input warp error with the vectors (grey 0..255) and without, the shift
+left after warping (background pixels, Lucas-Kanade), "kept" = the output brought to the render size vs this frame's
+unjittered input (detail kept, Laplacian ratio), "out warp err" = the previous output warped by the vectors vs this
+one (smear / instability; lower is better).
+
+| 4K, panning (blur-a2) | mean\|mv\| px | warp err mv / none | residual px | kept | out warp err | out sharpness 4K |
+|---|---|---|---|---|---|---|
+| DLSS M, sharpen 0.30 (object vectors) | 2.96 | 1.01 / 2.40 | 0.04 | 1.13 | **0.47** | 2.29 |
+| same, camera vectors only (as 0.2.0-beta1) | 1.49 | 1.57 / 2.18 | 0.15 | 1.06 | **1.12** | 2.20 |
+| DLSS M, sharpen 0.30 (#2) | 8.49 | 1.67 / 7.56 | 0.06 | 1.11 | 1.25 | 2.27 |
+| DLSS M, sharpen 0 | 2.72 / 23.2 | 0.95 / 2.27, 1.70 / 6.04 | 0.06 / 0.12 | 1.07 / 1.04 | 0.46 / 1.31 | 2.18 / 1.90 |
+| DLSS M, sharpen 0.60 | 11.6 | 1.16 / 6.80 | 0.06 | 1.17 | 0.80 | 2.39 |
+| DLSS K, sharpen 0.30 | 17.7 / 8.9 | 1.34 / 5.68, 1.63 / 6.90 | 0.08 / 0.06 | 1.02 / 1.04 | 0.97 / 1.17 | 2.06 / 2.13 |
+| FSR 3.1, RCAS 0.30 | 16.7 / 17.1 | 1.08 / 4.94, 1.09 / 5.00 | 0.08 / 0.08 | 0.99 / 0.97 | 0.74 / 0.76 | 1.78 / 1.81 |
+
+1080p running (blur-a1, slow camera): DLSS M 0.30 with object vectors out warp err 0.26 / 0.27 (two repeats), camera
+vectors only 0.48 / 0.51; input warp err 0.99 vs 1.21. K 0.30: kept 1.16-1.20, out warp err 0.17 / 0.27; M 0.30:
+1.11-1.14, 0.26 / 0.27; M 0: 1.03; M 0.60: 1.20; FSR 3.1: 1.01-1.02, 0.19 / 0.31.
+
+- **Vectors and the 60 fps extra frames are right in motion:** residual shift after warping 0.03-0.09 px (0.15 only
+  without object vectors, from the moving things), the same for pairs ending on an extra frame (E) as on a real one
+  (R) in every state (e.g. 0.051 / 0.034, 0.066 / 0.087); camera steps of E and R frames alternate evenly (~9.7 /
+  ~10.3 units: the extra frame is drawn at the half step). No camera cut resets in motion. No wrong vectors or camera
+  on the extra frames.
+- **The smear cause found: the missing object vectors.** With them DLSS's motion-compensated output change drops
+  2.4x at 4K (1.12 -> 0.47) and 1.9x at 1080p, and it keeps 6 % more detail (1.06 -> 1.13). Sackboy stays clear
+  either way (DLSS rejects history that disagrees strongly); slow self-moving texture (grass, cloth, a swinging
+  basket) is what reprojects wrongly without vectors: the tester's "smears into themselves".
+- **K vs M in motion:** at the same motion (8.5-8.9 px) M keeps 7 % more detail than K (1.11 vs 1.04) with about the
+  same stability (1.25 vs 1.17); M stays the default. (At 1080p with a slow camera K looked a little sharper; on a
+  still scene M was better: earlier section.)
+- **DLSS sharpness (recommendation):** each +0.30 of sharpening adds ~6 % kept detail in motion (0: 1.04-1.07, 0.30:
+  1.11-1.13, 0.60: 1.17) with no measurable loss of stability (0.60: 0.80 out warp err at 11.6 px, between 0.30's 0.47
+  at 3 px and 1.25 at 8.5 px). Recommendation: **0.50 for DLSS** (FSR 3.1's RCAS default 0.30 unchanged); the shared
+  menu default stays 0.30 until Ethan decides (one Sharpness value serves every upscaler).
+- Not done: an Off (native 4K) reference run in the same launch conditions (the launch lock was taken by the other
+  workers back to back for over an hour; "kept" compares against the native-resolution input of the same frame
+  instead). The tester's RTX 50 and a level route with real running (the airship route moves the camera slowly).
+
+### Problem B: Sackboy's idle looks slightly motion-blurred (60 fps default)
+
+blur-b1 (camera vectors) / blur-b2 (object vectors forced on with `LBPPC_LBP3_OBJECT_MOTION=1`): the Pod, 1920x1080,
+upscaler off, 24 consecutive presented frames per state, region x 800-1248, y 352-896 (the 32-px blocks with the most
+frame-to-frame change: Sackboy); sharpness = mean |Laplacian|, grey.
+
+| State (b2; b1 alike) | Sackboy sharpness | change / shown frame | generated frame vs real ones |
+|---|---|---|---|
+| 30 fps | 13.22 (b1: 12.88 / 13.48) | 1.26 | - |
+| 60 fps, extra frames (E / R) | 13.44 / 13.43, 13.43 / 13.45 | 1.01, 0.98 | - |
+| 60 + DLSS FG (E / R / generated) | 13.55 / 13.56 / **13.08**; 13.26 / 13.26 / **12.92** | 0.57 / 0.40 | 0.09 / 0.06 grey from the plain average of its two real neighbours, 0.55 / 0.39 from the nearer |
+| 60 + DLSS FG, camera vectors only | 13.62 / 13.64 / **13.21**; 13.13 / 13.14 / **12.83** | 0.48 / 0.37 | 0.07 / 0.05 vs 0.43 / 0.35 |
+
+- **The 60 fps extra frames are not it:** E and R frames are equally sharp (13.43-13.45) and as sharp as 30 fps; each
+  sits between its neighbours as much as 30 fps frames do. So `LBPPC_60FPS_BLUR` (the game's motion blur is
+  camera-only and the Pod camera is still) and `LBPPC_60FPS_HOLDMASK` were not launched separately;
+  `LBPPC_60FPS_WITH_FG=0` would give FG over 30 fps (more blended frames, not fewer).
+- **Cause: frame generation (DLSS FG, the launcher's default on NVIDIA).** Every generated frame is 3.5 % softer than
+  the real ones in Sackboy's region (13.08 vs 13.56; 12.92 vs 13.26) and sits at the cross-fade of its neighbours;
+  elsewhere (static regions) it is only 0.4-1 % softer. At 120 presents/s every other frame is that blend: a slight
+  blur on the moving parts. The object vectors now reach FG (14 % of Sackboy's region > 0.05 px, up to 1.9 px; 0
+  before) but do not change it: idle motion is sub-pixel and DLSS FG blends it anyway (13.08 vs 13.21, within the
+  run-to-run spread). Not fixed in code: no input of ours makes it sharper. **Owner:** Frame generation Off (the 60 fps
+  extra frames already give 60) removes it; recommend the launcher default frame generation Off while the 60 fps mode
+  is on (Ethan decides defaults).
+- Upscaling off: nothing else temporal runs. With a temporal upscaler, the object vectors above now also cover his
+  animation.
+
+### Owner check by eye
+
+1. DLSS Quality at 4K (or 1440p), run through a level with grass, cloth and baskets: the smear on them should be gone
+   or much less; A/B `LBPPC_LBP3_OBJECT_MOTION=0` (beta.env line). Also watch for new artefacts on moving things
+   (ghost trails, Sackboy's outline) and the frame rate (more pipelines compiled at first: the scene draws now have a
+   motion-vector variant).
+2. Sackboy idling in the Pod at 60 fps: with Frame generation DLSS vs Off: the slight blur should go with FG off.
+3. DLSS Sharpness 0.30 vs 0.50 in motion.
+
+Cost: GPU thread 5.5-5.7 -> 7.4-7.7 us/draw in the Pod with object motion on (frame pacing unchanged at 60 on the
+4090); the motion buffers were already allocated (225 MiB) whenever the bbport upscaler key was not off.

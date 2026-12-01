@@ -588,7 +588,8 @@ void CameraMotion::RecordMotion(vk::CommandBuffer cmdbuf, vk::ImageView depth_vi
         .size = {float(width), float(height)},
         .jitter = jitter,
         .previous_jitter = previous_jitter,
-        .mode = (object_valid ? 1u : 0u) | (normalized ? 2u : 0u),
+        // Toggle 1 << 29 (tests, as in the profile's path above): the camera vectors alone.
+        .mode = (object_valid && !Lbp3Toggle::Disabled(1u << 29) ? 1u : 0u) | (normalized ? 2u : 0u),
     };
     const vk::DescriptorImageInfo depth_info{.imageView = depth_view,
                                              .imageLayout = vk::ImageLayout::eGeneral};

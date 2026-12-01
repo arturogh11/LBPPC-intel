@@ -49,6 +49,8 @@ extern std::atomic<unsigned long long> g_lbp3_guest_flips; // gnmdriver.cpp (mer
 namespace Vulkan {
 extern std::atomic<u64> g_bb_compile_ns;
 extern std::atomic<u32> g_bb_compiles;
+extern std::atomic<int> g_upscaler_dumped; // vk_temporal_upscaler.cpp (lbppc blur/smear fix)
+extern std::atomic<int> g_frame_dumped;    // vk_presenter.cpp
 } // namespace Vulkan
 
 namespace Libraries::VideoOut {
@@ -792,6 +794,14 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
     t_lbp3_flip_kind = 0;
     t_lbp3_flip_target = 0.0;
     t_lbp3_flip_rate = -1;
+    // lbppc (blur/smear fix, diagnostics): which present kind showed a dumped frame ('E' the 60 fps extra frame, 'R'
+    // real, 'S' single, '-' not marked), so the tools can compare real and extra frames.
+    if (const int d = Vulkan::g_upscaler_dumped.exchange(-1); d >= 0) {
+        std::printf("Upscaler dump %d shown as %c\n", d, (lbp3_kind & 0xff) ? char(lbp3_kind & 0xff) : '-');
+    }
+    if (const int d = Vulkan::g_frame_dumped.exchange(-1); d >= 0) {
+        std::printf("Frame dump %d shown as %c\n", d, (lbp3_kind & 0xff) ? char(lbp3_kind & 0xff) : '-');
+    }
     if (frame) {
         frame->drawdiff_index = -1;
         if (Lbp3DrawDiff::Enabled()) { // lbp3 F75 (merge M-R8): their effect capture, off by default

@@ -57,8 +57,13 @@ ObjectMotion::ObjectMotion(const Instance& instance_, Scheduler& scheduler_)
     // animated draws. A setting or environment override can still disable the path.
     // lbppc (merge G1): our rule kept (off with the upscaler off at start); theirs also keeps it on
     // for their LBP3 scene profile (A7 decides).
+    // lbppc (blur/smear fix, 0.2.0): with LittleBigPlanet 3's object motion forced on (LBPPC_LBP3_OBJECT_MOTION=1) frame
+    // generation chosen at start gets the vectors too, without a temporal upscaler (Sackboy's idle: vectors reach DLSS
+    // FG, but its generated frames stayed as soft; G1-NOTES "Smear in motion and Sackboy idle blur").
+    const bool for_frame_gen =
+        SceneProfile::Lbp3ObjectMotion() && BbSettings::Get().frame_gen != BbSettings::FrameGenOff;
     if (!BbSettings::Get().object_motion ||
-        BbSettings::Get().upscaler == BbSettings::UpscalerOff) {
+        (BbSettings::Get().upscaler == BbSettings::UpscalerOff && !for_frame_gen)) {
         std::puts("Object motion: off (turn it on in the in-game menu)");
         return;
     }

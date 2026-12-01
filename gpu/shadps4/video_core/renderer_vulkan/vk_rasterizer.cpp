@@ -2699,7 +2699,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     push_data.xoffset *= target_scale[0];
     push_data.yscale *= target_scale[1];
     push_data.yoffset *= target_scale[1];
-    if (SceneProfile::Lbp3() && MotionLogActive() && db_desc.first &&
+    if (SceneProfile::Lbp3ObjectMotion() && MotionLogActive() && db_desc.first &&
         (MotionSceneTarget() || motion_draw)) {
         const auto* ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
         std::printf("MVSCENE f%llu vs %016llx ps %016llx motion %d geometry %d scene %d n %u inst %u "
@@ -2714,7 +2714,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
                     texture_cache.GetImage(db_desc.first).info.size.width,
                     texture_cache.GetImage(db_desc.first).info.size.height);
     }
-    if (motion_draw && !motion_geometry && SceneProfile::Lbp3()) {
+    if (motion_draw && !motion_geometry && SceneProfile::Lbp3ObjectMotion()) {
         // LBP3 EsGs draws may fetch without vertex buffer bindings: identity from the indices.
         motion_geometry = motion_layout = 1;
         motion_vb0 = motion_vb1 = 0;
@@ -2737,7 +2737,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         // LittleBigPlanet 3: vertices are world space (CPU-deformed), the constants hold only
         // the camera: every scene draw stores its clip positions (no palette gate). Draws
         // outside the scene targets get no history (scratch attachment).
-        const bool lbp3 = SceneProfile::Lbp3();
+        const bool lbp3 = SceneProfile::Lbp3ObjectMotion();
         bool gated = !all_motion && !lbp3;
         u64 palette = 0;
         for (const auto& resource : vs.buffers) {
@@ -6485,7 +6485,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
     if (key.motion_vectors) {
         // LittleBigPlanet 3: the main vertex shader also draws bakes and render-to-texture
         // passes; only the scene depth's draws write the frame's motion image.
-        if (!SceneProfile::Lbp3() || MotionSceneTarget()) {
+        if (!SceneProfile::Lbp3ObjectMotion() || MotionSceneTarget()) {
             object_motion->Attach(state, state.width, state.height);
         } else {
             object_motion->AttachScratch(state, state.width, state.height);

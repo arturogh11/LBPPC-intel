@@ -52,6 +52,26 @@ inline bool UpscaleProfile() {
     return on;
 }
 
+/// lbppc (blur/smear fix, 0.2.0): LittleBigPlanet 3 PC's object motion with LBPPC's camera. LBP3 deforms its things and
+/// characters on the CPU into world-space vertices, so the camera vectors (the only ones before: the 5-target G-buffer
+/// rule of the shared object motion never matched an LBP3 draw) say nothing about Sackboy's animation or a moving
+/// thing (grass and cloth swaying, Sackboy): the temporal upscalers reprojected them along the camera. The scene
+/// shaders (ObjectMotionVs) now store their clip positions per vertex, as their profile did; the camera stays ours.
+/// Measured (G1-NOTES "Smear in motion and Sackboy idle blur"): DLSS's output changes half as much after motion
+/// compensation (0.26 vs 0.49 grey). On by default with a temporal upscaler (UpscaleProfile, set by run.py);
+/// LBPPC_LBP3_OBJECT_MOTION=0: off (camera vectors only, as before); =1: also without one (frame generation alone:
+/// no measured gain on Sackboy's idle). Their profile turns it on as before.
+inline bool Lbp3ObjectMotion() {
+    static const bool on = [] {
+        const char* env = std::getenv("LBPPC_LBP3_OBJECT_MOTION");
+        const char* lbp = std::getenv("LBPPC_LBP_CAMERA"); // run.py: LittleBigPlanet 3
+        if (Lbp3()) return true;
+        if (!(lbp && lbp[0] == '1') || (env && env[0] == '0')) return false;
+        return UpscaleProfile() || (env && env[0] == '1');
+    }();
+    return on;
+}
+
 namespace Lbp3Hashes {
 constexpr u64 MainVs = 0x8af210a5e06f1b3eull;
 constexpr u64 PrepassVs = 0xed24e10192a32704ull;
@@ -96,7 +116,8 @@ inline int CameraRole(u64 vs_hash) {
 /// depth reprojection with 8af210a5's camera is wrong there), 95fc9845 (depth only), 4766a35e.
 /// LBP3_OBJ_MV_VS=<hex>[,<hex>...] adds shaders.
 inline bool ObjectMotionVs(u64 vs_hash) {
-    if (!UpscaleProfile()) return false; // lbppc: also names the world-space shaders the small-draw jitter takes
+    // lbppc: also names the world-space shaders the small-draw jitter takes
+    if (!UpscaleProfile() && !Lbp3ObjectMotion()) return false;
     switch (vs_hash) {
     case Lbp3Hashes::MainVs:
     case 0x9d4e1cf1010b7667ull:

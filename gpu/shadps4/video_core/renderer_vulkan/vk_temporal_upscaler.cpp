@@ -6,6 +6,7 @@
 #include "video_core/renderer_vulkan/ui_composition.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +39,14 @@
 #include "video_core/texture_cache/texture_cache.h"
 
 namespace Vulkan {
+
+namespace {
+
+} // namespace
+
+/// lbppc (blur/smear fix): the upscaler dump of the frame being drawn, for the flip that shows it (driver.cpp prints
+/// its present kind: 'E' extra, 'R' real); -1 none.
+std::atomic<int> g_upscaler_dumped{-1};
 
 namespace {
 
@@ -1441,6 +1450,7 @@ void TemporalUpscaler::Run() {
                         "jitter sign %d\n",
                         dump, UseDlss() ? "dlss" : UseFsr4() ? "fsr4" : "fsr3", w, h, ow, oh, jitter[0], jitter[1],
                         int(reset), move, turn, BbToggle::Disabled(1u << 26) ? -1 : 1);
+            g_upscaler_dumped = dump;
             DumpImages(instance, scheduler, cmdbuf, dump,
                        {{input_color, w, h, 4, "input", "rgba"},
                         {vk::Image(motion_image), w, h, 4, "motion", "rg16f"},

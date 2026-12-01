@@ -32,6 +32,7 @@
 #include "video_core/cache_storage.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/motion_history.h"
+#include "video_core/renderer_vulkan/scene_profile.h"
 #include "video_core/renderer_vulkan/vk_draw_prep.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_pipeline_serialization.h"
@@ -932,11 +933,15 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
         for (s32 cb = 0; cb < AmdGpu::NUM_COLOR_BUFFERS && !skip_cb_binding; ++cb) {
             bound += (regs.color_buffers[cb] && regs.color_target_mask.GetMask(cb)) ? 1 : 0;
         }
-        motion_possible = Shader::MotionVectors::positions_address != 0 && bound >= 5 &&
+        // lbppc (blur/smear fix; LittleBigPlanet 3 PC's rule, 0b07b21): LBP3 draws its scene into one colour target
+        // (scene_profile.h), the scene vertex shaders are selected by hash below, with any number of targets.
+        const bool lbp3 = SceneProfile::Lbp3ObjectMotion();
+        motion_possible = Shader::MotionVectors::positions_address != 0 && bound >= (lbp3 ? 0u : 5u) &&
                           !regs.color_buffers[Shader::MotionVectors::Output] &&
                           regs.depth_buffer.DepthValid() &&
                           regs.depth_buffer.NumSamples() == 1 && !regs.IsClipDisabled() &&
-                          regs.stage_enable.raw == AmdGpu::ShaderStageEnable::VgtStages::Vs;
+                          (regs.stage_enable.raw == AmdGpu::ShaderStageEnable::VgtStages::Vs ||
+                           (lbp3 && regs.stage_enable.raw == AmdGpu::ShaderStageEnable::VgtStages::EsGs));
     }
     sel.motion = false;
 
@@ -971,7 +976,10 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
     }
     if (motion_possible) {
         const auto* vs = sel.infos[static_cast<u32>(Shader::SwStage::Vertex)];
-        if (vs) {
+        if (vs && SceneProfile::Lbp3ObjectMotion()) {
+            // LittleBigPlanet 3: world-space vertices drawn with the camera's world-to-clip constants.
+            sel.motion = SceneProfile::ObjectMotionVs(vs->pgm_hash);
+        } else if (vs) {
             // Shaders with a bone palette (motion_history.h). Small skeletons (weapons,
             // props) also include static world pieces: the rasterizer gives those
             // history only while their constants change.
@@ -1061,6 +1069,12 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
         color_buffer.swizzle = AmdGpu::IdentityMapping;
         key.write_masks[mv] = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                               vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+        // LBP3 (their rule): draws that do not write depth (glass, decals, the wall drawn behind Sackboy for his
+        // outline) must not replace the vector of the surface that holds the depth.
+        if (SceneProfile::Lbp3ObjectMotion() &&
+            !(regs.depth_control.depth_enable && regs.depth_control.depth_write_enable)) {
+            key.write_masks[mv] = {};
+        }
         key.color_samples[mv] = 1;
     }
 
