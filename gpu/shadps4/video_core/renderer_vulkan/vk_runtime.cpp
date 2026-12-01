@@ -13,6 +13,7 @@
 #include "video_core/texture_cache/blit_helper.h"
 #include "video_core/host_shaders/copy_words_comp.h"
 #include "video_core/host_shaders/image_to_words_comp.h"
+#include "video_core/host_shaders/masked_fill_comp.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include <vk_mem_alloc.h>
 #include "video_core/texture_cache/image.h"
@@ -1130,6 +1131,87 @@ void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRang
     dst->flags |= VideoCore::ImageFlagBits::GpuModified;
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
     dst->MarkGpuWritten();
+}
+
+bool Runtime::FillImageMasked(VideoCore::Image* image, u32 mask, u32 value) {
+    const auto& info = image->info;
+    if (info.num_bits != 32 || info.props.is_depth || info.props.is_block ||
+        info.props.is_volume || info.num_samples != 1 || info.resources.levels != 1 ||
+        !(image->usage_flags & vk::ImageUsageFlagBits::eStorage)) {
+        return false;
+    }
+    const auto device = instance.GetDevice();
+    if (!fill_pipeline) {
+        const vk::DescriptorSetLayoutBinding binding{
+            .binding = 0, .descriptorType = vk::DescriptorType::eStorageImage,
+            .descriptorCount = 1, .stageFlags = vk::ShaderStageFlagBits::eCompute};
+        fill_desc_layout = Check(device.createDescriptorSetLayoutUnique({
+            .flags = vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR,
+            .bindingCount = 1,
+            .pBindings = &binding,
+        }));
+        const vk::PushConstantRange push_range{
+            .stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0, .size = 16};
+        const vk::DescriptorSetLayout set_layout = *fill_desc_layout;
+        fill_pipeline_layout = Check(device.createPipelineLayoutUnique({
+            .setLayoutCount = 1,
+            .pSetLayouts = &set_layout,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &push_range,
+        }));
+        const auto module = CompileSPV(MASKED_FILL_COMP, device);
+        auto [result, pipeline] = device.createComputePipelineUnique(
+            VK_NULL_HANDLE, vk::ComputePipelineCreateInfo{
+                                .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
+                                          .module = module,
+                                          .pName = "main"},
+                                .layout = *fill_pipeline_layout,
+                            });
+        device.destroyShaderModule(module);
+        if (result != vk::Result::eSuccess) {
+            return false;
+        }
+        fill_pipeline = std::move(pipeline);
+    }
+    const u32 layers = std::max(info.resources.layers, 1u);
+    const vk::ImageViewUsageCreateInfo view_usage{.usage = vk::ImageUsageFlagBits::eStorage};
+    auto [res, view] = device.createImageView({
+        .pNext = &view_usage,
+        .image = image->GetImage(),
+        .viewType = vk::ImageViewType::e2DArray,
+        .format = vk::Format::eR32Uint,
+        .subresourceRange = {.aspectMask = vk::ImageAspectFlagBits::eColor,
+                             .baseMipLevel = 0,
+                             .levelCount = 1,
+                             .baseArrayLayer = 0,
+                             .layerCount = layers},
+    });
+    if (res != vk::Result::eSuccess) {
+        return false;
+    }
+    scheduler.EndRendering();
+    if (Transit(image, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eComputeShader,
+                vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite)) {
+        FlushBarriers();
+    }
+    const std::array<u32, 4> params{mask, value, info.size.width, info.size.height};
+    scheduler.Record([view, params, layers, pipeline = *fill_pipeline,
+                      layout = *fill_pipeline_layout](vk::CommandBuffer cmdbuf) {
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
+        const vk::DescriptorImageInfo image_info{.imageView = view,
+                                                 .imageLayout = vk::ImageLayout::eGeneral};
+        const vk::WriteDescriptorSet write{.dstBinding = 0, .descriptorCount = 1,
+                                           .descriptorType = vk::DescriptorType::eStorageImage,
+                                           .pImageInfo = &image_info};
+        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, layout, 0, write);
+        cmdbuf.pushConstants(layout, vk::ShaderStageFlagBits::eCompute, 0, 16, params.data());
+        cmdbuf.dispatch((params[2] + 7) / 8, (params[3] + 7) / 8, layers);
+    });
+    scheduler.DeferOperation([device, view] { device.destroyImageView(view); });
+    image->flags |= VideoCore::ImageFlagBits::GpuModified;
+    image->flags &= ~VideoCore::ImageFlagBits::Dirty;
+    image->MarkGpuWritten();
+    return true;
 }
 
 void Runtime::SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool copy_backing) {

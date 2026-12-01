@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// lbppc: a 32-bit-per-texel image filled with a word under a mask, in place: each texel becomes
+// (texel & ~mask) | (value & mask). LBP3 clears only the alpha of its scene target with a compute
+// fill of game memory; done on the image instead, the target is not written back to memory and
+// reloaded around it (Rasterizer::IsComputeFillClear).
+
+#version 450 core
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, r32ui) uniform uimage2DArray image;
+
+layout(push_constant) uniform Params {
+    uint mask;
+    uint value;
+    uint width;
+    uint height;
+} params;
+
+void main() {
+    const uvec3 id = gl_GlobalInvocationID;
+    if (id.x >= params.width || id.y >= params.height) {
+        return;
+    }
+    const ivec3 coord = ivec3(id);
+    const uint texel = imageLoad(image, coord).x;
+    imageStore(image, coord, uvec4((texel & ~params.mask) | (params.value & params.mask)));
+}

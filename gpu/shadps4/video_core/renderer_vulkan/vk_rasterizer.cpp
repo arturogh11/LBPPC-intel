@@ -2252,7 +2252,8 @@ bool Rasterizer::IsComputeFillClear(const Pipeline* pipeline) {
     // 32-bit word under a mask (buffers: word count, mask, destination, value). Run as written it
     // fills game memory, and every target it covers is then uploaded again from memory: about
     // 10 dispatches and 6 full-screen uploads a frame at the Pod (~16 ms on an Intel HD 630).
-    // A fill with a full mask over exactly one colour target is the same as clearing that image.
+    // A fill with a full mask over exactly one colour target is the same as clearing that image;
+    // other masks over a 32-bit target are applied to the image in place (Runtime::FillImageMasked).
     // LBPPC_FILL_CLEAR=0 keeps the shader.
     static const bool enabled = [] {
         const char* env = std::getenv("LBPPC_FILL_CLEAR");
@@ -2287,7 +2288,10 @@ bool Rasterizer::IsComputeFillClear(const Pipeline* pipeline) {
     const u32 mask = *reinterpret_cast<const u32*>(b_mask.base_address);
     const u32 value = *reinterpret_cast<const u32*>(b_value.base_address);
     const u64 size = u64(count) * 4;
-    if (mask != 0xffffffffu || size == 0 || b_dst.GetSize() < size) {
+    // No single target is larger (a 64 MiB fill over many images would only miss the lookup,
+    // which logs a warning each time).
+    constexpr u64 MaxTargetBytes = 32ull << 20;
+    if (mask == 0 || size == 0 || size > MaxTargetBytes || b_dst.GetSize() < size) {
         return false;
     }
     const auto image_id = texture_cache.FindImageFromRange(b_dst.base_address, size, false);
@@ -2298,6 +2302,11 @@ bool Rasterizer::IsComputeFillClear(const Pipeline* pipeline) {
     if (image.info.guest_address != b_dst.base_address || image.info.guest_size != size ||
         image.info.props.is_depth || image.info.props.is_block || image.info.num_samples != 1) {
         return false;
+    }
+    if (mask != 0xffffffffu) {
+        // Part of each word (LBP3: the scene target's alpha): in place on the image, instead of
+        // writing it back to memory and reloading it around the fill.
+        return runtime.FillImageMasked(&image, mask, value);
     }
     // The word as the image's texels.
     vk::ClearValue clear{};
