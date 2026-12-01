@@ -98,7 +98,22 @@ TextureCache::~TextureCache() = default;
 void TextureCache::ProcessDownloadImages() {
     std::unique_lock lk{download_images_mutex};
     for (const ImageId image_id : download_images) {
-        DownloadImageMemory(image_id, true);
+        // lbppc: a readback waits for the GPU to finish everything recorded (37-107 ms a frame
+        // in a level on an Intel HD 630, the GPU idle meanwhile). Images read back every frame
+        // (LBP3: a 64x512 target and a 64x32 storage image) go asynchronously once they have
+        // been read back 30 times; one-off ones (costume and level icons, read by the CPU right
+        // after the fence) stay synchronous. LBPPC_ASYNC_READBACK=0 turns it off.
+        static const bool async_enabled = [] {
+            const char* env = std::getenv("LBPPC_ASYNC_READBACK");
+            return !(env && env[0] == '0');
+        }();
+        bool sync = true;
+        if (async_enabled) {
+            u32& count = readback_counts[slot_images[image_id].info.guest_address];
+            count = std::min(count + 1, 1000u);
+            sync = count <= 30;
+        }
+        DownloadImageMemory(image_id, sync);
     }
     download_images.clear();
 }

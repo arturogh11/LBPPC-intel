@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <boost/container/small_vector.hpp>
 #include <queue>
@@ -457,6 +458,8 @@ private:
     Common::LeastRecentlyUsedCache<ImageId, u64> lru_cache;
     Common::LeastRecentlyUsedCache<u64, u64> sampler_lru_cache;
     const bool readback_linear_images;
+    /// lbppc: readbacks per image address (ProcessDownloadImages: frequent ones go async).
+    std::unordered_map<VAddr, u32> readback_counts;
     const u64 readback_linear_max_pixels; // 0: any size
     bool ReadbackSizeOk(const ImageInfo& info) const {
         return readback_linear_max_pixels == 0 ||
