@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The launcher and the in-game menu share lbppc.ini's frame_gen and frame_rate_limit (design C1,
 docs/merge/SETTINGS-OVERLAY-DESIGN.md step 1): the launcher's save no longer puts back the values it read at its start;
-60 is the default frame rate and a 30 the merge betas wrote by default is dropped once. Synthetic files in a temporary
-folder; no launcher window."""
+60 is the default frame rate and a 30 the merge betas wrote by default is dropped once; 0.2.0-beta2's defaults
+(frame generation Off, the old default DLSS dropped once; the Upscaler's default for this PC). Synthetic files in a
+temporary folder; no launcher window."""
 import json
 from pathlib import Path
 import sys
@@ -19,8 +20,8 @@ else:
     SKIP = None
 
 
-@unittest.skipIf(L is None, SKIP)
-class IniSyncTest(unittest.TestCase):
+class LauncherFiles(unittest.TestCase):
+    """launcher.json and lbppc.ini in a temporary folder."""
     NAMES = ('DATA', 'USER', 'SETTINGS', 'INI')
 
     def setUp(self):
@@ -49,6 +50,9 @@ class IniSyncTest(unittest.TestCase):
                  if line.split('=', 1)[0] not in values]
         L.INI.write_text('\n'.join(lines + [f'{k}={v}' for k, v in values.items()]) + '\n', encoding='utf-8')
 
+
+@unittest.skipIf(L is None, SKIP)
+class IniSyncTest(LauncherFiles):
     def test_in_game_change_is_kept(self):
         self.launcher_json(frame_gen='off')
         L.INI.write_text('show_fps=1\nframe_gen=off\nframe_rate_limit=30\n', encoding='utf-8')
@@ -134,6 +138,79 @@ class IniSyncTest(unittest.TestCase):
         L.INI.write_text('frame_rate_limit=120\n', encoding='utf-8')
         self.assertEqual(L.load_settings()['frame_rate'], '120')
         self.assertEqual(self.ini()['frame_rate_limit'], '120')
+
+
+@unittest.skipIf(L is None, SKIP)
+class DefaultsTest(LauncherFiles):
+    """0.2.0-beta2 (Ethan): frame generation Off (the old default DLSS dropped once), 1920x1080, 60, the Upscaler's
+    default for this PC at Native AA, the Create mouse on."""
+
+    def setUp(self):
+        super().setUp()
+        self.default_choice = L.UC.UE.default_choice
+        self.pc_default = 'dlss'
+        L.UC.UE.default_choice = lambda data, game_dir=None, adapters=None: self.pc_default
+
+    def tearDown(self):
+        L.UC.UE.default_choice = self.default_choice
+        super().tearDown()
+
+    def test_new_install_defaults(self):
+        settings = L.load_settings()  # no launcher.json, no lbppc.ini
+        self.assertEqual((settings['frame_gen'], settings['resolution'], settings['frame_rate']),
+                         ('off', '1920x1080', '60'))
+        self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('dlss', 'native'))
+        self.assertEqual(L.DEFAULTS['frame_gen'], 'off')
+        self.assertTrue(dict((k, on) for k, _n, on in L.LO.CONTROLS)['mouse_create'])
+        L.save_settings(settings)
+        self.assertEqual(self.ini()['frame_gen'], 'off')
+        self.assertNotIn('upscaling', self.ini())  # the default stays a default: it follows the PC
+        self.assertNotIn('frame_rate_limit', self.ini())
+        stored = json.loads(L.SETTINGS.read_text())
+        self.assertEqual((stored['frame_gen_default'], stored['frame_rate_default']), ('off', '60'))
+        self.pc_default = 'off'  # e.g. the game found no DLSS: Off, as before 0.2.0
+        self.assertEqual(L.load_settings()['upscaling'], 'off')
+
+    def test_old_default_dlss_frame_generation_becomes_off_once(self):
+        # Every launcher up to 0.2.0-beta1: DLSS frame generation by default, in launcher.json and written into
+        # lbppc.ini (the game's Save writes it back too); no frame_gen_default marker.
+        L.SETTINGS.write_text(json.dumps({'frame_gen': 'dlss', 'frame_rate_default': '60'}), encoding='utf-8')
+        L.INI.write_text('frame_gen=dlss\nframe_gen_multiplier=2\nshow_fps=1\n', encoding='utf-8')
+        settings = L.load_settings()
+        self.assertEqual(settings['frame_gen'], 'off')
+        self.assertNotIn('frame_gen', self.ini())
+        self.assertEqual((self.ini()['show_fps'], self.ini()['frame_gen_multiplier']), ('1', '2'))
+        L.save_settings(settings)
+        self.assertEqual(self.ini()['frame_gen'], 'off')
+        self.assertEqual(json.loads(L.SETTINGS.read_text())['frame_gen_default'], 'off')
+        # Chosen again after that (launcher or in-game menu): DLSS stays.
+        settings['frame_gen'] = 'dlss'
+        L.save_settings(settings)
+        self.assertEqual(L.load_settings()['frame_gen'], 'dlss')
+        self.assertEqual(self.ini()['frame_gen'], 'dlss')
+        self.game_sets(frame_gen='dlss')
+        self.assertEqual(L.load_settings()['frame_gen'], 'dlss')
+
+    def test_chosen_frame_generation_survives_the_migration(self):
+        for chosen in ('fsr3', 'off'):
+            L.SETTINGS.write_text(json.dumps({'frame_gen': chosen}), encoding='utf-8')
+            L.INI.write_text(f'frame_gen={chosen}\n', encoding='utf-8')
+            self.assertEqual(L.load_settings()['frame_gen'], chosen)
+            self.assertEqual(self.ini()['frame_gen'], chosen)
+        # The in-game menu's FSR 3.1 over the launcher's old default DLSS: the file's choice stays.
+        L.SETTINGS.write_text(json.dumps({'frame_gen': 'dlss'}), encoding='utf-8')
+        L.INI.write_text('frame_gen=fsr3\n', encoding='utf-8')
+        self.assertEqual(L.load_settings()['frame_gen'], 'fsr3')
+
+    def test_fsr1_choice_from_before_0_2_0_is_kept(self):
+        # FSR 1 lived only in launcher.json: written into lbppc.ini once, so the PC's default does not replace it.
+        L.SETTINGS.write_text(json.dumps({'upscaling': 'fsr1', 'frame_gen_default': 'off'}), encoding='utf-8')
+        L.INI.write_text('show_fps=1\n', encoding='utf-8')
+        self.assertEqual(L.load_settings()['upscaling'], 'fsr1')
+        self.assertEqual(self.ini()['upscaling'], 'fsr1')
+        # A choice in the file always wins over the default.
+        L.INI.write_text('upscaling=off\n', encoding='utf-8')
+        self.assertEqual(L.load_settings()['upscaling'], 'off')
 
 
 if __name__ == '__main__':

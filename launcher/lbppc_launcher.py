@@ -193,10 +193,18 @@ DEBUG_PANELS = [(N_('Logs'), ('frame_stats', 'profile', 'positions', 'friends_lo
                 (N_('Fixes'), ('async_shaders', 'no_readback', 'toggles'))]
 # The counter, recording, reports, the Create mouse and the other lbppc.ini switches the in-game menu also changes:
 # launcher_options.py (Extras, Controls and Debug pages; merge M-R11).
-DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': 'dlss', 'latency': 'on',
+# frame_gen when nothing chose it: Off since 0.2.0-beta2 (Ethan: the game's own extra frames already give 60, and
+# DLSS frame generation softened Sackboy's idle; G1-NOTES "Smear in motion"). DLSS from 0.0.1 to 0.2.0-beta1.
+FRAME_GEN_DEFAULT = 'off'
+DEFAULTS = {'game': '', 'update': '', 'language': 'auto', 'logs_scrubbed': False, 'resolution': '1920x1080', 'display': 'borderless', 'frame_gen': FRAME_GEN_DEFAULT, 'latency': 'on',
             'upscaling': 'off', 'upscaling_quality': UC.DEFAULT_QUALITY, 'sharpening': 'medium', 'beta_notice_seen': False, 'frame_rate': FRAME_RATE_DEFAULT,
             # The default frame rate this launcher.json has seen (forget_written_frame_rate): '' before 0.2.0.
             'frame_rate_default': '',
+            # The default frame generation this launcher.json has seen (forget_written_frame_gen): '' before
+            # 0.2.0-beta2.
+            'frame_gen_default': '',
+            # The setup's Trophies step was shown (TrophyStep): once per launcher.json, after a setup.
+            'trophy_step_seen': False,
             'online': False, 'online_name': '', 'password': '', 'lbppc_signin': None, 'discord_presence': True, 'save_file': save_files.MAIN, 'discord_app_id': '',
             'diagnostics': {key: on for key, _env, _title, _hint, on in DIAGNOSTICS},
             # Not shown: the LBPPC server unless launcher.json names another (a test server on this PC).
@@ -363,6 +371,16 @@ def load_settings(sync=True):
     if settings.get('frame_rate_default') != FRAME_RATE_DEFAULT:
         forget_written_frame_rate()
         settings['frame_rate_default'] = FRAME_RATE_DEFAULT
+    if settings.get('frame_gen_default') != FRAME_GEN_DEFAULT:
+        forget_written_frame_gen(settings)
+        settings['frame_gen_default'] = FRAME_GEN_DEFAULT
+    # An FSR 1 choice from before 0.2.0 was kept only in launcher.json: into lbppc.ini (once), so the default for this PC
+    # (0.2.0-beta2, upscaling_env.default_choice: no line) never replaces it.
+    if settings.get('upscaling') == 'fsr1' and UC.UE.KEY not in ini_values():
+        try:
+            ini_set(UC.UE.KEY, 'fsr1')
+        except OSError:
+            pass
     read_ini_choices(settings, sync)
     return settings
 
@@ -381,7 +399,9 @@ def read_ini_choices(settings, sync=True):
     limit = ini.get('frame_rate_limit') or FRAME_RATE_DEFAULT
     settings['frame_rate'] = FRAME_RATE_CUSTOM if custom_limit(limit) else \
         limit if limit in {value for _name, value in FRAME_RATE_LIST} else FRAME_RATE_DEFAULT
-    UC.from_ini(ini, settings)  # 0.2.0: the Upscaler and its quality (the in-game menu changes them too)
+    # 0.2.0: the Upscaler and its quality (the in-game menu changes them too); no line: the default for this PC, as
+    # run.py starts the game with it (0.2.0-beta2).
+    UC.from_ini(ini, settings, default=None if UC.UE.KEY in ini else UC.UE.default_choice(DATA, BIN))
     if sync:
         _INI_SYNCED.clear()
         _INI_SYNCED.update(frame_gen=ini.get('frame_gen'), frame_rate_limit=ini.get('frame_rate_limit'))
@@ -399,6 +419,26 @@ def forget_written_frame_rate():
     if ini_values().get('frame_rate_limit') != '30':
         return False
     INI.write_text('\n'.join(line for line in lines if line.split('=', 1)[0].strip() != 'frame_rate_limit') + '\n',
+                   encoding='utf-8')
+    return True
+
+
+def forget_written_frame_gen(settings):
+    """Once per launcher.json (0.2.0-beta2, frame generation Off by default; marker frame_gen_default): every launcher
+    from 0.0.1 to 0.2.0-beta1 had DLSS frame generation as its default, kept it in launcher.json and wrote
+    frame_gen=dlss into lbppc.ini at its first save, chosen or not (the game's Save then writes the line back every
+    time), so a DLSS in either is the old default and becomes Off: dropped from lbppc.ini (no line = Off). FSR 3.1 or
+    Off was chosen and stays. A player who chose DLSS gets Off once and picks it again; after this, DLSS stays."""
+    changed = settings.get('frame_gen') == 'dlss'
+    if changed:
+        settings['frame_gen'] = FRAME_GEN_DEFAULT
+    try:
+        lines = INI.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return changed
+    if ini_values().get('frame_gen') != 'dlss':
+        return changed
+    INI.write_text('\n'.join(line for line in lines if line.split('=', 1)[0].strip() != 'frame_gen') + '\n',
                    encoding='utf-8')
     return True
 
@@ -1194,6 +1234,14 @@ class SetupWizard(BetaNotice):
             self.launcher.settings['update'] = str(self.plan.update.root) if self.plan.update else ''
             self.launcher.game.set(str(self.plan.root))
             self.launcher.refresh_game()
+            # 0.2.0-beta2: the optional Trophies step once this card has gone (TrophyStep.offer: once, no key yet).
+            previous = self.on_closed
+
+            def then():
+                if previous:
+                    previous()
+                TrophyStep.offer(self.launcher)
+            self.on_closed = then
             self.close(force=True)
             return
         for entry in self.entries:
@@ -3397,6 +3445,139 @@ def trophy_key_state(game, keys_file=None, console_dir=None):
     return trophies.check_key(bytes.fromhex(key), game, console_dir or DATA / 'trophy')
 
 
+def store_trophy_key(text, keys_file=None):
+    """Extras > Trophy key and the setup's Trophies step (one check, one file): `text` read as trophies.normalize_key
+    reads a pasted key and saved to keys.json beside lbppc.ini (an empty field removes the key). Returns (True, the
+    key as saved or '') or (False, the reason to show)."""
+    key, problem = trophies.normalize_key(text)
+    if problem == 'not-hex':
+        return False, t('Only 0-9 and A-F (spaces and 0x are fine).')
+    if problem == 'length':
+        digits = len(re.sub(r'[^0-9A-Fa-f]', '', re.sub(r'0[xX]', '', text)))
+        return False, t('A trophy key is 32 hex digits; this has {count}.', count=digits)
+    try:
+        trophies.write_keys_file(keys_file or KEYS_FILE, key or '')
+    except OSError as error:
+        return False, t('keys.json could not be saved: {error}', error=error)
+    return True, key or ''
+
+
+class TrophyStep(BetaNotice):
+    """0.2.0-beta2 (Ethan): the setup's last, optional step: trophies unlock without a key; the player's own trophy key
+    (as Extras > Trophy key: keys.json beside lbppc.ini, never in a log or report) gives them their names. Save or
+    Skip; shown once per launcher.json (trophy_step_seen), after a setup, while no key is saved."""
+
+    W = 600
+    FIELD_W = 430
+
+    @classmethod
+    def offer(cls, launcher):
+        """After a setup: the step, unless it was shown before, a key is saved already, or another card is up."""
+        if launcher.settings.get('trophy_step_seen') or getattr(launcher, 'card', None) or not launcher.winfo_exists():
+            return None
+        if trophy_key_state(launcher.settings.get('game')) != 'none':
+            return None
+        return cls(launcher)
+
+    def __init__(self, launcher, on_closed=None):
+        self.launcher, self.closing, self.on_closed = launcher, False, on_closed
+        card, self.field_y, self.buttons_y = self.draw()
+        scene = self.open_window(card)
+        self.key = tk.StringVar(value='')
+        self.entry = field(self.window, self.key, hidden=True)
+        self.entry.bind('<Return>', lambda _e: self.save())
+        scene.widget(self.entry, 30, self.field_y, self.FIELD_W, 30)
+        self.shown = False
+        self.show_link = scene.create_text(30 + self.FIELD_W + 14, self.field_y + 15, text=t('Show'),
+                                           font=('Segoe UI Semibold', 10), fill=theme.hex_colour((200, 225, 150)),
+                                           anchor='w')
+        scene.tag_bind(self.show_link, '<Button-1>', lambda _e: self.toggle_shown())
+        scene.tag_bind(self.show_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
+        scene.tag_bind(self.show_link, '<Leave>', lambda _e: scene.configure(cursor=''))
+        self.status = scene.create_text(32, self.field_y + 40, text=t('No key: trophies still unlock, without names'),
+                                        font=HINT_FONT, fill=MUTED, anchor='nw', width=self.W - 60)
+        self.go = Tab(scene, t('Save'), self.save, self.W - 30, self.buttons_y, 'e', size=16)
+        self.skip = Tab(scene, t('Skip'), self.close, self.go.cx - self.go.width / 2 - 16, self.buttons_y, 'e',
+                        size=15, fill=theme.GREY)
+        self.tabs = [self.go, self.skip]
+        self.present()
+        self.window.after(450, self.entry.focus_set)
+
+    def draw(self):
+        w, pad = self.W, 30
+        title = theme.text_image(t('Trophies'), 26, theme.hex_colour(theme.ORANGE), 'Bold', outline=theme.CREAM)
+        title = theme.shadowed(title.rotate(1.5, resample=Image.BICUBIC, expand=True), 4, (0, 2))[0]
+        intro = theme.paragraph(t('Trophies unlock as you play, with or without a key. Your own PS4\'s trophy key (32 '
+                                  'hex digits, as shadPS4 uses) gives them their names. It is optional: add it now, '
+                                  'or later in Extras > Menus and trophies.'), 14, w - 2 * pad, TEXT, 'Regular')
+        heading = theme.text_image(t('Trophy key (optional)'), 15, theme.hex_colour(theme.LIME), 'SemiBold')
+        privacy = theme.paragraph(t('Kept only on this PC, in keys.json beside lbppc.ini. LBPPC never ships a key or '
+                                    'asks for it online, and leaves it out of logs and reports.'), 13, w - 2 * pad,
+                                  MUTED, 'Regular')
+        y = 44
+        parts = [(title, pad - 10, y - 14)]
+        y += title.height - 14
+        parts.append((intro, pad, y))
+        y += intro.height + 18
+        parts.append((heading, pad, y))
+        y += heading.height + 10
+        field_y = y
+        y += 30 + 44  # the field, then its status line
+        parts.append((privacy, pad, y))
+        y += privacy.height + 18
+        buttons_y = y + 18
+        card = theme.notice_card(w, buttons_y + 40, 'Setup')
+        for image, x, top in parts:
+            card.alpha_composite(image, (int(x), int(top)))
+        return card, field_y, buttons_y
+
+    def toggle_shown(self):
+        self.shown = not self.shown
+        self.entry.configure(show='' if self.shown else '*')
+        self.scene.itemconfigure(self.show_link, text=t('Hide') if self.shown else t('Show'))
+
+    def say(self, text, colour):
+        self.scene.itemconfigure(self.status, text=text, fill=colour)
+
+    def save(self):
+        """The key checked and saved as on the Extras page; a key that doesn't open this game's trophy file is saved
+        too (as there) but the card stays, saying so, until Skip."""
+        if self.closing:
+            return
+        if not self.key.get().strip():
+            self.close()
+            return
+        ok, result = store_trophy_key(self.key.get())
+        if not ok:
+            self.say(result, ERROR)
+            return
+        self.key.set(result)
+        launcher = self.launcher
+        extras = getattr(launcher, 'extras', None)
+        if extras is not None:  # the Extras page's field shows the saved key too
+            extras.trophy_key.set(result)
+            extras.show_trophy_key_state(saved=True)
+        state = trophy_key_state(launcher.settings.get('game'))
+        if state == 'wrong':
+            self.say(t("This key doesn't open your game's trophy file"), ERROR)
+            return
+        self.close()
+        launcher.set_state(t('Trophy names: on') if state == 'fits' else
+                           t('Key saved. It is checked once your game is set up.'), GOOD if state == 'fits' else MUTED)
+
+    def close(self):
+        """Save, Skip, Escape: the step is not offered again (Extras > Trophy key stays)."""
+        if self.closing:
+            return
+        self.closing = True
+        self.launcher.settings['trophy_step_seen'] = True
+        self.launcher.store()
+        for tab in self.tabs:
+            tab.forget()
+        self.window.grab_release()
+        self.animate(0, opening=False)
+
+
 class ExtrasPage:
     """The Extras page (merge M-R11): the counter, recording and reports, and the game's extras (trophies, the save
     list with pictures, the menu's look). Names as the in-game menu's (launcher_options.py)."""
@@ -3534,23 +3715,11 @@ class ExtrasPage:
         self.scene.itemconfigure(self.trophy_key_status, text=text, fill=colour)
 
     def save_trophy_key(self):
-        key, problem = trophies.normalize_key(self.trophy_key.get())
-        if problem == 'not-hex':
-            self.scene.itemconfigure(self.trophy_key_status, fill=ERROR,
-                                     text=t('Only 0-9 and A-F (spaces and 0x are fine).'))
+        ok, result = store_trophy_key(self.trophy_key.get())  # the setup's Trophies step saves the same way
+        if not ok:
+            self.scene.itemconfigure(self.trophy_key_status, fill=ERROR, text=result)
             return
-        if problem == 'length':
-            digits = len(re.sub(r'[^0-9A-Fa-f]', '', re.sub(r'0[xX]', '', self.trophy_key.get())))
-            self.scene.itemconfigure(self.trophy_key_status, fill=ERROR,
-                                     text=t('A trophy key is 32 hex digits; this has {count}.', count=digits))
-            return
-        try:
-            trophies.write_keys_file(KEYS_FILE, key or '')
-        except OSError as error:
-            self.scene.itemconfigure(self.trophy_key_status, fill=ERROR,
-                                     text=t('keys.json could not be saved: {error}', error=error))
-            return
-        self.trophy_key.set(key or '')
+        self.trophy_key.set(result)
         self.launcher.focus_set()
         self.show_trophy_key_state(saved=True)
 

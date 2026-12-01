@@ -2399,7 +2399,7 @@ void Menu() {
                               : dlss_problem ? dlss_problem : nullptr;
         const int start = s.startup_upscaling >= 0 ? s.startup_upscaling : (Fsr1On() ? int(Up::Fsr1) : int(Up::Off));
         const int choice = s.upscaling >= 0 ? s.upscaling.load() : start;
-        const int start_quality = s.startup_upscaling_quality >= 0 ? s.startup_upscaling_quality : int(Up::Quality);
+        const int start_quality = s.startup_upscaling_quality >= 0 ? s.startup_upscaling_quality : Up::DefaultQuality;
         const int quality = s.upscaling_quality >= 0 ? s.upscaling_quality.load() : start_quality;
         if (ImGui::BeginCombo("Upscaler", Up::ChoiceNames[choice])) {
             for (int c = 0; c < Up::ChoiceCount; ++c) {
@@ -2612,8 +2612,15 @@ void Menu() {
     }
     Checkbox("Sharpening (RCAS)", s.sharpen);
     ImGui::BeginDisabled(!s.sharpen);
-    Slider("Sharpness", s.sharpness, 0.0f, 2.0f);
-    Hint("Up to 1 uses the upscaler sharpening pass (RCAS). Values above 1 add another RCAS pass. Ctrl+click the slider to enter an exact value.");
+    // lbppc (0.2.0-beta2): DLSS has its own Sharpness (lbppc.ini dlss_sharpness, 0.50 by default); the others share one.
+    if (s.upscaler == BbSettings::UpscalerDlss) {
+        Slider("Sharpness (DLSS)", s.dlss_sharpness, 0.0f, 2.0f);
+        Hint("DLSS's own sharpening, 0.50 by default (the other upscalers keep theirs, 0.30). Ctrl+click the slider to "
+             "enter an exact value.");
+    } else {
+        Slider("Sharpness", s.sharpness, 0.0f, 2.0f);
+        Hint("Up to 1 uses the upscaler sharpening pass (RCAS). Values above 1 add another RCAS pass. Ctrl+click the slider to enter an exact value.");
+    }
     ImGui::EndDisabled();
     Checkbox("Subpixel jitter", s.jitter);
     Hint("The camera shifts by a fraction of a pixel each frame so the upscaler can recover detail across multiple frames. Without jitter, it only smooths using frame history.");

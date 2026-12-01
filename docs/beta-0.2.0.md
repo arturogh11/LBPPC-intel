@@ -7,10 +7,12 @@ of it on a real PC yet. That is your job: try the things below, tell us what you
 This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and keep your normal LBPPC around.
 
 **60 fps is the new default, online too.** To go back to 30: the launcher's Game page, **Frame rate: 30 (original)**,
-or the in-game menu's **Frame rate** page (a 30 you choose stays 30). Every other new extra (recording, the F12 report
-key, Discord status from the game, the temporal upscalers) is off until you turn it on in the
-in-game menu (Insert on the keyboard, or L3 + R3 on a controller) or in the launcher. You never need to edit a file
-for them.
+or the in-game menu's **Frame rate** page (a 30 you choose stays 30). **New defaults in beta 2:** frame generation
+**Off**, the **Upscaler on** where your GPU has a good one (DLSS at Native AA on NVIDIA RTX; FSR 4 at Native AA on AMD
+Radeon RX 9000 where it runs; Off on other GPUs), Resolution 1920 x 1080 for a new install, and the **Create mode
+mouse on**. Every other new extra (recording, the F12 report key, Discord status from the game) is off until you turn
+it on in the in-game menu (Insert on the keyboard, or L3 + R3 on a controller) or in the launcher. You never need to
+edit a file for them.
 
 **The launcher's pages:** **Game** (game folder; resolution, display mode, **Frame rate**, **Frame generation**, low
 latency, **Upscaler**, language, save file; Online with the Discord status),
@@ -22,6 +24,20 @@ game while the launcher is open. **The launcher's new texts are in English for n
 Importing a PS4 save and opening the saves folder are in the Save file list; the log file opens from the log window
 (Show log).
 
+**New defaults in 0.2.0 beta 2:**
+- **Frame generation Off.** The game's own extra frames already give 60, and frame generation made Sackboy look a
+  little blurred when he stands still. If your launcher still had the old default (DLSS frame generation) it is
+  turned Off once; FSR 3.1 or Off you chose stays. Want it back? Pick it again in the launcher or the in-game menu:
+  from then on it stays.
+- **Upscaler on, at Native AA:** DLSS (DLAA) on NVIDIA RTX, FSR 4 on AMD Radeon RX 9000 where your driver offers it
+  (from the second start: the first start checks what your GPU runs), Off on other GPUs. Native AA draws the full
+  Resolution and only smooths the edges. Only for players who never chose an Upscaler: a choice you made stays.
+- **DLSS sharpness 0.50** (DLSS has its own Sharpness now; FSR 3.1 and FSR 4 keep 0.30).
+- **Resolution 1920 x 1080** for a new install (as before).
+- **Create mode mouse on**, offline and online (Controls page to turn it off). A choice you saved before stays.
+- **Setup asks about trophies:** after the game folder is set up, an optional step explains that trophies unlock
+  without a key and offers the Trophy key field (the same as Extras > Trophy key). **Skip** is fine.
+
 **What's new in 0.2.0 beta 2** (fixes from your beta 1 reports):
 - **DLSS / FSR smear in motion**: grass, cloth and other things that move by themselves smeared into themselves with
   an upscaler on. They now give the upscaler their own motion (before, only the camera's motion was passed on).
@@ -29,8 +45,8 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
 - **DLSS 4.5**: DLSS now uses NVIDIA's DLSS 4.5 model (keeps more detail). `dlss_model=1` in `lbppc.ini` (beside
   `beta.env`, game closed): NVIDIA's own choice, as in beta 1. DLSS 4.5 costs a little more GPU time; tell us your
   frame rate at 4K.
-- **DLSS sharpening**: the Sharpness setting now works with DLSS too (it did nothing before).
-  `LBPPC_DLSS_SHARPEN=0`: no sharpening with DLSS, as in beta 1.
+- **DLSS sharpening**: DLSS is sharpened now (it was not before), with its own Sharpness, 0.50 by default
+  (`dlss_sharpness` in `lbppc.ini`). `LBPPC_DLSS_SHARPEN=0`: no sharpening with DLSS, as in beta 1.
 - **Gas in front of Sackboy**: gas and smoke behind Sackboy (or another creature) were drawn over him. They now stop
   at his outline; gas really in front of him still shows. `LBPPC_GAS_SCENE_DEPTH=0`: as in beta 1.
 - **Fewer texture reloads** each frame (about 2 ms a frame less GPU work at 4K). `LBPPC_FILL_SYNC_SKIP=0`: as in
@@ -68,7 +84,7 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   in-game menu (the one Insert or L3 + R3 opens) with every PC setting in it; close it with Circle or Esc and you are
   back in the pause menu. The game's own Settings screen is as the game has it. The same settings as the launcher (a
   change in one shows in the other).
-- **Create mode mouse** (off): point, click and scroll in Create mode with the mouse, offline and online. The free
+- **Create mode mouse** (on since beta 2): point, click and scroll in Create mode with the mouse, offline and online. The free
   camera works online too (its Pause stays off online). Online is new for the mouse: it moves the cursor on your PC,
   which could put co-op out of step, so the launcher and the menu say "Online: new, tell us if co-op goes out of
   step". If it does, `LBPPC_MOUSE_ONLINE=0` in `beta.env` makes the mouse offline only, and
@@ -122,6 +138,11 @@ worse):
 - `LBPPC_FILL_SYNC_SKIP=0`: every texture reload as in beta 1.
 - `LBPPC_CAPTURE_COPY_THREADS=1`: the picture copy on one thread, as in beta 1.
 
+To try in beta 2 (off by default):
+- `LBPPC_ASYNC_DOWNLOADS=1`: at 4K, or when your GPU is the limit (GPU usage near 100 %), the pictures the game reads
+  back each frame are copied without the game waiting for the GPU. Fewer hitches and a few more frames in our test.
+  Tell us if it helps, or if anything flickers, shows an old picture or stops.
+
 New in beta 1:
 - `LBPPC_60FPS_ONLINE=0`: online games at 30 again (as before 0.2.0), if co-op at 60 gives you trouble.
 - `LBPPC_FLIP_RATE_LATCH=1`: 60 fps only, if the frame rate falls back to 30 by itself in a busy level and stays there.
@@ -141,8 +162,16 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
 - [ ] DLSS or FSR 3.1 at Quality, best at 4K (or 1440p): run through a level with grass, cloth and baskets. Is the
       smear on them gone or much less? Any new ghost trails behind moving things or around Sackboy's outline? Your
       frame rate compared with beta 1? A/B with `LBPPC_LBP3_OBJECT_MOTION=0`.
-- [ ] DLSS: sharper than beta 1? Try Sharpness 0.30 and 0.50 while moving: which looks better? Shimmering on a still
-      picture?
+- [ ] DLSS: sharper than beta 1? DLSS's Sharpness is 0.50 now; try `dlss_sharpness=0.30` in `lbppc.ini` (game
+      closed) while moving: which looks better? Shimmering on a still picture?
+- [ ] New defaults: with your beta 1 folder, is frame generation Off after the update (if you never picked it) and
+      your other choices kept? On a new folder (or a friend's PC): which Upscaler does it start with (NVIDIA RTX: DLSS
+      Native AA; Radeon RX 9000: FSR 4 from the second start; others Off)? The log's first lines say "Upscaler: ...
+      (default for this PC)". Frame rate and smoothness compared with beta 1?
+- [ ] Setup's Trophies step (a new folder, or Set up... with no key saved): does it explain clearly, does Skip go on,
+      does a key you paste (only your own; never post it) show "Trophy names: on" in Extras afterwards?
+- [ ] `LBPPC_ASYNC_DOWNLOADS=1` (`beta.env`) at 4K or with your GPU near 100 %: more frames, fewer hitches? Anything
+      wrong in the picture?
 - [ ] Gas and smoke around Sackboy: stand in, behind and in front of gas. Does gas now stop at his outline when it is
       behind him? Gas along floors and walls: as before? A/B with `LBPPC_GAS_SCENE_DEPTH=0`.
 - [ ] Prize bubbles: collect some. Is the drop shorter than in beta 1? Do the pictures in your collected items look
@@ -241,7 +270,7 @@ LBPPC, Blueprint and Plain.
 - [ ] Controls page, Button mapping: change a button, play, change it back.
 
 ### Create mode mouse
-- [ ] Controls page: turn on **Mouse in Create mode** (also on the launcher's Controls page). In Create mode, point at
+- [ ] **Mouse in Create mode** is on by default (Controls page, in the menu and the launcher). In Create mode, point at
       things, click, use the wheel, point at the Popit menus. What works, what doesn't?
 - [ ] Online co-op (both PCs on this beta): fly the free camera. Does play stay in step for both players?
 - [ ] Online co-op in Create: with Online ticked the switch stays usable (the note says "Online: new"). Use the mouse
@@ -294,5 +323,6 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Recording (F9), F12 report, Discord status, save list
 - [ ] Co-op at 60 (two PCs, the default), reports from both players
 - [ ] Beta 2: smear with DLSS / FSR in motion, DLSS sharpness, gas around Sackboy, prize bubbles
+- [ ] Beta 2 defaults: frame generation Off, the Upscaler your GPU starts with, the setup's Trophies step
 - [ ] Anything worse than beta 1 or beta 4
 - [ ] One report per test, with which switch was on

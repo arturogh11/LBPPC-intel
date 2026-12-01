@@ -173,6 +173,8 @@ bool Set(Values& v, const std::string& key, const std::string& value) {
         v.sharpen = i != 0;
     } else if (key == "sharpness") {
         v.sharpness = Clamp(f, 0.0f, 2.0f);
+    } else if (key == "dlss_sharpness") { // lbppc (0.2.0-beta2): DLSS's own, 0.50 by default
+        v.dlss_sharpness = Clamp(f, 0.0f, 2.0f);
     } else if (key == "jitter") {
         v.jitter = i != 0;
     } else if (key == "reactive") {
@@ -347,7 +349,8 @@ void Load() {
         }
     }
     const std::pair<const char*, const char*> env_keys[] = {
-        {"BB_FSR_SHARPNESS", "sharpness"},        {"BB_JITTER", "jitter"},
+        {"BB_FSR_SHARPNESS", "sharpness"},        {"LBPPC_DLSS_SHARPNESS", "dlss_sharpness"},
+        {"BB_JITTER", "jitter"},
         {"BB_REACTIVE", "reactive"},              {"BB_REACTIVE_SCALE", "reactive_scale"},
         {"BB_REACTIVE_THRESHOLD", "reactive_threshold"}, {"BB_REACTIVE_MAX", "reactive_max"},
         {"BB_UPSCALE_PRESET", "preset"},            {"BB_OBJECT_MOTION", "object_motion"},
@@ -388,6 +391,11 @@ void Load() {
         v.startup_upscaling = v.upscaling;
     }
     v.startup_upscaling_quality = v.upscaling_quality;
+    // 0.2.0-beta2: no upscaling_quality line but run.py started an upscaler (the default for this PC): the quality it
+    // started at (BB_UPSCALE_PRESET, the same numbers), so the menu shows the session's and no restart is asked for.
+    if (v.startup_upscaling_quality < 0 && v.startup_upscaling >= 0 && std::getenv("BB_UPSCALE_PRESET")) {
+        v.startup_upscaling_quality = std::clamp(v.preset.load(), 0, LbpUpscaling::QualityCount - 1);
+    }
     // lbp3 (merge M-R7): run.py's 60-fps start-up rule started this session at 30 (LBPPC_60FPS_SLOW_START=1).
     if (const char* slow = std::getenv("LBPPC_60FPS_SLOW_STARTED"); slow && *slow) {
         v.slow_start_30 = true;
@@ -725,6 +733,7 @@ void SaveOwn() {
     std::fprintf(file, "mute_unfocused=%d\n", int(v.mute_unfocused.load()));
     std::fprintf(file, "sharp_ui=%d\n", int(v.sharp_ui.load()));
     std::fprintf(file, "dlss_model=%d\n", v.dlss_model.load());
+    std::fprintf(file, "dlss_sharpness=%.2f\n", v.dlss_sharpness.load()); // lbppc (0.2.0-beta2)
     if (const int up = v.upscaling; up >= 0 && up < LbpUpscaling::ChoiceCount) { // lbppc (M-R13)
         std::fprintf(file, "upscaling=%s\n", LbpUpscaling::ChoiceKeys[up]);
     }

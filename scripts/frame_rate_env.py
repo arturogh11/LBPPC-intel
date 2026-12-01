@@ -16,6 +16,7 @@ from pathlib import Path
 
 DEFAULT_MODE = '23'  # their default (lbp3_settings.h lbp3_60fps_mode: X, the full interpolation)
 DEFAULT_LIMIT = 60   # frame_rate_limit when lbppc.ini has no line (BbSettings::FrameRateDefault)
+MOUSE_CREATE_DEFAULT = '1'  # mouse_create when lbppc.ini has no line (0.2.0-beta2; BbSettings::Values::mouse_create)
 
 
 def online_at_30(env: dict) -> bool:
@@ -146,8 +147,9 @@ def create_mouse(env: dict, ini: Path) -> str:
     page) runs on LittleBigPlanet 3 PC's camera hooks. A session with the extra frames has them; one at 30 installs
     them only with LBPPC_FREECAM=1 (src/runtime_lbp3_60fps.c fc_install_standalone), set here. Online too since
     0.2.0-beta1 (Ethan; mouse_online); LBPPC_MOUSE_ONLINE=0 or LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 keep it offline only.
-    A tester's LBPPC_FREECAM is kept."""
-    if read_key(ini, 'mouse_create', '0') != '1':
+    A tester's LBPPC_FREECAM is kept. No mouse_create line: on (the default since 0.2.0-beta2, Ethan;
+    BbSettings::Values::mouse_create)."""
+    if read_key(ini, 'mouse_create', MOUSE_CREATE_DEFAULT) != '1':
         return ''
     if online(env) and not mouse_online(env):
         return 'Create mode mouse: offline only (LBPPC_MOUSE_ONLINE=0 or LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1)'

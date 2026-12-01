@@ -642,5 +642,9 @@
  "Blueprint",
  "Dark",
  "Craft",
- "Online: new, tell us if co-op goes out of step"
+ "Online: new, tell us if co-op goes out of step",
+ "Skip",
+ "Trophies unlock as you play, with or without a key. Your own PS4's trophy key (32 hex digits, as shadPS4 uses) gives them their names. It is optional: add it now, or later in Extras > Menus and trophies.",
+ "Trophy key (optional)",
+ "Kept only on this PC, in keys.json beside lbppc.ini. LBPPC never ships a key or asks for it online, and leaves it out of logs and reports."
 ]

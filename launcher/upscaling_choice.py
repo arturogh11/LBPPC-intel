@@ -58,11 +58,17 @@ def detail(choice):
     return 'sharpening' if choice == 'fsr1' else None
 
 
-def from_ini(values, settings):
-    """lbppc.ini's lines into the launcher's settings (the file wins; no line: launcher.json's FSR 1 / Off as before)."""
+def from_ini(values, settings, default=None):
+    """lbppc.ini's lines into the launcher's settings (the file wins). No line: `default` (0.2.0-beta2: the default
+    for this PC, upscaling_env.default_choice, as run.py starts the game with it), or launcher.json's FSR 1 / Off
+    when no default is given or it is Off (an FSR 1 choice from before 0.2.0 lived only there)."""
     choice, quality = UE.choice_of(values)
     if choice is not None:
         settings['upscaling'] = choice
+    elif default and default != 'off':
+        settings['upscaling'] = default
+    elif default == 'off' and settings.get('upscaling') != 'fsr1':
+        settings['upscaling'] = 'off'
     if values.get(UE.QUALITY_KEY, '').lower() in UE.QUALITIES:
         settings['upscaling_quality'] = quality
     settings.setdefault('upscaling_quality', DEFAULT_QUALITY)

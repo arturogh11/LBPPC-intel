@@ -65,8 +65,10 @@ def menu_looks(values):
     return names, styles, styles.index(current) if current in styles else 0
 
 # The Controls page's "Controllers" panel.
+# mouse_create: on by default since 0.2.0-beta2 (Ethan), offline and online (BbSettings::Values::mouse_create,
+# scripts/frame_rate_env.py create_mouse).
 CONTROLS = [('pad_background', N_('Controllers in the background'), True),
-            ('mouse_create', N_('Mouse in Create mode'), False)]
+            ('mouse_create', N_('Mouse in Create mode'), True)]
 GYRO_RANGE = (0.25, 4.0)  # the slider (log scale); the menu also allows 0 (motion off)
 # Players on this PC (#45): lbppc.ini local_players, 1..4 (scripts/local_players_env.py -> LBPPC_LOCAL_PLAYERS,
 # src/runtime_pad.c MAX_PLAYERS 4). Read at the game's start; the menu's Players page shows it and has no row for it.

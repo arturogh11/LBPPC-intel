@@ -244,5 +244,57 @@ class PrivacyTest(Folder):
         self.assertEqual(L.trophy_key_state(str(game), keys, console), 'fits')
 
 
+class SetupStepTest(Folder):
+    """0.2.0-beta2: the setup's optional Trophies step saves the key exactly as Extras > Trophy key does
+    (store_trophy_key, shared) and is offered once, only while no key is saved. Synthetic key; no window."""
+
+    def test_same_check_and_file_as_extras(self):
+        L = self.launcher()
+        keys = self.dir / 'keys.json'
+        self.assertEqual(L.store_trophy_key(' '.join(KEY[i:i + 2] for i in range(0, 32, 2)), keys), (True, KEY))
+        self.assertEqual(trophies.read_keys_file(keys), KEY)
+        ok, reason = L.store_trophy_key('0x' + KEY[:30], keys)
+        self.assertFalse(ok)
+        self.assertIn('this has 30', reason)
+        self.assertEqual(trophies.read_keys_file(keys), KEY)  # a wrong paste leaves the saved key
+        ok, reason = L.store_trophy_key('G' * 32, keys)
+        self.assertEqual((ok, reason), (False, 'Only 0-9 and A-F (spaces and 0x are fine).'))
+        self.assertEqual(L.store_trophy_key('', keys), (True, ''))  # an empty field removes the key
+        self.assertEqual(trophies.read_keys_file(keys), '')
+        source = (ROOT / 'launcher' / 'lbppc_launcher.py').read_text(encoding='utf-8')
+        self.assertEqual(source.count('trophies.write_keys_file('), 1)  # one place writes keys.json
+
+    def test_offered_once_and_only_without_a_key(self):
+        L = self.launcher()
+        saved = {name: getattr(L, name) for name in ('KEYS_FILE', 'DATA')}
+        L.KEYS_FILE, L.DATA = self.dir / 'keys.json', self.dir
+
+        class Probe(L.TrophyStep):
+            def __init__(self, launcher):  # no window: records that the card would open
+                self.launcher = launcher
+
+        class Launcher:
+            card = None
+
+            def __init__(self, **settings):
+                self.settings = {'game': '', **settings}
+
+            @staticmethod
+            def winfo_exists():
+                return True
+        try:
+            self.assertIsInstance(Probe.offer(Launcher()), Probe)
+            self.assertIsNone(Probe.offer(Launcher(trophy_step_seen=True)))
+            busy = Launcher()
+            busy.card = object()  # another card (the update notice) is up
+            self.assertIsNone(Probe.offer(busy))
+            trophies.write_keys_file(L.KEYS_FILE, KEY)
+            self.assertIsNone(Probe.offer(Launcher()))
+            self.assertFalse(L.DEFAULTS['trophy_step_seen'])
+        finally:
+            for name, value in saved.items():
+                setattr(L, name, value)
+
+
 if __name__ == '__main__':
     unittest.main()

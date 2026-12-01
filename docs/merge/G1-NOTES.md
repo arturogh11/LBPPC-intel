@@ -2137,3 +2137,63 @@ for); default not changed here.
 
 Build: out/gpu-sync (-j4, c983de7 + the beta 2 version edits of 6e396c5 + this change). Tools (git-ignored out/tools): asyncbatch.ps1 (A/B launches,
 `-Res`, `-Affinity`, `-Plan`; stops instead of waiting when another launch runs), asyncsum.py.
+
+## First-run defaults and the setup's Trophies step (0.2.0-beta2, Ethan's decisions; 2026-12-01)
+
+| Default | Value | Where |
+|---|---|---|
+| Frame generation | **Off** (was DLSS FG in the launcher since 0.0.1) | launcher `FRAME_GEN_DEFAULT` / `DEFAULTS['frame_gen']`; game `Values::frame_gen{FrameGenOff}` (unchanged); `frame_rate_env.py` reads no line as off |
+| Resolution | 1920x1080 for new installs (unchanged, verified) | launcher `DEFAULTS['resolution']`; `upscaling_env.session` output fallback; `BbSettings::OutputDefault` |
+| Frame rate | 60 (unchanged, verified) | `frame_rate_env.DEFAULT_LIMIT`, `BbSettings::FrameRateDefault`, launcher `FRAME_RATE_DEFAULT` |
+| Upscaler | the default for this PC when lbppc.ini has no `upscaling` line: DLSS on NVIDIA RTX (with the DLSS files beside the game), FSR 4 on AMD where the game found FSR 4 runs, else Off | `scripts/upscaling_env.py default_choice` (run.py, start and menu restart, `game_dir` = the game exe's folder); launcher `read_ini_choices` -> `UC.from_ini(default=...)` shows the same |
+| Upscaler quality | **Native AA** when no `upscaling_quality` line (was Quality) | `upscaling_env.DEFAULT_QUALITY`, `LbpUpscaling::DefaultQuality`; the menu's start quality falls back to it, and Load takes the session's (`BB_UPSCALE_PRESET`) when run.py started the default |
+| DLSS sharpness | **0.50**, DLSS only | new lbppc.ini key `dlss_sharpness` (`Values::dlss_sharpness`, `SharpnessFor`; `LBPPC_DLSS_SHARPNESS` session override); host sharpener (`ExtraSharpen`) and the bridge's value use it with DLSS; `sharpness` 0.30 stays for FSR 3.1 / FSR 4 / TAA. The dev upscaler page's slider edits the DLSS one while DLSS runs. The launcher has no temporal sharpness control (its Sharpening is FSR 1's), so nothing there to keep in step |
+| Create mode mouse | **on** (offline and online) | `Values::mouse_create{true}`, `launcher_options.CONTROLS`, `frame_rate_env.MOUSE_CREATE_DEFAULT` (no line: hooks installed, `LBPPC_FREECAM=1` at 30) |
+| `LBPPC_ASYNC_DOWNLOADS` | stays off; commented `beta.env` line for 4K / GPU-bound players | packaging/beta.env |
+
+**Migration (existing players):**
+- Frame generation, as the 60 fps default's "30 the betas wrote": once per launcher.json (marker
+  `frame_gen_default=off`), `forget_written_frame_gen` turns launcher.json's `frame_gen=dlss` into off and drops a
+  `frame_gen=dlss` line from lbppc.ini (no line = off; the launcher writes `frame_gen=off` at its next save). A DLSS
+  there cannot be told apart from a choice: every launcher wrote its default DLSS into lbppc.ini at its first save and
+  the game's Save writes `frame_gen=` from memory every time. FSR 3.1 or Off (chosen) stay; a file FSR 3.1 over the
+  launcher's DLSS stays (the file wins). A player who chose DLSS gets Off once and picks it again; after the marker it
+  stays. tests/test_launcher_ini_sync.py DefaultsTest.
+- Upscaler: no migration needed: no `upscaling` line means never chosen (the launcher writes it only on a change, the
+  game's Save only when the file had one), so those players get the PC's default; a line (Off included) is kept. The
+  only choice kept elsewhere, FSR 1 in launcher.json from before 0.2.0, is written into lbppc.ini once so the default
+  never replaces it.
+- Create mode mouse: new installs and files without the line. The game's Save writes `mouse_create=` every time, so an
+  existing `mouse_create=0` (chosen or written) stays: not migrated (a once-only flip like frame generation is possible
+  if Ethan wants it).
+- DLSS sharpness: a new key, so everyone gets 0.50 until they change it.
+
+**FSR 4 availability:** the Windows package ships no FSR 4 files (no `fsr4_shaders` INT8 model, no `fsr4vk`
+amd_fidelityfx_upscaler_vk.dll, no DX12 bridge DLLs: package.sh copies only DLSS); the tester's "FSR 4 INT8 model files
+not found: FSR 4 not offered" is that. FSR 4 on an RX 9000 is then only the AMD driver's own FSR 4.1.2 (Vulkan driver
+provider or DX12 via the driver), which the game checks at start. So FSR 4 is the default only after the game wrote
+`fsr4=ok` into upscalers.ini on an AMD GPU (new `gpu_vendor=` / `gpu=` lines, written by vk_temporal_upscaler.cpp; an
+older file falls back to the adapter names); a new install's first start on a Radeon stays Off (never asks for an FSR 4
+that would fall back to FSR 3.1). DLSS before the first start: Windows' display-adapter names from the registry
+(`gpu_adapters`, no program started) contain an NVIDIA RTX, and the DLSS files are beside the game; after it,
+upscalers.ini's `dlss=ok`. Not tested on an RX 9000 (none here).
+
+**Quality note:** Native AA (DLAA) at 1080p is cheaper than Quality with DLSS 4.5 on the 4090 (2.2-2.3 ms vs
+3.7-3.8 ms, earlier section) and keeps the most detail, so it suits the 1080p default. At 1440p / 4K output Native AA
+costs much more (4x the pixels at 4K); Quality would be the better default there. Not built: a resolution-aware
+default quality (Ethan's call).
+
+**Setup's Trophies step** (`TrophyStep`, launcher): after SetupWizard finishes (set up or "Use this folder"), once per
+launcher.json (`trophy_step_seen`) and only while keys.json has no key: explains trophies unlock without a key, the
+masked key field with Show, Save / Skip (Escape = Skip). Save goes through `store_trophy_key`, now the one function
+Extras > Trophy key uses too (same normalize_key check, same keys.json beside lbppc.ini; redaction unchanged); a key
+that does not open the game's trophy file is saved but the card stays saying so. Layout: the card at UI scales 1.0,
+0.625, 0.51, 0.40: nothing outside, only the two tabs' shadows overlap (as on the other cards); launcher pages
+(out/tools/layoutcheck.py) as before. Synthetic key only.
+
+Tests: test_frame_rate_env (FG off, mouse default on/offline/online, explicit 0), test_upscaling_env (default choice
+before/after the first start, FSR 4 only on AMD with fsr4=ok, DLSS files, Native AA session), test_upscaling_choice,
+test_launcher_ini_sync DefaultsTest (new install, FG migration once, chosen FG kept, FSR 1 kept), test_trophy_key
+SetupStepTest, settings-union-test (mouse on, FG off, 1920x1080, sharpness 0.30 / DLSS 0.50, startup quality),
+lbp-upscaling-test (DefaultQuality). Built in out/gpu-defaults (-j4): the four settings tests and the three changed
+game sources (vk_temporal_upscaler.cpp, bbport_overlay.cpp, bbport_settings.cpp); no game launch.

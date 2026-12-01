@@ -28,6 +28,15 @@ class FrameRateEnvTest(unittest.TestCase):
         self.assertEqual(frame_rate_env.apply(env, self.ini('frame_rate_limit=30\n')), '')
         self.assertEqual(env, {})
 
+    def test_frame_generation_off_by_default(self):
+        # 0.2.0-beta2 (Ethan): no frame_gen line = Off (the launcher's FRAME_GEN_DEFAULT, BbSettings' FrameGenOff): 60
+        # from the game's own extra frames only.
+        env = {}
+        line = frame_rate_env.apply(env, self.ini('frame_rate_limit=60\n'))
+        self.assertEqual(line, f'Frame rate: limit 60, extra frames on (mode {frame_rate_env.DEFAULT_MODE})')
+        env = {}
+        self.assertIn('frame generation dlss too', frame_rate_env.apply(env, self.ini('frame_gen=dlss\n')))
+
     def test_limit_above_30_installs_the_extra_frames(self):
         env = {}
         line = frame_rate_env.apply(env, self.ini('frame_rate_limit=60\n'))
@@ -118,7 +127,7 @@ class FrameRateEnvTest(unittest.TestCase):
             self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT'], env['LBPPC_FRAME_RATE_LIMIT']), ('60', '0', '120'))
             self.assertEqual(env['BB_LOW_LATENCY'], base['BB_LOW_LATENCY'])
             env = dict(base)
-            self.assertEqual(frame_rate_env.session(env, self.ini('frame_rate_limit=30\n')), '')
+            self.assertEqual(frame_rate_env.session(env, self.ini('frame_rate_limit=30\nmouse_create=0\n')), '')
             self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT']), (base['BB_VBLANK_HZ'], base['BB_FPS_LIMIT']))
         # Online (the launcher signed in): the limit as offline; beta.env's opt-out (run.py's environment): 30, the
         # launcher's pacing kept.
@@ -140,18 +149,33 @@ class FrameRateEnvTest(unittest.TestCase):
     def test_restart_uses_the_saved_limit(self):
         # The menu's Apply and restart: run.py sets the frame rate again from lbppc.ini over the first start's values.
         base = {'BB_LOW_LATENCY': 'on', 'BB_VBLANK_HZ': '0', 'BB_FPS_LIMIT': '30'}
-        ini = self.ini('frame_rate_limit=30\n')
+        ini = self.ini('frame_rate_limit=30\nmouse_create=0\n')
         env = dict(base, OTHER='kept')
         self.assertEqual(frame_rate_env.session(env, ini), '')
-        ini.write_text('frame_rate_limit=60\n', encoding='utf-8')
+        ini.write_text('frame_rate_limit=60\nmouse_create=0\n', encoding='utf-8')
         self.assertIn('limit 60', frame_rate_env.session(env, ini, base=base))
         self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT'], env['LBPPC_60FPS'], env['OTHER']),
                          ('60', '0', frame_rate_env.DEFAULT_MODE, 'kept'))
-        ini.write_text('frame_rate_limit=30\n', encoding='utf-8')
+        ini.write_text('frame_rate_limit=30\nmouse_create=0\n', encoding='utf-8')
         self.assertEqual(frame_rate_env.session(env, ini, base=base), '')
         self.assertNotIn('LBPPC_60FPS', env)
         self.assertNotIn('LBPPC_FRAME_RATE_LIMIT', env)
         self.assertEqual((env['BB_VBLANK_HZ'], env['BB_FPS_LIMIT']), ('0', '30'))
+
+    def test_create_mouse_is_on_by_default(self):
+        # 0.2.0-beta2 (Ethan): no mouse_create line = on, offline and online, at 60 and at 30; an explicit 0 stays off.
+        self.assertEqual(frame_rate_env.MOUSE_CREATE_DEFAULT, '1')
+        for text in ('', 'frame_rate_limit=30\n', 'frame_rate_limit=60\n'):
+            for online in ({}, {'BB_SHADNET_NPID': 'player'}, {'BB_ONLINE': '1'}):
+                env = dict(online)
+                self.assertIn('Create mode mouse: on', frame_rate_env.session(env, self.ini(text)), (text, online))
+                self.assertEqual(env['LBPPC_FREECAM'], '1')
+        env = {}
+        frame_rate_env.session(env, Path('missing-dir/lbppc.ini'))  # a new install: no lbppc.ini yet
+        self.assertEqual(env['LBPPC_FREECAM'], '1')
+        env = {'BB_ONLINE': '1'}
+        self.assertNotIn('Create mode mouse', frame_rate_env.session(env, self.ini('mouse_create=0\n')))
+        self.assertNotIn('LBPPC_FREECAM', env)
 
     def test_create_mouse_installs_its_hooks(self):
         ini = self.ini('mouse_create=1\n')

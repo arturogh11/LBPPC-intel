@@ -306,6 +306,11 @@ void TemporalUpscaler::ResolveLbpChoice() {
             const char* reason = LbpUpscaling::Unavailable(choice, support);
             std::fprintf(f, "%s=%s\n", LbpUpscaling::ChoiceKeys[choice], reason ? reason : "ok");
         }
+        // 0.2.0-beta2: the GPU this session uses, for the default Upscaler (scripts/upscaling_env.py default_choice:
+        // FSR 4 only on an AMD GPU).
+        const auto properties = instance.GetPhysicalDevice().getProperties();
+        std::fprintf(f, "gpu_vendor=0x%04x\ngpu=%s\n", unsigned(instance.GetVendorID()),
+                     properties.deviceName.data());
         std::fclose(f);
     }
     const char* env = std::getenv("LBPPC_UPSCALING");
@@ -979,7 +984,9 @@ void TemporalUpscaler::ExtraSharpen(vk::CommandBuffer cmdbuf, vk::Image target, 
     }();
     const bool host_sharpen =
         BbSettings::UsesHostSharpen(settings.upscaler, UseFsr4()) || (dlss_sharpen && UseDlss());
-    const float extra = std::clamp(settings.sharpness.load(), 0.0f, 2.0f) - (host_sharpen ? 0.0f : 1.0f);
+    // 0.2.0-beta2: DLSS's own Sharpness (dlss_sharpness, 0.50 by default); the shared one for the others.
+    const float extra = std::clamp(BbSettings::SharpnessFor(settings, UseDlss()), 0.0f, 2.0f) -
+                        (host_sharpen ? 0.0f : 1.0f);
     if (!settings.sharpen || extra <= 0.0f) {
         return;
     }
@@ -2570,7 +2577,7 @@ bool TemporalUpscaler::RecordDlss(vk::CommandBuffer cmdbuf, const Dlss::Resource
             .jitter_y = sign * jitter[1],
             .reset = reset,
             .frame_ms = frame_ms,
-            .sharpness = settings.sharpen ? std::min(settings.sharpness.load(), 1.0f) : 0.0f,
+            .sharpness = settings.sharpen ? std::min(BbSettings::SharpnessFor(settings, true), 1.0f) : 0.0f,
         });
         // A DLSS interposer (OptiScaler's Vulkan-on-D3D12 bridge) may continue the recording in
         // another command buffer; dynamic state set before Evaluate is then undefined there.

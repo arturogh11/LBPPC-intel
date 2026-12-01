@@ -10,8 +10,9 @@ players, the mouse in Create mode, and every fix from the 0.1.6 betas (0.1.6 was
 it is here).
 
 The game now runs at **60 fps by default**, online too (30, as on the PS4, is one choice away: Frame rate **30
-(original)** in the launcher or the in-game menu). DLSS, FSR 3.1 and FSR 4 upscaling are new, and the other new
-extras are off until you turn them on.
+(original)** in the launcher or the in-game menu). DLSS, FSR 3.1 and FSR 4 upscaling are new: if you never chose an
+Upscaler, DLSS starts on at Native AA on NVIDIA RTX cards (FSR 4 on AMD Radeon RX 9000 where your driver offers it).
+Frame generation starts Off, the mouse in Create mode On; the other new extras are off until you turn them on.
 
 ## Before you play
 
@@ -59,7 +60,8 @@ The menu is in English for now.
   needed.
 - **Frame generation works on top of it:** at 60 with FSR 3.1 or DLSS frame generation you get up to 120 frames a
   second on a fast enough display. Frame rate and frame generation are two separate settings, in the launcher and in
-  the menu.
+  the menu. **Frame generation is now Off by default** (the game's own 60 needs no generated frames, and those made
+  Sackboy look slightly blurred when idle).
 - **Online too:** co-op runs at your frame rate. If online play at 60 gives you trouble, the line
   `LBPPC_60FPS_ONLINE=0` in `beta.env` keeps online games at 30.
 - **Your in-game choices stay:** a frame rate or frame generation you change in the game's menu is what the launcher
@@ -76,18 +78,22 @@ The menu is in English for now.
   named so in the list, with the reason.
 - In the menu you can switch between FSR 3.1, FSR 4 and DLSS while you play; Off and FSR 1 apply after a restart.
 - It works together with frame generation and 60 / 120 fps. FSR 1 is still there, as before.
-- **DLSS uses the DLSS 4.5 model** by default, and the **Sharpness** setting works with DLSS too. `dlss_model=1` in
-  `lbppc.ini` gives NVIDIA's own model choice instead.
+- **On by default where your GPU has a good one:** if you never chose an Upscaler, DLSS on NVIDIA RTX and FSR 4 on
+  AMD Radeon RX 9000 (where your driver offers it; the game checks at its first start) start on at **Native AA** at
+  the default 1920 x 1080. Other GPUs start with it Off. Any choice you make stays.
+- **DLSS uses the DLSS 4.5 model** by default and is now sharpened, with its own Sharpness (0.50; FSR keeps 0.30).
+  `dlss_model=1` in `lbppc.ini` gives NVIDIA's own model choice instead.
 - With FSR 3.1, FSR 4 or DLSS on, things that move by themselves (Sackboy, grass, cloth, moving objects) give the
   upscaler their own motion, so they no longer smear while you move.
 
 ### Other new features
 
-All of these are **off by default**. Turn them on in the in-game menu or in the launcher (its Extras and Controls
-pages). You never need to edit a file.
+All of these but the Create mode mouse and trophies are **off by default**. Turn them on (or off) in the in-game menu
+or in the launcher (its Extras and Controls pages). You never need to edit a file.
 
-- **Create mode mouse:** point, click and scroll in Create mode with the mouse, offline and online. Online is new:
-  if co-op goes out of step with it, tell us (`LBPPC_MOUSE_ONLINE=0` in `beta.env` makes it offline only).
+- **Create mode mouse** (on by default): point, click and scroll in Create mode with the mouse, offline and online.
+  Online is new: if co-op goes out of step with it, tell us (`LBPPC_MOUSE_ONLINE=0` in `beta.env` makes it offline
+  only). Turn it off on the Controls page.
 - **Video recording (F9):** F9 starts and stops. Videos go to the `videos` folder in your LBPPC `user` folder.
 - **Effect capture (F10):** saves a capture of what the game drew, for bug reports. It goes to the `captures`
   folder in your `user` folder.
@@ -101,7 +107,8 @@ pages). You never need to edit a file.
   play as guests of player 1's account (as on PS4); their own scores and trophies are not kept online.
 - **Trophies** are on: you earn them in the game and see them on the Trophies page. Your own PS4 trophy key
   (launcher: Extras > Menus and trophies > **Trophy key**) adds their names, descriptions and grades; the launcher
-  says whether the key fits your game. It stays on your PC and is never in logs or reports.
+  says whether the key fits your game. It stays on your PC and is never in logs or reports. The setup now ends with
+  an optional Trophies step that explains this and offers the same key field (Skip is fine).
 
 ### Coming from LittleBigPlanet 3 PC 0.1.1 or older?
 
@@ -194,9 +201,14 @@ list, choose **Import from LittleBigPlanet 3 PC...**.
 ## Changes
 
 - The default frame rate is now 60, online too. If you chose 30 yourself it stays 30 (a 30 that an earlier beta's
-  launcher wrote by itself becomes 60 once). Frame generation keeps the setting you had, the Upscaler starts Off,
-  Dive In stays off, the game starts with one local player, and Discord status from the game, recording and the F12
-  report are all off.
+  launcher wrote by itself becomes 60 once).
+- **Frame generation is Off by default.** The DLSS frame generation every launcher before 0.2.0 picked by itself is
+  turned Off once; FSR 3.1 you chose stays, and DLSS you pick again after the update stays too.
+- **The Upscaler starts on where your GPU has a good one** (DLSS on NVIDIA RTX, FSR 4 on AMD Radeon RX 9000 where it
+  runs; Native AA), if you never chose one; otherwise Off. Your own choice, FSR 1 included, stays.
+- **The mouse in Create mode is on by default** for new installs (a setting you saved before stays). Dive In stays
+  off, the game starts with one local player, and Discord status from the game, recording and the F12 report are all
+  off. The Resolution of a new install is 1920 x 1080, as before.
 - The in-game menu is bigger, has seven pages and a new look (see above). If you used the old default look you are
   moved to the new one once; Plain is the old one.
 - **A new logo:** a stitched globe, on LBPPC.exe, the launcher, the game window and the Linux AppImage.
@@ -207,7 +219,8 @@ These are still open. Reports help:
 
 - **Laptops and built-in graphics** may not keep up at 60. Lower your settings on the launcher's Game page: Frame
   rate **30 (original)**, Frame generation **Off**, and a lower Resolution (an Upscaler brings the picture up to your
-  screen). A lower Resolution helps the most.
+  screen). A lower Resolution helps the most. At 1440p or 4K, an Upscaler at **Quality** instead of Native AA runs
+  much lighter.
 - **Particles, smoke and gas in strong wind** (#43) can behave strangely.
 - **Climbing:** Sackboy can sometimes jump to another spot while climbing, and hop on some ground. The timing fix
   above may help; tell us if it still happens.

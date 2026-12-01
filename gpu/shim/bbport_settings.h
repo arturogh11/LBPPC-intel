@@ -62,6 +62,10 @@ struct Values {
     std::atomic<int> preset{NativeAA};
     std::atomic<bool> sharpen{true};
     std::atomic<float> sharpness{0.3f};
+    /// lbppc (0.2.0-beta2, Ethan): DLSS's own Sharpness (the host sharpener after DLSS, 0..2; lbppc.ini dlss_sharpness),
+    /// 0.50 by default: measured in motion, each +0.30 keeps ~6 % more detail with no loss of stability (G1-NOTES
+    /// "Smear in motion"). FSR 3.1 / FSR 4 / TAA keep `sharpness` (0.30). SharpnessFor picks the one in use.
+    std::atomic<float> dlss_sharpness{0.5f};
     std::atomic<bool> jitter{true};
     std::atomic<bool> reactive{false};
     std::atomic<bool> object_motion{true};
@@ -206,8 +210,9 @@ struct Values {
     /// lbp3 (merge M-R6; LittleBigPlanet 3 PC lbp3_settings.h): LBP3's own mouse in Create mode (src/runtime_lbp3_mouse.c,
     /// gpu/shim/lbp3_mouse.cpp): the Popit cursor follows the pointer, mouse buttons / wheel act as pad buttons in Create,
     /// the Popit menus can be pointed at. Their hooks run only with LBPPC_FREECAM=1 or the 60 fps hooks. lbppc.ini
-    /// mouse_create, mouse_create_buttons, mouse_create_menus, mouse_create_speed. LBPPC default off (theirs on; A8).
-    std::atomic<bool> mouse_create{false};
+    /// mouse_create, mouse_create_buttons, mouse_create_menus, mouse_create_speed. On by default since 0.2.0-beta2
+    /// (Ethan; theirs on too), offline and online (scripts/frame_rate_env.py MOUSE_CREATE_DEFAULT).
+    std::atomic<bool> mouse_create{true};
     std::atomic<bool> mouse_create_buttons{true};
     std::atomic<bool> mouse_create_menus{true};
     std::atomic<float> mouse_create_speed{1.0f};
@@ -344,6 +349,12 @@ bool ResolutionNeedsRestart();
 bool FsrSettingsNeedRestart();
 /// Writes the file (menu changes).
 void Save();
+
+/// lbppc (0.2.0-beta2): the Sharpness for the upscaler that runs: DLSS's own (dlss_sharpness, 0.50 by default) or the
+/// shared one (sharpness, 0.30) for every other upscaler.
+inline float SharpnessFor(const Values& v, bool dlss) {
+    return dlss ? v.dlss_sharpness.load() : v.sharpness.load();
+}
 
 /// Render resolution divisor of a preset (1.0 native, 1.5 quality, ...).
 float PresetScale(int preset);

@@ -37,12 +37,14 @@ int main() {
     const char* path = "settings-union-test.ini";
     SetEnv("BB_CONFIG", path);
     for (const char* name : {"LBPPC_FRAME_RATE_LIMIT", "LBPPC_TROPHIES", "BB_ONLINE", "BB_SHADNET_NPID",
-                             "LBPPC_NP_USER", "LBPPC_60FPS_ONLINE", "BB_FRAME_GEN", "BB_UPSCALER"}) {
+                             "LBPPC_NP_USER", "LBPPC_60FPS_ONLINE", "BB_FRAME_GEN", "BB_UPSCALER",
+                             "LBPPC_DLSS_SHARPNESS", "BB_FSR_SHARPNESS", "LBPPC_UPSCALING", "BB_UPSCALE_PRESET"}) {
         SetEnv(name, "");
     }
     auto& v = S::Get();
 
-    // Defaults: LBPPC behaviour (60 fps since 0.2.0, no Create mouse, trophies on).
+    // Defaults: LBPPC behaviour (60 fps since 0.2.0; 0.2.0-beta2: frame generation off, the Create mouse on, DLSS's
+    // own sharpness 0.50, the others' 0.30; 1920x1080; trophies on).
     std::ofstream(path) << "# empty\n";
     S::Load();
     assert(v.frame_rate_limit == S::FrameRateDefault && S::FrameRateDefault == 60 && S::FrameRateLimit() == 60 &&
@@ -57,8 +59,27 @@ int main() {
     SetEnv("BB_ONLINE", "");
     assert(!S::FrameRateOnline());
     SetEnv("LBPPC_60FPS_ONLINE", "");
-    assert(!v.mouse_create && v.mouse_create_buttons && v.mouse_create_menus && v.mouse_create_speed == 1.0f);
+    assert(v.mouse_create && v.mouse_create_buttons && v.mouse_create_menus && v.mouse_create_speed == 1.0f);
     assert(v.trophies && S::TrophiesOn() && v.menu_tab == 0 && v.bloom && v.async_shaders);
+    assert(v.frame_gen == S::FrameGenOff && S::OutputWidths[v.output_res] == 1920 &&
+           S::OutputHeights[v.output_res] == 1080);
+    assert(v.sharpness == 0.3f && v.dlss_sharpness == 0.5f && S::SharpnessFor(v, true) == 0.5f &&
+           S::SharpnessFor(v, false) == 0.3f);
+    assert(v.upscaling == -1 && v.upscaling_quality == -1 && v.startup_upscaling_quality == -1);
+    // run.py started the PC's default upscaler (no upscaling lines): the menu's start quality is the session's.
+    SetEnv("LBPPC_UPSCALING", "dlss");
+    SetEnv("BB_UPSCALE_PRESET", "0");
+    S::Load();
+    assert(v.startup_upscaling == 4 && v.upscaling == -1 && v.startup_upscaling_quality == 0);
+    SetEnv("LBPPC_UPSCALING", "");
+    SetEnv("BB_UPSCALE_PRESET", "");
+    v.preset = S::NativeAA;
+    // A tester's DLSS sharpness for a session.
+    SetEnv("LBPPC_DLSS_SHARPNESS", "0.8");
+    S::Load();
+    assert(v.dlss_sharpness == 0.8f && v.sharpness == 0.3f);
+    SetEnv("LBPPC_DLSS_SHARPNESS", "");
+    v.dlss_sharpness = 0.5f;
 
     // Every key survives a restart (Load, Save, Load, Save), ours and theirs; their keys without an LBPPC feature
     // (lbp3.ini import) are kept as they are.
@@ -69,7 +90,8 @@ int main() {
         "show_cpu=1", "show_ram=1", "show_fps_graph=1", "graph_game_frames=0", "counter_colors=0",
         "fsr411_backend=dx12", "object_motion_cache=1", "fsr_compatibility_options=1", "fsr41_version=fsr412",
         "frame_gen=fsr402", "frame_gen_multiplier=3", "frame_gen_fit_display=1", "output_res=2560x1440", "bloom=0",
-        "async_shaders=0", "mute_unfocused=1", "sharp_ui=1", "dlss_model=12", "frame_rate_limit=144",
+        "async_shaders=0", "mute_unfocused=1", "sharp_ui=1", "dlss_model=12", "dlss_sharpness=0.70",
+        "frame_rate_limit=144",
         "mouse_create=1", "mouse_create_buttons=0", "mouse_create_menus=0", "mouse_create_speed=2.50", "trophies=0",
         "menu_tab=4",
         // theirs, kept unchanged:

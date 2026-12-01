@@ -447,7 +447,9 @@ def main(argv):
     # before, or DLSS / FSR 3.1 / FSR 4 with the scene below the Resolution (scripts/upscaling_env.py). Read again at a
     # restart from the menu.
     import upscaling_env
-    upscaling_line = upscaling_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
+    # No upscaling line: the default for this PC (DLSS on an RTX GPU with the DLSS files beside the game, FSR 4 where
+    # the game found it on a Radeon, else Off; 0.2.0-beta2).
+    upscaling_line = upscaling_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base, game_dir=probe.parent)
     if upscaling_line:
         frame_rate_line = f'{frame_rate_line}\n{upscaling_line}' if frame_rate_line else upscaling_line
     # Beta: frame rate, pacing and where each frame's time went, every 5 s in the log (a few KB a minute), so a
@@ -546,7 +548,8 @@ def main(argv):
             # merge M-R11: the frame rate the menu saved (lbppc.ini), with its pacing; not the first start's.
             frame_rate_line = frame_rate_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
             local_players_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
-            if upscaling_line := upscaling_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base):
+            if upscaling_line := upscaling_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base,
+                                                       game_dir=probe.parent):
                 frame_rate_line = f'{frame_rate_line}\n{upscaling_line}' if frame_rate_line else upscaling_line
             restart = 'Restarting the game (settings menu)\n' + (frame_rate_line + '\n' if frame_rate_line else '')
             log.write(scrub(restart).encode())

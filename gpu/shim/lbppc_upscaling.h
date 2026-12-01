@@ -6,8 +6,9 @@
 // performance. The launcher's Resolution is the OUTPUT size (window, display buffers, the game's UI); with a temporal
 // upscaler the scene renders at output / scale (LBPPC_RENDER_RES) and the upscaler fills the output-size display
 // buffers (LBPPC_OUTPUT_RES), the UI drawn over that at output size. FSR 1 keeps 0.1.x's meaning: the game renders at
-// the Resolution and FSR 1 scales the finished picture to the window. No `upscaling` line: as before 0.2.0 (nothing
-// temporal runs on LBP3).
+// the Resolution and FSR 1 scales the finished picture to the window. No `upscaling` line: the default for this PC,
+// which run.py picks (0.2.0-beta2: DLSS on NVIDIA RTX, FSR 4 where it runs on an AMD Radeon RX 9000, else Off;
+// scripts/upscaling_env.py default_choice) and hands over as LBPPC_UPSCALING; the line stays absent until a choice.
 #pragma once
 
 #include <algorithm>
@@ -29,6 +30,8 @@ inline constexpr std::array<const char*, QualityCount> QualityNames{"Native AA",
                                                                     "Performance"};
 /// Output / render per axis: the usual DLSS / FSR modes (BbSettings::PresetScale 0..3 has the same numbers).
 inline constexpr std::array<float, QualityCount> QualityScales{1.0f, 1.5f, 1.7f, 2.0f};
+/// No upscaling_quality line: Native AA since 0.2.0-beta2 (Ethan; scripts/upscaling_env.py DEFAULT_QUALITY).
+inline constexpr int DefaultQuality = Native;
 
 /// The three that need the game's motion, depth and jitter (the others scale a finished picture or nothing).
 inline constexpr bool Temporal(int choice) {

@@ -59,7 +59,13 @@ class UpscalingChoiceTest(unittest.TestCase):
 
     def test_settings_from_lbppc_ini(self):
         settings = UC.from_ini({}, {'upscaling': 'fsr1'})
-        self.assertEqual(settings, {'upscaling': 'fsr1', 'upscaling_quality': 'quality'})  # no line: as before
+        self.assertEqual(settings, {'upscaling': 'fsr1', 'upscaling_quality': 'native'})  # no line: as before
+        # 0.2.0-beta2: no line = the default for this PC (upscaling_env.default_choice), Native AA.
+        self.assertEqual(UC.DEFAULT_QUALITY, 'native')
+        self.assertEqual(UC.from_ini({}, {'upscaling': 'off'}, default='dlss')['upscaling'], 'dlss')
+        self.assertEqual(UC.from_ini({}, {'upscaling': 'dlss'}, default='off')['upscaling'], 'off')
+        self.assertEqual(UC.from_ini({}, {'upscaling': 'fsr1'}, default='off')['upscaling'], 'fsr1')
+        self.assertEqual(UC.from_ini({'upscaling': 'off'}, {'upscaling': 'off'}, default='dlss')['upscaling'], 'off')
         settings = UC.from_ini({'upscaling': 'dlss', 'upscaling_quality': 'performance'}, {'upscaling': 'off'})
         self.assertEqual((settings['upscaling'], settings['upscaling_quality']), ('dlss', 'performance'))
         settings = UC.from_ini({'upscaling': 'xess', 'upscaling_quality': 'ultra'},

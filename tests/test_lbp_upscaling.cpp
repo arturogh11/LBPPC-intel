@@ -35,6 +35,8 @@ int main() {
     // Keys and names: every choice and quality parses back; unknown text is -1.
     for (int c = 0; c < U::ChoiceCount; ++c) assert(U::ParseChoice(U::ChoiceKeys[c]) == c);
     for (int q = 0; q < U::QualityCount; ++q) assert(U::ParseQuality(U::QualityKeys[q]) == q);
+    // 0.2.0-beta2 (Ethan): Native AA when no quality was chosen (scripts/upscaling_env.py DEFAULT_QUALITY).
+    static_assert(U::DefaultQuality == U::Native);
     assert(U::ParseChoice("xess") == -1 && U::ParseChoice("") == -1 && U::ParseQuality("ultra") == -1);
     assert(U::Temporal(U::Fsr3) && U::Temporal(U::Fsr4) && U::Temporal(U::Dlss));
     assert(!U::Temporal(U::Off) && !U::Temporal(U::Fsr1));

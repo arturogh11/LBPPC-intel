@@ -58,11 +58,76 @@ class SessionTest(unittest.TestCase):
         path.write_text(text, encoding='utf-8')
         return path
 
-    def test_no_line_changes_nothing(self):
+    def test_no_line_and_no_default_changes_nothing(self):
+        # No upscaling line on a PC whose default is Off (no RTX, no FSR 4): as before 0.2.0.
         env = {'LBPPC_RENDER_RES': '2560x1440', 'BB_FSR1': '1'}
-        self.assertEqual(up.session(env, self.ini('upscaler=fsr3\nframe_gen=dlss\n')), '')
+        self.assertEqual(up.session(env, self.ini('upscaler=fsr3\nframe_gen=dlss\n'), adapters=[]), '')
         self.assertEqual(env, {'LBPPC_RENDER_RES': '2560x1440', 'BB_FSR1': '1'})
-        self.assertEqual(up.session(env, Path('missing-dir/lbppc.ini')), '')
+        self.assertEqual(up.session(env, Path('missing-dir/lbppc.ini'), adapters=['AMD Radeon RX 6800']), '')
+
+    def test_default_quality_is_native_aa(self):
+        self.assertEqual(up.DEFAULT_QUALITY, 'native')
+        self.assertIn('inline constexpr int DefaultQuality = Native;', HEADER)
+
+    def test_default_choice_before_the_first_start(self):
+        # A new install (no upscalers.ini yet): Windows' adapter names. DLSS on an NVIDIA RTX with the DLSS files.
+        data, game = self.folder(), self.folder()
+        rtx = ['Intel(R) UHD Graphics 770', 'NVIDIA GeForce RTX 4070 Laptop GPU']
+        self.assertEqual(up.default_choice(data, None, rtx), 'dlss')
+        self.assertEqual(up.default_choice(data, game, rtx), 'off')  # the DLSS files are not beside the game
+        (game / 'nvngx_dlss.dll').write_bytes(b'')
+        self.assertEqual(up.default_choice(data, game, rtx), 'off')  # the runtime alone is not enough
+        (game / 'lbppc_dlss.dll').write_bytes(b'')
+        self.assertEqual(up.default_choice(data, game, rtx), 'dlss')
+        for others in (['NVIDIA GeForce GTX 1660 SUPER'], ['AMD Radeon RX 9070 XT'], ['AMD Radeon RX 7900 XTX'],
+                       ['Intel(R) Arc(TM) A770 Graphics'], []):
+            # FSR 4 waits for the game's own check (upscalers.ini): never asked before it.
+            self.assertEqual(up.default_choice(data, game, others), 'off', others)
+        self.assertTrue(up.nvidia_rtx('NVIDIA RTX A4000') and up.nvidia_rtx('Quadro RTX 5000'))
+        self.assertFalse(up.nvidia_rtx('NVIDIA GeForce GTX 1080') or up.nvidia_rtx('AMD Radeon RX 7600'))
+
+    def test_default_choice_after_the_game_checked_the_gpu(self):
+        data = self.folder()
+        ini = data / up.AVAILABILITY_FILE
+
+        def found(text):
+            ini.write_text('# written by the game\n' + text, encoding='utf-8')
+            return up.default_choice(data, None, [])
+        rtx = 'fsr3=ok\nfsr4=needs an AMD Radeon RX 9000 GPU\ndlss=ok\ngpu_vendor=0x10de\ngpu=NVIDIA GeForce RTX 4090\n'
+        self.assertEqual(found(rtx), 'dlss')
+        self.assertEqual(found(rtx.replace('dlss=ok', 'dlss=the DLSS files are not installed')), 'off')
+        rx9000 = 'fsr3=ok\nfsr4=ok\ndlss=needs an NVIDIA RTX GPU\ngpu_vendor=0x1002\ngpu=AMD Radeon RX 9070 XT\n'
+        self.assertEqual(found(rx9000), 'fsr4')
+        # The tester's case: FSR 4 not offered (no route works): Off, not FSR 3.1.
+        self.assertEqual(found(rx9000.replace('fsr4=ok', 'fsr4=needs an AMD Radeon RX 9000 GPU')), 'off')
+        # FSR 4 ok on another vendor (a developer's INT8 model files): not the default.
+        self.assertEqual(found('fsr3=ok\nfsr4=ok\ndlss=needs an NVIDIA RTX GPU\ngpu_vendor=0x10de\ngpu=GTX\n'), 'off')
+        # An upscalers.ini from before 0.2.0-beta2 (no gpu lines): the adapters' names say AMD.
+        ini.write_text('fsr3=ok\nfsr4=ok\ndlss=needs an NVIDIA RTX GPU\n', encoding='utf-8')
+        self.assertEqual(up.default_choice(data, None, ['AMD Radeon RX 9060 XT']), 'fsr4')
+        self.assertEqual(up.default_choice(data, None, ['Intel(R) Arc(TM) B580']), 'off')
+        self.assertEqual(up.game_gpu(data), None)
+        found(rx9000)
+        self.assertEqual(up.game_gpu(data), (0x1002, 'AMD Radeon RX 9070 XT'))
+        self.assertEqual(up.availability(data), {'fsr3': None, 'fsr4': None, 'dlss': 'needs an NVIDIA RTX GPU'})
+
+    def test_default_session_native_aa_at_1080p(self):
+        # 0.2.0-beta2 (Ethan): a new install on an RTX PC starts with DLSS at Native AA (DLAA) at 1920x1080.
+        env = {'LBPPC_RENDER_RES': '1920x1080', 'BB_FSR1': '0'}
+        line = up.session(env, self.ini('frame_rate_limit=60\n'), adapters=['NVIDIA GeForce RTX 3060'])
+        self.assertEqual(line, 'Upscaler: DLSS Native AA (default for this PC): scene 1920x1080, output 1920x1080')
+        self.assertEqual((env['LBPPC_UPSCALING'], env['LBPPC_UPSCALE_PROFILE'], env['BB_UPSCALE_PRESET']),
+                         ('dlss', 'lbp3', '0'))
+        self.assertNotIn('LBPPC_OUTPUT_RES', env)
+        # A saved quality without a choice (the in-game menu changed only the quality): kept with the default.
+        env = {'LBPPC_RENDER_RES': '1920x1080'}
+        up.session(env, self.ini('upscaling_quality=quality\n'), adapters=['NVIDIA GeForce RTX 3060'])
+        self.assertEqual((env['LBPPC_RENDER_RES'], env['LBPPC_OUTPUT_RES']), ('1280x720', '1920x1080'))
+        # A choice made (the line) always wins over the default, Off included.
+        env = {'LBPPC_RENDER_RES': '1920x1080'}
+        self.assertEqual(up.session(env, self.ini('upscaling=off\n'), adapters=['NVIDIA GeForce RTX 3060']),
+                         'Upscaler: Off')
+        self.assertNotIn('LBPPC_UPSCALING', env)
 
     def test_fsr1_and_off(self):
         env = {'LBPPC_RENDER_RES': '1280x720', 'BB_FSR1': '0'}
@@ -93,7 +158,9 @@ class SessionTest(unittest.TestCase):
     def test_default_quality_and_default_resolution(self):
         env = {}
         up.session(env, self.ini('upscaling=fsr4\nupscaling_quality=nonsense\n'))
-        self.assertEqual((env['LBPPC_RENDER_RES'], env['LBPPC_OUTPUT_RES']), ('1280x720', '1920x1080'))
+        # 0.2.0-beta2: Native AA when the quality is missing or unknown, at the default 1920x1080.
+        self.assertEqual(env['LBPPC_RENDER_RES'], '1920x1080')
+        self.assertNotIn('LBPPC_OUTPUT_RES', env)
 
     def test_restart_starts_from_the_base(self):
         # A restart from the menu: the base (before any session) again, then the file's new choice.

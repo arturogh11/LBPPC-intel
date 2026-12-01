@@ -9,13 +9,19 @@ checks the two agree).
   renders at output / scale (LBPPC_RENDER_RES; Native AA renders at the output and only anti-aliases), and the GPU layer
   runs the upscaler through the LBP3 scene profile (LBPPC_UPSCALE_PROFILE, LBPPC_UPSCALING). Purely GPU-side: the game's
   steps are the same (online too).
-- No `upscaling` line: nothing changes (the launcher's own FSR 1 setting, as before 0.2.0).
+- No `upscaling` line (the player never chose; 0.2.0-beta2, Ethan): the default for this PC (default_choice): DLSS on
+  an NVIDIA RTX GPU with the DLSS files, FSR 4 on an AMD GPU where the game found FSR 4 runs (Radeon RX 9000), else
+  Off as before; at Native AA (DEFAULT_QUALITY). The line stays absent, so the default follows the PC; a choice in the
+  launcher or the in-game menu writes it.
 
 A LBPPC_UPSCALING a tester set (beta.env, the shell) wins over the file, as the other test switches do. The game writes
-upscalers.ini beside lbppc.ini at each start (what this PC can run); the launcher greys the rest with its reason.
+upscalers.ini beside lbppc.ini at each start (what this PC can run, and its GPU); the launcher greys the rest with its
+reason.
 """
 
 import math
+import os
+import re
 from pathlib import Path
 
 KEY = 'upscaling'
@@ -27,9 +33,15 @@ QUALITIES = ('native', 'quality', 'balanced', 'performance')  # lbppc_upscaling.
 QUALITY_NAMES = {'native': 'Native AA', 'quality': 'Quality', 'balanced': 'Balanced', 'performance': 'Performance'}
 # lbppc_upscaling.h QualityScales (floats there: 1.7f is 1.7000000476837158, kept so both round alike)
 SCALES = {'native': 1.0, 'quality': 1.5, 'balanced': 1.7000000476837158, 'performance': 2.0}
-DEFAULT_QUALITY = 'quality'
+# Native AA since 0.2.0-beta2 (Ethan): at the 1080p default it draws the full size and only smooths the edges
+# (lbppc_upscaling.h DefaultQuality).
+DEFAULT_QUALITY = 'native'
 SET = ('LBPPC_UPSCALING', 'LBPPC_UPSCALE_PROFILE', 'LBPPC_OUTPUT_RES', 'BB_UPSCALE_PRESET')
 AVAILABILITY_FILE = 'upscalers.ini'
+# The DLSS files beside the game (packaging/windows/import_dlss.py); the bridge's name before 0.1.1 still loads.
+DLSS_BRIDGES = ('lbppc_dlss.dll', 'bbport_dlss.dll')
+DLSS_RUNTIME = 'nvngx_dlss.dll'
+NVIDIA, AMD = 0x10de, 0x1002
 
 
 def read_ini(ini: Path) -> dict:
@@ -92,9 +104,89 @@ def availability(data_dir: Path) -> dict:
     return found
 
 
-def session(env: dict, ini: Path, base: dict = None) -> str:
+def game_gpu(data_dir: Path):
+    """(vendor id, name) of the GPU the game used at its last start (upscalers.ini gpu_vendor / gpu, since
+    0.2.0-beta2), else None."""
+    values = read_ini(Path(data_dir) / AVAILABILITY_FILE)
+    try:
+        return int(values.get('gpu_vendor', ''), 16), values.get('gpu', '')
+    except ValueError:
+        return None
+
+
+def gpu_adapters() -> list:
+    """The display adapters' names Windows lists (its display class in the registry: no program started, no driver
+    call), for a first start before the game has written upscalers.ini. [] elsewhere or when unreadable."""
+    if os.name != 'nt':
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    names = []
+    path = r'SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as display:
+            for index in range(64):
+                try:
+                    sub = winreg.EnumKey(display, index)
+                except OSError:
+                    break
+                if not re.fullmatch(r'\d{4}', sub):
+                    continue
+                try:
+                    with winreg.OpenKey(display, sub) as adapter:
+                        names.append(str(winreg.QueryValueEx(adapter, 'DriverDesc')[0]))
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    return names
+
+
+def nvidia_rtx(name: str) -> bool:
+    """An NVIDIA RTX GPU by its name ("NVIDIA GeForce RTX 4070", "NVIDIA RTX A4000", "Quadro RTX 5000")."""
+    return bool(re.search(r'\bRTX\b', name, re.IGNORECASE)) and ('nvidia' in name.lower() or 'quadro' in name.lower())
+
+
+def dlss_installed(game_dir) -> bool:
+    """The DLSS files beside the game; True when not known (no folder given)."""
+    if game_dir is None:
+        return True
+    game_dir = Path(game_dir)
+    return (game_dir / DLSS_RUNTIME).is_file() and any((game_dir / name).is_file() for name in DLSS_BRIDGES)
+
+
+def default_choice(data_dir: Path, game_dir=None, adapters=None) -> str:
+    """The Upscaler when lbppc.ini has no `upscaling` line (0.2.0-beta2, Ethan): DLSS on an NVIDIA RTX GPU, FSR 4 on an
+    AMD Radeon RX 9000 only where it runs, otherwise Off (as before).
+
+    After the game's first start, upscalers.ini says what runs on the GPU it uses: DLSS when dlss=ok (an RTX GPU with
+    the DLSS files), else FSR 4 when fsr4=ok on an AMD GPU (the game offers FSR 4 only where a route works: the AMD
+    driver's FSR 4.1.2 or the INT8 model's files; the package ships neither file set, so it is the driver's on a
+    Radeon RX 9000), else Off. Before it (a new install): DLSS when Windows lists an NVIDIA RTX adapter and the DLSS
+    files are there, else Off (FSR 4 waits for the game's own check, so a first start never asks for one that
+    falls back to FSR 3.1). `adapters`: the adapters' names (tests); default gpu_adapters()."""
+    found = availability(data_dir)
+    if found:
+        gpu = game_gpu(data_dir)
+        if 'dlss' in found and found['dlss'] is None and dlss_installed(game_dir):
+            return 'dlss'
+        vendor_amd = gpu[0] == AMD if gpu else any(re.search(r'\b(AMD|Radeon)\b', name, re.IGNORECASE)
+                                                   for name in (gpu_adapters() if adapters is None else adapters))
+        if 'fsr4' in found and found['fsr4'] is None and vendor_amd:
+            return 'fsr4'
+        return 'off'
+    names = gpu_adapters() if adapters is None else adapters
+    if any(nvidia_rtx(name) for name in names) and dlss_installed(game_dir):
+        return 'dlss'
+    return 'off'
+
+
+def session(env: dict, ini: Path, base: dict = None, game_dir=None, adapters=None) -> str:
     """Sets the session's upscaler environment from lbppc.ini (see the module text); `base` is the environment before
-    any session (default env itself: a restart from the menu starts from it again). Returns the log line."""
+    any session (default env itself: a restart from the menu starts from it again). `game_dir`: the game's folder (its
+    DLSS files), `adapters`: for default_choice. Returns the log line."""
     base = env if base is None else base
     for name in SET:
         if name in base:
@@ -105,13 +197,17 @@ def session(env: dict, ini: Path, base: dict = None) -> str:
         env['LBPPC_RENDER_RES'] = base['LBPPC_RENDER_RES']
     values = read_ini(ini)
     choice, quality = choice_of(values)
+    default = ''
     tester = base.get('LBPPC_UPSCALING', '').lower()
     if tester in CHOICES:
         choice = tester
         quality = base.get('LBPPC_UPSCALE_QUALITY', quality).lower()
         quality = quality if quality in QUALITIES else DEFAULT_QUALITY
-    if choice is None:
-        return ''
+    elif choice is None:
+        choice = default_choice(Path(ini).parent, game_dir, adapters)
+        default = ' (default for this PC)'
+        if choice == 'off':
+            return ''  # as before 0.2.0: the launcher's own FSR 1 setting (BB_FSR1) is left as it is
     if choice not in TEMPORAL:
         env.pop('LBPPC_UPSCALING', None)
         env['BB_FSR1'] = '1' if choice == 'fsr1' else '0'
@@ -127,5 +223,5 @@ def session(env: dict, ini: Path, base: dict = None) -> str:
         env['LBPPC_OUTPUT_RES'] = f'{output[0]}x{output[1]}'
     else:
         env.pop('LBPPC_OUTPUT_RES', None)
-    return (f'Upscaler: {NAMES[choice]} {QUALITY_NAMES[quality]}: scene {render[0]}x{render[1]}, '
+    return (f'Upscaler: {NAMES[choice]} {QUALITY_NAMES[quality]}{default}: scene {render[0]}x{render[1]}, '
             f'output {output[0]}x{output[1]}')
