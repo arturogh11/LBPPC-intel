@@ -2251,6 +2251,24 @@ int PS4_SYSV_ABI sceHttpSendRequest(int reqId, const void* postData, u64 size) {
         if (worker_errno == 0) {
             LOG_INFO(Lib_Http, "(SUCCESS) reqId={} status={} body={} bytes", reqId,
                      req_ptr->res.status_code, req_ptr->res.body.size());
+            // lbppc (#111): the game server refuses requests over its rate limit with 429, and the
+            // game shows that as an empty or half-loaded list (level search categories, a player's
+            // Earth). Said in the log so a report shows it; the request itself is not changed.
+            if (req_ptr->res.status_code == 429) {
+                static std::atomic<unsigned long> limited{0};
+                const unsigned long n = ++limited;
+                if (n == 1 || n == 10 || n % 50 == 0) {
+                    // No query and no player name (".../user/<name>" ends at "user/").
+                    std::string where = plan.path.substr(0, plan.path.find('?'));
+                    if (const auto user = where.find("/user/"); user != std::string::npos) {
+                        where.resize(user + 6);
+                    }
+                    std::printf("Online: the game server is limiting requests (%lu refused with 429 so "
+                                "far, latest %s): level lists can come up empty for a few minutes\n",
+                                n, where.c_str());
+                    std::fflush(stdout);
+                }
+            }
         } else {
             LOG_INFO(Lib_Http, "(TRANSPORT FAIL) reqId={} -> {} (body {} bytes, errno={:#x})",
                      reqId, req_ptr->res.status_code, req_ptr->res.body.size(),
