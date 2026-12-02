@@ -2361,3 +2361,61 @@ or "<name> (n)"; online the users 2-4 are guests of user 1 (core/user_manager.h 
   unplug/replug and turn-off/turn-on (Bluetooth) mid-level within and after 5 s; a pad with DS4Windows or Steam Input
   mirroring it (no ghost player 2); the Xbox Guide button (Windows Game Bar may take it; Start works anyway); player
   2's light bar colour; online with a joined guest.
+
+## Beta 3 check: `LBPPC_ASYNC_DOWNLOADS` at 4K, and F120 in a game (2026-12-01): async stays OFF; F120 works
+
+Setup: RTX 4090, 7800X3D, through run.py with `LBPPC_GAME_EXE=out/gpu` (3ec6721), output 3840x2160, FSR 3.1 Quality
+(scene 2560x1440; no DLSS files on this PC), frame generation off, frame rate limit -1 (no limit), `LBPPC_PROFILE=1`,
+own user folder (out/m-r3-user-async, a copy of m-r3-user-merge: warm caches). Routes: the manor gas route
+(out/runs/manor.plan, mdrive) and Newton's Airship (perfdrive, down from the map, 10 s idle + 150 s running right with
+jumps; 2-3 `F111 capture readback` = prize-bubble captures per run). Needlepoint / Introduction: not on the route
+save. Numbers are the level only (5 s windows after the last loading window); 1% low = 1000 / median of the windows'
+p99 present interval. Text logs only. Runs out/runs/b3*.log; summaries: scratch scripts b3level.py / b3sum.py (as
+asyncsum.py).
+
+| Level only | ASYNC=0 | ASYNC=1 |
+|---|---|---|
+| Manor FPS | 92.3, 98.4 (77.4 first, cold run) | 99.4, 102.0, 97.5 (check run) |
+| Manor 1% low | 58.0, 59.3 (51.9) | 59.6, 59.4, 58.7 |
+| Manor gas windows FPS | 78.2, 89.1 (62.1) | 87.5, 87.9, 90.0 |
+| Manor frames over 1.5x median | 861, 926 (893) | 1,076, 1,017, 1,269 |
+| Airship FPS | 125.0, 126.1 | 112.6, 119.1, 124.5 |
+| Airship 1% low (p99 interval) | 110.3 (9.07 ms), 112.4 (8.90) | 87.0 (11.49), 85.5 (11.70), 89.8 (11.14) |
+| Airship frames over 1.5x median | 413, 422 | 920, 987, 440 |
+| GPU thread blocked on GPU ticks | manor 14-20 % (max 44), airship 26 % (max 43) | 0.0 % |
+| Crashes / error lines | 0 | 0 |
+
+**Result: (a) fails the beta 3 bar ("better or equal everywhere"), so the default stays off.** The GPU-thread wait is
+gone (as at 1080p), and the manor is a little better (+3-7 % FPS, 1% low equal), but the airship's 1% low is ~22 %
+lower in all three on runs. Why: the airship at a 1440p scene is not GPU-bound on the 4090 (GPU 3.6 ms a frame), and
+with the switch on the passes get slower: the F65 pass split shows the flips taking longer (extra flip 7.0 -> 7.6-7.9
+ms, real flip 6.5 -> 7.2, real to flip 0.9 -> 1.1-1.3) and the F94 main thread 2.95 -> 3.2-3.5 ms a pass. Flips (and
+WriteData, ZPASS, ...) still wait for the queued download jobs (`WaitDeferredSignals`), i.e. for the writer thread and
+the GPU, and the GPU thread polls more (74-76 % of a core vs 60 %). More frames come in late (376-394 of ~585 per
+window vs 220-322 of ~640), so the rate controller mixes in 3-present passes: p99 interval 8.9 -> 11-12 ms. The tester's
+case (5070 Ti at 4K DLSS, 30-40 % blocked) is GPU-bound like the manor, not like this airship; the switch stays a
+`beta.env` line for such players. Next step if wanted: no flip / WriteData wait for download jobs whose bytes no later
+label depends on, or the switch only while the GPU thread is blocked > N % (both need a design pass).
+
+**Correctness (check run b3mC1, switch on):** 12,031 jobs, 922,687 labels, late 0, mismatched 0, 24,063 job ranges
+verified, overlap waits 0; no error lines, no exit in 13 launches (both modes).
+
+**F120 (3ec6721) in a game: works.** Uncapped, the rate climbs well above 60 when there is room (pod 240, airship
+130-135, manor 85-130 outside the gas). Evidence from the F94 lines:
+- b3aB1 (airship): a window at rate 60 with `up-lock 921 passes at 110/s` (a ~30 s lock), the next window `locks ended
+  early 1` and rate 80, then 120-130. Without (b) that is ~30 s at 60.
+- Every run counts `downs after a hitch not locked` 1-6 and `locks ended early` 1-3; no run sat locked at <= 60 for
+  more than one 5 s window, except b3mA1 (gas, ASYNC=0): 3 windows at 60-65 with a lock at 70 while the gas windows
+  ran 58-62 FPS (a real ceiling there, the lock correct).
+- Locks above 60 that do run their length are at rates that really failed (e.g. lock at 130 while the rate holds 125).
+
+**Found on the way: 60 fps hooks missing for a whole session (fixed).** 2 of the first 6 launches here (b3aA1, b3mB2;
+also hA1, nB2 earlier: 4 of ~160 logs) printed `LBP3 60fps: unavailable (no memory within reach of the image)` and ran
+at 30 all session. `alloc_near` (src/runtime_lbp3_60fps.c) searched 256 MiB above image + 64 MiB (below 0x400000 there is
+almost nothing with `LBPPC_LOW_BASE`); when that was taken by host / driver allocations, no hook block fitted. Now 960
+MiB each way (every block within ~1.03 GiB of the image and within 2 GiB of every other: rel32 still reaches), with a
+log line `hook memory at ..., beyond the old 256 MiB search` when the new range is used. After the change: 7 launches,
+0 failures, the new line never needed (not a proof: the failure is intermittent). Watch tester logs for both lines.
+
+Build: out/gpu (-j4, rc 0; the default unchanged; includes the alloc_near change and, from the shared tree, the
+shader-list worker's uncommitted pipeline-serialization edits at the time of the build).

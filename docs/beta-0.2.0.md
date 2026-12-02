@@ -178,6 +178,8 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
       does a key you paste (only your own; never post it) show "Trophy names: on" in Extras afterwards?
 - [ ] `LBPPC_ASYNC_DOWNLOADS=1` (`beta.env`) at 4K or with your GPU near 100 %: more frames, fewer hitches? Anything
       wrong in the picture?
+- [ ] Beta 3, frame rate "no limit" (or above 60): after a hitch or a prize bubble, does the rate climb back above 60
+      within a few seconds, or does it sit at 60? The log's `F94: ... F120:` lines show it.
 - [ ] Gas and smoke around Sackboy: stand in, behind and in front of gas. Does gas now stop at his outline when it is
       behind him? Gas along floors and walls: as before? A/B with `LBPPC_GAS_SCENE_DEPTH=0`.
 - [ ] Prize bubbles: collect some. Is the drop shorter than in beta 1? Do the pictures in your collected items look

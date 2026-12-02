@@ -8167,14 +8167,20 @@ static ABI uint64_t lbp3_paced_flip(int arg) {
 }
 
 /* ---- installation ---- */
+/* lbppc (0.2.0-beta3): the search went 256 MiB each way; with the image at 0x400000 (LBPPC_LOW_BASE) nothing fits
+ * below, and when the 256 MiB above was taken (driver / host allocations, ~2 of 7 launches on the 4090 at 4K) the
+ * whole session ran at 30 ("LBP3 60fps: unavailable (no memory within reach of the image)"). Now 960 MiB each way:
+ * every block stays within 1.03 GiB of the image and within 2 GiB of every other block (rel32 both ways). */
+#define ALLOC_NEAR_STEPS 15360 /* x 64 KiB = 960 MiB */
 static void *alloc_near(size_t bytes) { /* within +-2 GiB of the image (rel32 reach) */
-    for (int i = 1; i < 4096; ++i) {
+    for (int i = 1; i < ALLOC_NEAR_STEPS; ++i) {
         const intptr_t delta = (intptr_t)i * 0x10000;
         uintptr_t candidates[2] = {(uintptr_t)g + 0x4000000 + delta, (uintptr_t)g - delta};
         for (int k = 0; k < 2; ++k) {
             if (candidates[k] < 0x10000) continue;
 #ifdef _WIN32
             void *p = VirtualAlloc((void *)candidates[k], bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            if (p && i >= 4096) printf("LBP3 60fps: hook memory at %p, beyond the old 256 MiB search%c", p, 10);
             if (p) return p;
 #else
             void *p = mmap((void *)candidates[k], bytes, PROT_READ | PROT_WRITE,
