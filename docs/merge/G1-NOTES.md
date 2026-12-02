@@ -2668,3 +2668,41 @@ which later failed a run of the fixed code; shortened, then 8 of 8 runs pass). V
 
 **Not done:** no game launch (a launcher was open), so the notice was never seen on screen. Real controllers: the tester
 guide's "The second controller, in any order".
+
+## 0.2.0-beta3 packages from d657f0c (2026-12-02); these replace all earlier beta3 packages
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| dist/LBPPC-0.2.0-beta3-windows.zip | 117,426,765 | c453d9df6fd4d992af45b3b082d9d30560821b65bde61ced03b99909341c26c0 |
+| out/LBPPC-0.2.0-beta3-linux-x86_64.AppImage | 37,976,568 | 33292c3628ae121758d6875f5ec3cb46d4628397deb54de4830b5628adfaef6b |
+
+- Both rebuilt; every file of out/pkg-src-beta3 and ~/lbppc-b3 compared with the commit (1,334, no difference). Shader
+  build 67a4cf61c7becb7f in both game binaries; list file 6b126c96...201b in both, off by default. Local paths 0; against
+  the beta2 zip only lbp3-shaders.bin is new.
+- `package.sh` must run from a shell that has not sourced msys2-env.sh (it stops at `USER: unbound variable`).
+- Tests: C++ on Windows 46 of 50 (the four known), Python 18 of 18, WSL only posix_mutexes; pad-test passes ("presses
+  Cross, moves its stick, then Start: joins as player 2, no pause").
+
+**Smoke runs** (launcher's Play, RTX 4090, 1080p DLSS Quality unless said, text logs; a real DualSense was connected, not
+used; virtual pads by LBPPC_TEST_VPADS, both named "LBPPC test controller 1" by SDL). No fault, no crash event.
+- New install, Pod reached. Virtual pad 2: Cross, then Cross + Circle -> `notice on ...: Press Options / Start on this
+  controller to join as player 2`; Start -> `player 2 joined`, `LOGIN user 2`, "In the Pod / 2 players".
+- Launcher's Local co-op off: `local_coop=0`; log `Local co-op: off (lbppc.ini local_coop=0), one player` and `local co-op
+  off (lbppc.ini local_coop): one player, no joining`; the same Start joins nobody; still 0 after the game closed.
+- On again, guest joined, the real row in Insert > Controls (LBPPC_MENU_FILE key_press Down, Up, Space): `local co-op off`,
+  `player 2 left (local co-op off)`, `LOGOUT user 2`, "In the Pod"; after closing, lbppc.ini and the launcher's box off.
+- Beta2 files (made with beta2; FSR 3.1 Balanced, 720p): settings kept, 933 cache files cleared once. Second start: 47 of
+  192 pipelines preloaded, and the 30 fps fault below.
+- Not driven: opening the menu with Insert or L3 + R3 (the menu file's `open`), the notice seen on screen, real
+  controllers, a level.
+
+**Open, not fixed: `LBP3 60fps: unavailable (no memory within reach of the image)` in 2 of 5 beta3 starts** (new install
+first start; second start on beta2 files), so those sessions ran at 30. The wider search (4da49ef) does not help there.
+- Read-only map (VirtualQueryEx) at the Pod, below 0x50000000: a 1,024 MiB private block, ~80-98 MiB committed, at
+  0x132a0000 to 0x140e0000 in every mapped start, good ones too. It starts ~100 MiB above the image (0xbf40000), and the
+  search range above the image ends at 0x4bf40000, so this block covers nearly all of it. Free 64 KiB steps below 0x50000000:
+  0.1 MiB in the failed start, 5.5 to 13.1 MiB in the good ones (beta2: 32.2).
+- Who makes the block is not known (not runtime_low_map, which commits all it hands out). The maps are from later than the
+  hook installation. The first failed start was not mapped.
+- To look at: the block's owner; a search past its end (rel32 reaches 2 GiB); or a hook block reserved at process start, as
+  the stub pool is (probe.c stub_pool_reserve).

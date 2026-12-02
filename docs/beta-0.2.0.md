@@ -27,9 +27,10 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
 **What's new in 0.2.0 beta 3** (since beta 2):
 - **The shader cache is rebuilt once** with this update, so the first start can stutter more than your last beta 2 one.
 - **Frame rate "no limit"** (and other rates above 60) no longer stays locked at 60 after a hitch.
-- **Sessions stuck at 30 fps**: now and then a start could not set up the 60 fps mode and the whole session ran at
-  30. The game now looks for the memory it needs in a wider range. The fault is rare, so we cannot say yet that it is
-  gone: if a session runs at 30 although you chose 60, send a report (the log says `LBP3 60fps: unavailable`).
+- **Sessions stuck at 30 fps: not fixed yet.** Now and then a start cannot set up the 60 fps mode and the whole session
+  runs at 30 (the log says `LBP3 60fps: unavailable`). Beta 3 looks for the memory it needs in a wider range, but it
+  still happened in 2 of our last 5 test starts. Closing the game and starting it again helped in our tests. Please
+  make a report when you see it, before you restart.
 - **Local co-op without a count**: the "Players on this PC" box is gone. Press **Options / Start** (or PS / Guide) on
   another controller in the game and it joins. Its old setting is ignored. `LBPPC_LOCAL_PLAYERS=2` in `beta.env`:
   a fixed number, as in beta 2.

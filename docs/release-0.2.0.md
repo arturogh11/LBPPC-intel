@@ -60,8 +60,8 @@ The menu is in English for now.
 - **A change from 30 to a higher rate applies after you restart the game.** The menu tells you when a restart is
   needed.
 - **No limit** climbs back after a hitch instead of staying at 60.
-- **Sessions that ran at 30** although you chose 60 ("LBP3 60fps: unavailable" in the log): the game now looks for the
-  memory its 60 fps mode needs in a wider range. <!-- rare fault, not proven gone: check the beta 3 logs -->
+- **Known: a session can start at 30** although you chose 60 ("LBP3 60fps: unavailable" in the log). Close the game and
+  start it again. <!-- not fixed in beta 3: 2 of 5 starts of d657f0c; update before release -->
 - **Frame generation works on top of it:** at 60 with FSR 3.1 or DLSS frame generation you get up to 120 frames a
   second on a fast enough display. Frame rate and frame generation are two separate settings, in the launcher and in
   the menu. **Frame generation is now Off by default** (the game's own 60 needs no generated frames, and those made
