@@ -160,10 +160,29 @@ KRATOS = SITE + '/.ory'                 # the account service's public API (Ory 
 RECOVER_URL = SITE + '/account/recover'  # "Forgot your password?": a code by email
 
 
+_reset_on = False  # what lbppc.com last said (check_password_reset)
+
+
 def password_reset_enabled():
-    """Change password and reset by email are off until lbppc.com's server side for them is deployed: before that a
-    change would reach the site's password but not the game's. LBPPC_PASSWORD_RESET=1 turns them on (testing)."""
-    return os.environ.get('LBPPC_PASSWORD_RESET', '').strip() == '1'
+    """Change password and reset by email are offered only while lbppc.com's server side for them is on: without it a
+    change would reach the site's password but not the game's. Off until check_password_reset() has asked.
+    LBPPC_PASSWORD_RESET=1 or 0 decides instead (testing)."""
+    forced = os.environ.get('LBPPC_PASSWORD_RESET', '').strip()
+    return forced == '1' if forced in ('0', '1') else _reset_on
+
+
+def check_password_reset(kratos=KRATOS):
+    """Asks lbppc.com (a network call: on a thread) and returns password_reset_enabled(). The account service starts a
+    recovery flow (200) only with recovery on, which enable-password-reset.sh turns on together with the hook that
+    tells shadNet; off, it answers 400. No name or password is sent."""
+    global _reset_on
+    if os.environ.get('LBPPC_PASSWORD_RESET', '').strip() not in ('0', '1'):
+        try:
+            status, flow = _kratos('GET', kratos + '/self-service/recovery/api')
+            _reset_on = status == 200 and isinstance(flow, dict) and bool(flow.get('id'))
+        except SignInError:
+            _reset_on = False
+    return password_reset_enabled()
 
 
 def _kratos(method, url, body=None, session_token=None):
@@ -206,7 +225,7 @@ def change_password(name, current, new, kratos=KRATOS):
     password is the one for the launcher, the game and lbppc.com; the old one stops working everywhere, and other
     sign-ins of the account end. The passwords go only to lbppc.com, over TLS. Raises SignInError with a message
     for the player."""
-    if not password_reset_enabled():
+    if not check_password_reset(kratos):
         raise SignInError('Changing the password is not available yet.')
     if not name or not current:
         raise SignInError('Type your online name and current password first.')

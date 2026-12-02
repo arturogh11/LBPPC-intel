@@ -2105,6 +2105,7 @@ class Launcher(tk.Tk):
         if FROZEN or os.environ.get('LBPPC_UPDATE_CHECK') == '1':
             threading.Thread(target=self.check_for_update, daemon=True).start()
             self.after(1500, self.offer_update)
+            self.ask_password_reset()
         self.scrub = log_privacy.Scrubber(keys=log_privacy.trophy_keys(keys_file=KEYS_FILE))
         self.log_cleaner = None
         if not self.settings.get('logs_scrubbed') and not log_privacy.raw_logs():
@@ -2119,6 +2120,19 @@ class Launcher(tk.Tk):
                     self.settings['logs_scrubbed'] = True
                     self.store()
             self.after(500, cleaned)
+
+    def ask_password_reset(self):
+        """Whether lbppc.com offers password changes, asked in the background: then the link by the password shows."""
+        thread = threading.Thread(target=lbppc_signin.check_password_reset, daemon=True)
+        thread.start()
+
+        def answered():  # on Tk's thread
+            if thread.is_alive():
+                self.after(500, answered)
+            else:
+                self.scene.itemconfigure(self.change_password_link,
+                                         text='' if self.auth.signed_in else self.change_password_label())
+        self.after(500, answered)
 
     def check_for_update(self):
         """On a thread: the newest release, when newer (offline or GitHub refusing: nothing is said)."""
@@ -2276,8 +2290,8 @@ class Launcher(tk.Tk):
         scene.tag_bind(self.show_password_link, '<Button-1>', lambda _e: self.toggle_password_shown())
         scene.tag_bind(self.show_password_link, '<Enter>', lambda _e: scene.configure(cursor='hand2'))
         scene.tag_bind(self.show_password_link, '<Leave>', lambda _e: scene.configure(cursor=''))
-        # Change it (or, from the card, reset it by email on lbppc.com): PasswordCard. Hidden until lbppc.com's
-        # server side is deployed (lbppc_signin.password_reset_enabled, LBPPC_PASSWORD_RESET=1).
+        # Change it (or, from the card, reset it by email on lbppc.com): PasswordCard. Hidden while lbppc.com's
+        # server side is off (lbppc_signin.check_password_reset, asked once at the start).
         self.change_password_link = self.text(right + half - 56, y + 78, self.change_password_label(),
                                               ('Segoe UI Semibold', 10), theme.hex_colour((200, 225, 150)), 'ne')
         scene.tag_bind(self.change_password_link, '<Button-1>', lambda _e: self.change_password())
