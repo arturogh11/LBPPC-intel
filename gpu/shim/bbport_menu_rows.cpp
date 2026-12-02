@@ -83,6 +83,12 @@ Status MotionStatus(const Values& v) {
     }
     return {State::Live, "Applies at once."};
 }
+Status LocalCoopStatus(const Values& v) {
+    if (v.local_players_fixed) {
+        return {State::Greyed, "Set for this session by LBPPC_LOCAL_PLAYERS (beta.env)."};
+    }
+    return {State::Live, "Applies at once. Off: players who joined leave."};
+}
 // M-R17 (Ethan): the free camera works online too; LBPPC_MOUSE_FREECAM_OFFLINE_ONLY=1 keeps it offline only, as
 // before 0.2.0.
 bool OffOnline(const Values& v) {
@@ -192,6 +198,10 @@ const Row Rows[RowCount] = {
     {Bloom, PageDisplay, "Bloom",
      "The game's glow around bright parts of the picture. Off: no glow; the rest of the picture is unchanged.", Live},
     // Controls
+    {LocalCoop, PageControls, "Local co-op",
+     "Options / Start or PS / Guide on another controller joins, up to 4 players. Off: one player, and any controller "
+     "plays as player 1.",
+     LocalCoopStatus},
     {PlayerController, PageControls, "Player controllers",
      "Which controller each local player uses. Automatic: player 1 takes the controller used last, the others the "
      "next free one.",

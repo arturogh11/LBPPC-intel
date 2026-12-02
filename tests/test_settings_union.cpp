@@ -121,6 +121,27 @@ int main() {
     std::fflush(stdout);
     assert(lost == 0);
 
+    // Local co-op: on without a line; the menu's choice is written once, and a later Save for another setting keeps
+    // what the launcher wrote meanwhile.
+    std::ofstream(path) << "show_fps=1\n";
+    S::Load();
+    assert(v.local_coop);
+    S::Save();
+    assert(!Has(Read(path), "local_coop=1") && !Has(Read(path), "local_coop=0"));
+    S::SetLocalCoop(false);
+    S::Save();
+    assert(!v.local_coop && Has(Read(path), "local_coop=0"));
+    std::ofstream(path) << "local_coop=1\n"; // the launcher, while the game runs
+    S::Save();
+    assert(Has(Read(path), "local_coop=1") && !Has(Read(path), "local_coop=0"));
+    assert(S::Apply("local_coop", "1") && v.local_coop && S::Apply("local_coop", "0") && !v.local_coop);
+    S::Save();
+    S::Load();
+    assert(!v.local_coop && Has(Read(path), "local_coop=0") && !Has(Read(path), "local_coop=1"));
+    std::ofstream(path) << "local_coop=1\n";
+    S::Load();
+    assert(v.local_coop);
+
     // merge M-R11 (the default): frame generation and the extra frames together, both choices kept.
     std::ofstream(path) << "frame_gen=fsr3\nframe_rate_limit=60\n";
     S::Load();

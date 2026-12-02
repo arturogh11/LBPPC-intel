@@ -36,6 +36,8 @@ int lbp3gpu_choice_poll(void);
 void lbp3gpu_trophy_notice(const char *icon, const char *name, int grade);
 /* Controllers tab settings (lbp3.ini pad_background, gyro, gyro_sensitivity; F66). */
 int lbp3gpu_pad_background(void);
+/* lbppc: "Local co-op" (lbppc.ini local_coop, on by default; live): 0 = one player, nobody joins (runtime_pad.c). */
+int lbp3gpu_local_coop(void);
 int lbp3gpu_gyro_enabled(void);
 float lbp3gpu_gyro_sensitivity(void);
 /* Local players (F66): keyboard's player (0 none, 1-4); player p's (0-3) controller choice

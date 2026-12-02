@@ -2327,8 +2327,9 @@ or "<name> (n)"; online the users 2-4 are guests of user 1 (core/user_manager.h 
   controllers ("LBPPC test controller N") holding those buttons; unlisted ones are unplugged.
 - **Found on the way, fixed:** SDL drops controller presses while none of the game's windows has the keyboard focus
   (`SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS` defaults to 0, never set), so the "Controllers in the background" switch
-  (on by default) could not have worked for presses, and a join press did nothing (launch coop1: "window focused: no",
-  no join). runtime_pad.c now sets the hint to 1 before it opens controllers; background_blocked() (the switch)
+  (on by default) could not have worked for presses, and a join press did nothing (launch coop1: no join. Corrected
+  2026-12-02: coop1's build did not log the focus yet; that its window was unfocused too is inferred from coop2, which
+  logged "window focused: no" and joined with the hint set. No run compared the hint alone, or a real controller.) runtime_pad.c now sets the hint to 1 before it opens controllers; background_blocked() (the switch)
   decides alone, and a join press is not taken while it blocks.
 - New log lines for players' reports: "controller connected: <name> (n connected)", "join press on <name>",
   "player N joined (<name>)", "... ignored: another controller pressed with it", "player N controller gone (logged
@@ -2581,3 +2582,35 @@ what PyInstaller makes anew each time (`_internal/base_library.zip`; on Windows 
 Smoke (out/pkgcheck-beta3b, new install, DLSS Quality 1080p, to the Pod, 60.0 FPS there, no fault): list off, no
 `Shaders: list prepared` line, `Pipeline cache: 0 of 0 pipelines preloaded`; `LBPPC_SHADER_LIST=1` in beta.env, `Test
 switches: LBPPC_SHADER_LIST=1 (beta.env: 1 line)`, `Shaders: list prepared in 0.9 s: 632 shaders translated`.
+
+## Local co-op on / off (2026-12-02, Ethan): launcher and in-game menu, live
+
+lbppc.ini `local_coop` (1, or no line: on; 0: off), apart from the old ignored `local_players`. Launcher: Controls >
+Controllers, "Local co-op", with what it does now beside it. In-game menu: Controls page, "Players" section, first row.
+
+- **Off:** one player, no joining, and any controller drives player 1 (it follows the one in use), as
+  `LBPPC_LOCAL_PLAYERS=1`. Two differences, so that nothing is left dead when the switch is used in play: a keyboard
+  given to player 2-4 is player 1's, and a controller chosen for player 2-4 can drive player 1. Both choices are kept
+  and count again when it is on.
+- **Live** (src/runtime_pad.c `coop_off`, read at every pad read). Off in play: everybody who joined leaves through the
+  same LOGOUT as an unplug, at once, also in the 5 s grace time. On: joining is possible again; a Start held since
+  before does not join, and a controller that had gone comes back as nobody's until it presses. Turned off with player
+  2's controller: the menu has the input, so the press does not reach the game, and that controller then drives player 1.
+- **`LBPPC_LOCAL_PLAYERS` wins**: the row is greyed in both places, with the reason. Nothing goes into the environment
+  for the switch, or the menu could not turn it on again.
+- **Neither side undoes the other:** the launcher writes the line only when its box is clicked, and reads it again when
+  the game closes. The game writes it only in the first Save after its own menu changed it (`SetLocalCoop`); any other
+  Save keeps the file's line. (`mouse_create` and the other switches are still written at every Save.) The launcher's
+  change while the game runs counts from the next start.
+- **pad-test correction:** the older tests left a touchpad click held on player 1's virtual controller, so it counted as
+  in use and could never follow another one: 667d85c's "player 1 does not follow a joining controller" check passed
+  whatever the code did. It is released now, and the check passes for real.
+- **Tests:** pad-test (WSL): all pass, with off at start, off live with a guest, off in the grace time, on again, held
+  presses, `LBPPC_LOCAL_PLAYERS=2` over the switch. settings-union-test, menu-rows-test, np-guest-test, game-menu-test
+  pass; menu-preview: 17 sizes, 0 failed. Python: local_players_env 5, launcher_options 6, launcher_ini_sync 17,
+  frame_rate_env 15, settings_menu 13, launcher_input pass. The launcher's Controls page measured with its window hidden
+  at scales 0.6, 0.75, 0.9, 1.0 and 1.5 (on, off, reloaded after a game change, beta.env): fits. No screenshot taken
+  (Ethan's launcher was open).
+- **Shader build 67a4cf61c7becb7f, unchanged** (in out/gpu/LBPPC-Game.exe too): no file of the fingerprint was edited.
+- **Not done:** no game launch (Ethan's launcher was open). Not seen: the row in the real menu, with a controller; how
+  the game takes a LOGOUT from the menu, two or three at once, mid-level or online.

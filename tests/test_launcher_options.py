@@ -15,7 +15,7 @@ SETTINGS = (ROOT / 'gpu' / 'shim' / 'bbport_settings.cpp').read_text(encoding='u
 OVERLAY = (ROOT / 'gpu' / 'shim' / 'bbport_overlay.cpp').read_text(encoding='utf-8') + \
     (ROOT / 'gpu' / 'shim' / 'bbport_menu_rows.cpp').read_text(encoding='utf-8')
 # The menu's keys outside the three tables (Save's own lines) that came with the merge.
-OTHER_MERGED = {'gyro_sensitivity', 'mouse_create_speed', 'menu_tab', 'player1_pad', 'player2_pad', 'player3_pad',
+OTHER_MERGED = {'local_coop', 'gyro_sensitivity', 'mouse_create_speed', 'menu_tab', 'player1_pad', 'player2_pad', 'player3_pad',
                 'player4_pad', 'frame_rate_limit', 'bloom', 'async_shaders', 'dlss_model', 'mute_unfocused'}
 
 
@@ -73,9 +73,12 @@ class LauncherOptionsTest(unittest.TestCase):
         self.assertNotIn("t('Players on this PC')", launcher)
         self.assertNotIn('LOCAL_PLAYERS_KEY', launcher)
         self.assertIn('LO.LOCAL_COOP_HINT', launcher)
-        self.assertIn('Options / Start', LO.LOCAL_COOP_HINT)
+        self.assertIn('Options / Start', LO.LOCAL_COOP_HINT[True])
+        self.assertIn('any controller plays as player 1', LO.LOCAL_COOP_HINT[False])
+        self.assertIn(('local_coop', 'Local co-op', True), LO.CONTROLS)  # on / off, on by default
         strings = (ROOT / 'launcher' / 'lang' / 'strings.json').read_text(encoding='utf-8')
-        self.assertIn(LO.LOCAL_COOP_HINT, strings)  # python launcher/i18n.py --extract
+        for text in (*LO.LOCAL_COOP_HINT.values(), LO.CONTROLLERS_HINT, 'Local co-op'):
+            self.assertIn(f'"{text}"', strings)  # python launcher/i18n.py --extract
         # The game's own Players page says the same.
         self.assertIn('press Options / Start to join', OVERLAY)
 

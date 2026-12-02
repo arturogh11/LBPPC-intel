@@ -2537,6 +2537,8 @@ class Launcher(tk.Tk):
         for page in (getattr(self, 'extras', None), getattr(self, 'controls', None)):
             if page is not None:
                 page.ini.reload()
+        if hasattr(self, 'controls'):
+            self.controls.coop_hint()  # the game's menu may have turned Local co-op on or off
         if hasattr(self, 'extras'):
             self.extras.refresh()
 
@@ -3865,19 +3867,21 @@ class ControlsPage:
         # merge M-R11: Controllers (lbppc.ini, the in-game menu's Controls and Players pages' names): background input,
         # the Create mouse, motion sensitivity. Each player's controller needs the connected ones: in the game.
         cy0 = y + mouse_h + 12
-        pads_h = 44 + 2 * 38 + 48  # two switches, a two-line hint (how a second player joins)
+        pads_h = 44 + 3 * 38 + 40  # three switches, a two-line hint
         scene.image('panel:pads', theme.panel(w, pads_h, t('Controllers')), x, cy0)
-        self.pads_status = launcher.text(x + 22, cy0 + pads_h - 42, '', HINT_FONT, MUTED, 'nw', width=w - 44)
-        self.ini = IniSwitches(launcher, self.pads_status)
+        self.pads_status = launcher.text(x + 22, cy0 + pads_h - 42, t(LO.CONTROLLERS_HINT), HINT_FONT, MUTED, 'nw',
+                                         width=w - 44)
+        self.ini = IniSwitches(launcher, self.pads_status, changed=lambda _key: self.coop_hint())
         for index, (key, title, on) in enumerate(LO.CONTROLS):
             self.ini.switch(key, x + 20, cy0 + 44 + index * 38, t(title), on)
         # The Create mouse online (0.2.0-beta1, Ethan): a short note beside it while Online is ticked (refresh).
         mouse_row = cy0 + 44 + [key for key, _title, _on in LO.CONTROLS].index('mouse_create') * 38
         self.mouse_online_hint = launcher.text(x + 215, mouse_row - 5, '', HINT_FONT, WARN, 'nw',
                                                width=right - x - 230)
-        # Local co-op (2026-12-01): no count to choose; a further controller joins in the game with Options / Start
-        # (src/runtime_pad.c). The old "Players on this PC" box (#45, lbppc.ini local_players) is gone.
-        self.players_hint()
+        # Local co-op: on / off (lbppc.ini local_coop), no count to choose; a further controller joins in the game with
+        # Options / Start (src/runtime_pad.c). What the switch does now is beside it (coop_hint).
+        coop_row = cy0 + 44 + [key for key, _title, _on in LO.CONTROLS].index('local_coop') * 38
+        self.coop_text = launcher.text(x + 215, coop_row - 5, '', HINT_FONT, MUTED, 'nw', width=w - 235)
         launcher.label('label:gyro', right, cy0 + 83, t('Motion sensitivity'))
         try:
             gyro = float(self.ini.values.get('gyro_sensitivity', '1'))
@@ -3917,10 +3921,15 @@ class ControlsPage:
         self.update_mouse_hint()
         self.items = [item for item in scene.find_all() if item not in before]
 
-    # Local co-op: how players join (no setting)
+    # Local co-op
 
-    def players_hint(self, colour=MUTED, prefix=''):
-        self.scene.itemconfigure(self.pads_status, text=prefix + t(LO.LOCAL_COOP_HINT), fill=colour)
+    def coop_hint(self):
+        """What Local co-op does now, beside its switch; greyed while a tester's LBPPC_LOCAL_PLAYERS (beta.env) decides."""
+        fixed = os.environ.get('LBPPC_LOCAL_PLAYERS') or beta_env().get('LBPPC_LOCAL_PLAYERS')
+        reason = t('Set by LBPPC_LOCAL_PLAYERS={value} (beta.env)', value=fixed) if fixed else None
+        self.ini.set_enabled('local_coop', reason)
+        self.scene.itemconfigure(self.coop_text, text=reason or t(LO.LOCAL_COOP_HINT[self.ini.on['local_coop']]),
+                                 fill=WARN if reason else MUTED)
 
     # Mouse
 
@@ -3935,6 +3944,7 @@ class ControlsPage:
         self.ini.set_enabled('mouse_create', t('Offline only (beta.env)') if online and not allowed else None)
         self.scene.itemconfigure(self.mouse_online_hint,
                                  text=t('Online: new, tell us if co-op goes out of step') if online and allowed else '')
+        self.coop_hint()
 
     def mouse_panel(self, x, y, w, mouse_h, half, right):
         launcher, scene = self.launcher, self.scene

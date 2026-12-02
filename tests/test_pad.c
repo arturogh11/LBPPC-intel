@@ -20,8 +20,11 @@ void bbgpu_mouse_frame(BbMouseFrame *out) { memset(out,0,sizeof(*out)); }
 int bbgpu_overlay_captures_input(void) { return capture; }
 /* The menu's Players page (merge M-R8): LBPPC's defaults (every player "auto", keyboard player 1, background on). */
 int lbp3gpu_pad_background(void) { return 1; }
+static int stub_local_coop=1; /* the "Local co-op" switch */
+int lbp3gpu_local_coop(void) { return stub_local_coop; }
 float lbp3gpu_gyro_sensitivity(void) { return 1.0f; }
-int lbp3gpu_keyboard_player(void) { return 1; }
+static int stub_keyboard_player=1;
+int lbp3gpu_keyboard_player(void) { return stub_keyboard_player; }
 int lbp3gpu_player_pad(int player, char *out, uint64_t size) { (void)player; (void)out; (void)size; return 0; }
 unsigned lbp3gpu_player_pad_version(void) { return 0; }
 /* The text box (IME) dialog: never open in these tests (runtime_services.c, the game's window). */
@@ -576,6 +579,13 @@ static void reads_for(int us) {
 /* `p1_joystick` is player 1's controller (the test controller above). */
 static void test_console_joining(SDL_Joystick *p1_joystick) {
     PadData data;
+    /* The tests above leave the touchpad click and a finger down: player 1's controller would count as in use for ever
+     * and never follow another one, so the checks below would prove nothing. */
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_TOUCHPAD,0);
+    assert(SDL_SetJoystickVirtualTouchpad(p1_joystick,0,1,false,0,0,0));
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
+    assert(gamepad && !pad_in_use(gamepad));
     unsetenv("LBPPC_LOCAL_PLAYERS");
     setenv("LBPPC_COOP_GRACE_MS","300",1);
     local_player_count=0;
@@ -676,7 +686,86 @@ static void test_console_joining(SDL_Joystick *p1_joystick) {
     vpad_detach(dd,jd);
     reads_for(400000); /* the grace time counts from the read that finds them gone */
     assert(!logged_in[2] && !logged_in[3] && !logged_in[4]);
+
+    /* The "Local co-op" switch off (lbppc.ini local_coop=0): as from the start, Start joins nobody and the controller
+     * drives player 1; a player the Players page gave the keyboard leaves it to player 1. */
+    stub_local_coop=0;
+    stub_keyboard_player=2;
+    b=vpad_attach("coop test B",&jb);
+    reads_for(40000);
+    assert(runtime_pad_player(0,NULL)==1 && keyboard_player()==1 && !logged_in[2]);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(160000);
+    assert(!logged_in[2] && !local[1].pad && SDL_GetGamepadJoystick(current_gamepad())==jb);
+    assert(pad_read_state(1,&data)==0 && (data.buttons & BTN_OPTIONS));
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,0);
+    stub_keyboard_player=1;
+    /* Player 1 back on its own controller, then on again: a press held since before does not join, a new one does. */
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_EAST,1);
+    reads_for(20000);
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_EAST,0);
+    assert(current_gamepad()==p1);
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_EAST,1); /* player 1 busy: it does not follow the held Start */
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(40000);
+    stub_local_coop=1;
+    reads_for(160000);
+    assert(!logged_in[2] && runtime_pad_player(0,NULL)==4);
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_EAST,0);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,0);
+    reads_for(20000);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(160000);
+    assert(logged_in[2] && local[1].pad);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,0);
+    reads_for(20000);
+    /* Off in play: the guest leaves through LOGOUT at once; its controller can drive player 1. */
+    stub_local_coop=0;
+    reads_for(0);
+    assert(!logged_in[2] && !local[1].joined && !local[1].pad);
+    assert(pad_read_state(2,&data)==0 && !data.connected);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_SOUTH,1);
+    assert(pad_read_state(1,&data)==0 && (data.buttons & BTN_CROSS));
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_SOUTH,0);
+    /* On again; the guest joins, its controller goes, and off in the grace time: LOGOUT now, and the controller coming
+     * back is nobody's until it presses again. */
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_EAST,1);
+    reads_for(20000);
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_EAST,0);
+    stub_local_coop=1;
+    reads_for(20000);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(160000);
+    assert(logged_in[2]);
+    vpad_detach(b,jb);
+    reads_for(40000);
+    assert(logged_in[2] && local[1].gone_since);
+    stub_local_coop=0;
+    reads_for(0);
+    assert(!logged_in[2] && !local[1].gone_since);
+    stub_local_coop=1;
+    b=vpad_attach("coop test B",&jb);
+    reads_for(100000);
+    assert(!logged_in[2] && !local[1].pad);
+    vpad_detach(b,jb);
+    reads_for(20000);
     for (int h=2;h<=4;++h) assert(pad_close(h)==0);
+    puts("PASS: co-op switch: off at start, on, off with a guest and in its grace time, held presses do not join");
+
+    /* LBPPC_LOCAL_PLAYERS wins over the switch: a fixed 2 gives player 2 a controller with local_coop=0. */
+    stub_local_coop=0;
+    setenv("LBPPC_LOCAL_PLAYERS","2",1);
+    local_player_count=0;
+    memset(local,0,sizeof(local));
+    assert(!coop_dynamic() && !coop_off() && local_players()==2);
+    b=vpad_attach("coop test B",&jb);
+    reads_for(20000);
+    assert(logged_in[2] && local[1].pad);
+    vpad_detach(b,jb);
+    reads_for(20000);
+    assert(!logged_in[2]);
+    stub_local_coop=1;
+    puts("PASS: co-op switch: LBPPC_LOCAL_PLAYERS wins");
 
     /* LBPPC_LOCAL_PLAYERS=1 (the tester's switch): one player, a press joins nobody, users 2-4 have no pad. */
     setenv("LBPPC_LOCAL_PLAYERS","1",1);

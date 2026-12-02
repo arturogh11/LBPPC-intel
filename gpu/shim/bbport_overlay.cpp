@@ -1347,6 +1347,14 @@ void PlayersRows() {
         ImGui::TextDisabled("Not available in this session.");
         return;
     }
+    { // lbppc: on / off, live (src/runtime_pad.c); saved only when changed here (SetLocalCoop)
+        auto& coop = BbSettings::Get().local_coop;
+        const bool before = coop;
+        RowCheckbox(MenuRows::LocalCoop, coop);
+        if (coop != before) {
+            BbSettings::SetLocalCoop(coop);
+        }
+    }
     if (ImGui::BeginTable("##players", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         for (int p = 0; p < players; ++p) {
             Lbp3PadPlayer info{};
@@ -1376,7 +1384,9 @@ void PlayersRows() {
     // Local co-op (2026-12-01): console-style joining, no count to choose (src/runtime_pad.c); LBPPC_LOCAL_PLAYERS
     // (a tester's switch) fixes the count instead.
     const char* fixed = std::getenv("LBPPC_LOCAL_PLAYERS");
-    if (!fixed || !fixed[0]) {
+    if ((!fixed || !fixed[0]) && !BbSettings::Get().local_coop) {
+        ImGui::TextDisabled("Local co-op is off: one player. Any controller plays as player 1; nobody else can join.");
+    } else if (!fixed || !fixed[0]) {
         ImGui::TextDisabled("Up to 4 players: press Options / Start (or PS / Guide) on another controller to join. "
                             "Player 1 keeps the keyboard and the controller it last used. A player whose controller "
                             "is unplugged or turned off leaves after 5 seconds, unless it comes back.");
@@ -2255,6 +2265,7 @@ MenuRows::Values MenuValues() {
     v.teleport_online = teleport_online && teleport_online[0] == '1';
     v.trophies_forced_off = trophies && trophies[0] == '0';
     v.motion_sensors_off = sensors && sensors[0] == '0';
+    v.local_players_fixed = env_on("LBPPC_LOCAL_PLAYERS");
     v.recording_active = Lbp3Record::GetStatus().active;
     v.other_restart = BbSettings::FsrSettingsNeedRestart() || s.object_motion != s.startup_object_motion ||
                       BbSettings::ResolutionNeedsRestart();

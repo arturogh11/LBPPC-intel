@@ -38,6 +38,16 @@ class LocalPlayersEnvTest(unittest.TestCase):
         self.assertEqual(lp.read_players(self.ini('local_players=3\nlocal_players=2\n')), '2')
         self.assertIsNone(lp.read_players(self.ini('frame_rate_limit=60\n')))
 
+    def test_local_coop_switch(self):
+        # Only the log: the game reads local_coop itself, so the menu can turn it on again in the same session.
+        env = {}
+        self.assertIn('Local co-op: off', lp.session(env, self.ini('local_coop=0\n')))
+        self.assertNotIn(lp.NAME, env)
+        for text in ('local_coop=1\n', 'show_fps=1\n', 'local_players=1\n'):
+            self.assertIn('up to 4 players', lp.session({}, self.ini(text)))
+        base = {lp.NAME: '2'}  # the tester's switch wins
+        self.assertIn('fixed', lp.session(dict(base), self.ini('local_coop=0\n'), base=base))
+
     def test_restart_drops_an_earlier_value(self):
         # A restart from the menu: the session's env may hold a value an older launcher's run.py set; the base has none.
         env = {lp.NAME: '3'}

@@ -134,6 +134,7 @@ static int local_player_owns(SDL_Gamepad *g);
 static void local_player_forget(SDL_Gamepad *g);
 static void local_players_update(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1);
 static int coop_dynamic(void);
+static int coop_off(void);
 static int join_down(SDL_Gamepad *g);
 
 /* ---- The in-game menu's Players page (merge M-R8; LittleBigPlanet 3 PC's F66 settings, gpu/lbp3gpu.h) ----
@@ -176,10 +177,16 @@ static SDL_Gamepad *pad_chosen(int player) {
 }
 /* `g` is chosen by a player other than `player`. */
 static int pad_reserved(SDL_Gamepad *g, int player) {
-    for (int p=0;p<4;++p) if (p!=player && pad_choice_fixed(p) && g && pad_chosen(p)==g) return 1;
+    /* Local co-op off: players 2-4 do not play, so a controller chosen for one of them is player 1's to use. */
+    const int players=coop_off() ? 1 : 4;
+    for (int p=0;p<players;++p) if (p!=player && pad_choice_fixed(p) && g && pad_chosen(p)==g) return 1;
     return 0;
 }
-static int keyboard_player(void) { const int k=lbp3gpu_keyboard_player(); return k<0 || k>4 ? 1 : k; }
+static int keyboard_player(void) {
+    const int k=lbp3gpu_keyboard_player();
+    if (k>1 && coop_off()) return 1; /* player 2-4 does not play: the keyboard is not left dead */
+    return k<0 || k>4 ? 1 : k;
+}
 static int background_blocked(void) {
     return !lbp3gpu_pad_background() && SDL_WasInit(SDL_INIT_VIDEO) && SDL_GetKeyboardFocus()==NULL;
 }
@@ -298,7 +305,7 @@ static SDL_Gamepad *current_gamepad(void) {
         if (!gamepad || !pad_in_use(gamepad))
             for (int i=0;i<pad_count;++i)
                 if (pads[i]!=gamepad && !local_player_owns(pads[i]) && !pad_reserved(pads[i],0) && pad_in_use(pads[i]) &&
-                    !(gamepad && coop_dynamic() && join_down(pads[i]))) {
+                    !(gamepad && coop_dynamic() && !coop_off() && join_down(pads[i]))) {
                     use_gamepad(pads[i]);
                     break;
                 }
@@ -614,6 +621,9 @@ static int local_players(void) {
     return local_player_count;
 }
 static int coop_dynamic(void) { local_players(); return !local_players_fixed; }
+/* lbppc.ini local_coop=0 (the launcher's and the in-game menu's "Local co-op", on by default; live): one player, nobody
+ * joins, and any controller drives player 1. A tester's LBPPC_LOCAL_PLAYERS wins over it. */
+static int coop_off(void) { return coop_dynamic() && !lbp3gpu_local_coop(); }
 static int join_down(SDL_Gamepad *g) {
     return g && (SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_START) || SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_GUIDE));
 }
@@ -691,7 +701,9 @@ static int join_presses(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1, uin
         if (!e) continue;
         const int down=join_down(all[i]);
         /* Background input off and the game not focused: controllers give the game nothing, joining included. */
-        if (down && !e->was_down && !e->since && !background_blocked()) {
+        /* Local co-op off: no press counts, and one held while it is turned on again needs a new press. */
+        if (coop_off()) e->since=0;
+        else if (down && !e->was_down && !e->since && !background_blocked()) {
             e->since=now ? now : 1; e->rejected=owned_down;
             printf("Runtime: join press on %s\n",SDL_GetGamepadName(all[i]));
             fflush(stdout);
@@ -726,6 +738,27 @@ static int join_presses(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1, uin
 static void local_players_join(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1) {
     const int players=local_players();
     const uint64_t now=now_us();
+    static int told=1;
+    const int off=coop_off();
+    if (off==told) { /* told: 1 on, 0 off as last logged */
+        told=!off;
+        printf("Runtime: local co-op %s\n",off ? "off (lbppc.ini local_coop): one player, no joining" : "on again");
+        fflush(stdout);
+    }
+    if (off) { /* also turned off in play: everybody who joined leaves now (the grace time too), as when unplugged */
+        for (int p=1;p<players;++p) {
+            LocalPlayer *lp=&local[p];
+            lp->pad=NULL; lp->joined=0; lp->gone_since=0;
+            if (!lp->logged_in) continue;
+            lp->logged_in=0;
+            runtime_user_login(p+1,0);
+            printf("Runtime: player %d left (local co-op off)\n",p+1);
+            fflush(stdout);
+        }
+        SDL_Gamepad *none[MAX_PADS];
+        join_presses(all,count,p1,now,none); /* keeps what is held, joins nobody */
+        return;
+    }
     for (int p=1;p<players;++p) {
         LocalPlayer *lp=&local[p];
         if (pad_choice_fixed(p)) { /* merge M-R8: the Players page chose this player's controller (or none) */
@@ -1624,9 +1657,10 @@ static ABI int32_t pad_light_bar(int32_t handle, const uint8_t *rgb) {
     return 0;
 }
 /* The in-game menu's Players page (merge M-R7; lbp3gpu_set_runtime): player `player` (0..3) now. Returns the
- * session's local player count: 4 with console-style joining, LBPPC_LOCAL_PLAYERS when set. */
+ * session's local player count: 4 with console-style joining (1 while local co-op is off), LBPPC_LOCAL_PLAYERS when
+ * set. */
 int runtime_pad_player(int player, Lbp3PadPlayer *out) {
-    const int players=local_players();
+    const int players=coop_off() ? 1 : local_players();
     if (!out) return players;
     memset(out,0,sizeof(*out));
     if (player<0 || player>=MAX_PLAYERS) return players;

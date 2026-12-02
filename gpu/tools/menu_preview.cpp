@@ -543,7 +543,7 @@ void CheckStrip(float w, float h) {
     const float three = font->CalcTextSizeA(body, FLT_MAX, 0.0f, "Ag\nAg\nAg").y;
     MenuRows::Values variants[4];
     variants[1].started_at_30 = variants[1].mouse_create = variants[1].trophies_forced_off = true;
-    variants[1].motion_sensors_off = variants[1].recording_active = true;
+    variants[1].motion_sensors_off = variants[1].recording_active = variants[1].local_players_fixed = true;
     variants[2].frame_rate_fixed_online = variants[2].online = variants[2].mouse_freecam_offline_only = true;
     variants[3].frame_rate_restart = true;
     variants[3].frame_gen = 2;

@@ -647,5 +647,10 @@
  "Trophies unlock as you play, with or without a key. Your own PS4's trophy key (32 hex digits, as shadPS4 uses) gives them their names. It is optional: add it now, or later in Extras > Menus and trophies.",
  "Trophy key (optional)",
  "Kept only on this PC, in keys.json beside lbppc.ini. LBPPC never ships a key or asks for it online, and leaves it out of logs and reports.",
- "Local co-op: up to 4 players. Press Options / Start on another controller in the game to join; player 1 keeps the keyboard and mouse. Insert > Controls picks who has which controller."
+ "Local co-op: up to 4 players. Press Options / Start on another controller in the game to join; player 1 keeps the keyboard and mouse. Insert > Controls picks who has which controller.",
+ "Set by LBPPC_LOCAL_PLAYERS={value} (beta.env)",
+ "Player 1 keeps the keyboard and mouse. In the game, Insert > Controls picks who has which controller.",
+ "Up to 4 players: press Options / Start or PS / Guide on another controller in the game to join.",
+ "One player: nobody can join, and any controller plays as player 1.",
+ "Local co-op"
 ]

@@ -68,6 +68,9 @@ void lbp3gpu_trophy_notice(const char* icon, const char* name, int grade) {
 int lbp3gpu_pad_background(void) {
     return BbSettings::Get().pad_background ? 1 : 0;
 }
+int lbp3gpu_local_coop(void) {
+    return BbSettings::Get().local_coop ? 1 : 0;
+}
 int lbp3gpu_gyro_enabled(void) {
     static const bool on = [] {
         const char* env = std::getenv("LBPPC_MOTION_SENSORS");

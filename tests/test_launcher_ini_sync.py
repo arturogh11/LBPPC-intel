@@ -95,6 +95,30 @@ class IniSyncTest(LauncherFiles):
         L.save_settings(settings)
         self.assertEqual((self.ini()['frame_gen'], self.ini()['frame_rate_limit']), ('off', '0'))
 
+    def test_local_coop_is_the_files(self):
+        # The Controls page reads and writes lbppc.ini only: launcher.json's saves never touch the line, whoever wrote
+        # it last, and the box follows the file after the game closes (IniSwitches.reload).
+        self.launcher_json()
+        L.INI.write_text('show_fps=1\n', encoding='utf-8')
+        settings = L.load_settings()
+        switches = L.IniSwitches.__new__(L.IniSwitches)
+
+        class Scene:
+            images = {'ini:local_coop:box': [1]}
+            coords = staticmethod(lambda _item: (0, 0))
+            image = staticmethod(lambda *_args, **_kw: None)
+        switches.scene, switches.on, switches.defaults = Scene, {'local_coop': True}, {'local_coop': True}
+        switches.reload()
+        self.assertTrue(switches.on['local_coop'])  # no line = on
+        self.game_sets(local_coop='0')
+        L.save_settings(settings)
+        self.assertEqual(self.ini()['local_coop'], '0')
+        switches.reload()
+        self.assertFalse(switches.on['local_coop'])
+        L.ini_set('local_coop', '1')
+        L.save_settings(settings)
+        self.assertEqual(self.ini()['local_coop'], '1')
+
     def test_custom_limit_kept(self):
         self.launcher_json()
         L.INI.write_text('frame_rate_limit=144\n', encoding='utf-8')

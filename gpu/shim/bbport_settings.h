@@ -250,6 +250,9 @@ struct Values {
     /// controller ("auto" = LBPPC's assignment, "none", or "GUID|name|k": the k-th connected pad with that GUID).
     /// lbppc.ini pad_background, gyro_sensitivity, keyboard_player, player1_pad .. player4_pad.
     std::atomic<bool> pad_background{true};
+    /// lbppc: local co-op, players joining with their own controller (src/runtime_pad.c). lbppc.ini local_coop, on
+    /// without a line; live. The menu changes it through SetLocalCoop. A tester's LBPPC_LOCAL_PLAYERS wins over it.
+    std::atomic<bool> local_coop{true};
     std::atomic<float> gyro_sensitivity{1.0f};
     std::atomic<int> keyboard_player{1};
     mutable std::mutex players_mutex;
@@ -317,6 +320,9 @@ bool ExtraFramesWanted();
 /// lbp3 F119 (merge M-R6; their rule): what the menu and the menu file's frame_rate_limit= call: sets the limit and,
 /// for any value but 30, turns frame generation off (never both). The new value is saved (a session override is not).
 void SetFrameRateLimit(int limit);
+/// lbppc: the menu's (and the menu file's local_coop=) "Local co-op". The next Save writes the line, once: every other
+/// Save keeps the file's own line, so the launcher's change while the game runs is not undone by an older value.
+void SetLocalCoop(bool on);
 /// lbp3 (merge M-R7; lbp3_frame_rate.cpp): the menu's frame rate row was used in a session the 60-fps start-up rule
 /// started at 30 (slow_start_30): the measurement is removed so the next start uses the player's choice.
 void ForgetSlowStart();

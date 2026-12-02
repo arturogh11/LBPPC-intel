@@ -120,6 +120,10 @@ bool Set(Values& v, const std::string& key, const std::string& value) {
             return true;
         }
     }
+    if (key == "local_coop") { // lbppc: not in Switches, Save writes it only when the menu changed it
+        v.local_coop = value != "0";
+        return true;
+    }
     if (key == "mouse_create_speed") {
         v.mouse_create_speed = Clamp(f, 0.25f, 4.0f);
         return true;
@@ -236,6 +240,8 @@ bool trophies_env_off = false;
 /// merge M-R12: a menu (the overlay's row, the game's Settings screen, the menu file) chose a frame rate limit this
 /// session, so Save writes it even when it is the start value again (30 -> 60 -> 30 left the file at 60 before).
 std::atomic<bool> frame_rate_chosen{false};
+/// lbppc: the menu changed local_coop since the last Save (SetLocalCoop).
+std::atomic<bool> local_coop_chosen{false};
 
 /// merge M-R9: LittleBigPlanet 3 PC's performance overlay keys (their lbp3_settings.cpp): show_fps turns the overlay
 /// on, overlay_fps .. overlay_vram choose its items (fps, frame time, upscaler without any). As LBPPC's show_* rows:
@@ -384,6 +390,7 @@ void Load() {
     }
     v.startup_frame_rate_limit = v.frame_rate_limit;
     frame_rate_chosen = false;
+    local_coop_chosen = false;
     // lbppc (M-R13): what run.py applied this session (LBPPC_UPSCALING; the file's choice otherwise).
     if (const char* up = std::getenv("LBPPC_UPSCALING"); up && LbpUpscaling::ParseChoice(up) >= 0) {
         v.startup_upscaling = LbpUpscaling::ParseChoice(up);
@@ -456,6 +463,11 @@ void SetFrameRateLimit(int limit) {
     std::fflush(stdout);
 }
 
+void SetLocalCoop(bool on) {
+    Get().local_coop = on;
+    local_coop_chosen = true;
+}
+
 bool FrameRateOnline() {
     // As scripts/frame_rate_env.py and runtime_lbp3_60fps.c: any of these is an online session. Since 0.2.0 online
     // runs at the player's limit too (Ethan's co-op test at 60); LBPPC_60FPS_ONLINE=0 keeps online sessions at 30.
@@ -477,6 +489,10 @@ bool Apply(const std::string& key, const std::string& value) {
     auto& v = Get();
     if (key == "frame_rate_limit") {
         SetFrameRateLimit(std::atoi(value.c_str()));
+        return true;
+    }
+    if (key == "local_coop") {
+        SetLocalCoop(value != "0");
         return true;
     }
     if (key == "frame_gen") {
@@ -729,6 +745,9 @@ void SaveOwn() {
     // session override, LBPPC_FRAME_RATE_LIMIT or 30 online, never replaces the player's choice).
     if (frame_rate_chosen || v.frame_rate_limit != v.startup_frame_rate_limit) {
         std::fprintf(file, "frame_rate_limit=%d\n", v.frame_rate_limit.load());
+    }
+    if (local_coop_chosen.exchange(false)) { // lbppc: otherwise the file's own line (maybe the launcher's newer one)
+        std::fprintf(file, "local_coop=%d\n", int(v.local_coop.load()));
     }
     std::fprintf(file, "mute_unfocused=%d\n", int(v.mute_unfocused.load()));
     std::fprintf(file, "sharp_ui=%d\n", int(v.sharp_ui.load()));

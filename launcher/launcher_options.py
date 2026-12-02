@@ -68,13 +68,19 @@ def menu_looks(values):
 # mouse_create: on by default since 0.2.0-beta2 (Ethan), offline and online (BbSettings::Values::mouse_create,
 # scripts/frame_rate_env.py create_mouse).
 CONTROLS = [('pad_background', N_('Controllers in the background'), True),
-            ('mouse_create', N_('Mouse in Create mode'), True)]
+            ('mouse_create', N_('Mouse in Create mode'), True),
+            ('local_coop', N_('Local co-op'), True)]
 GYRO_RANGE = (0.25, 4.0)  # the slider (log scale); the menu also allows 0 (motion off)
 # Local co-op (2026-12-01): no count to choose. Up to 4 players: a further controller joins in the game with
 # Options / Start (src/runtime_pad.c). The old "Players on this PC" box (#45) wrote lbppc.ini local_players; that line
 # is now ignored (scripts/local_players_env.py), LBPPC_LOCAL_PLAYERS stays a tester's switch for a fixed count.
-LOCAL_COOP_HINT = N_('Local co-op: up to 4 players. Press Options / Start on another controller in the game to join; '
-                     'player 1 keeps the keyboard and mouse. Insert > Controls picks who has which controller.')
+# The switch above (lbppc.ini local_coop, on without a line; also in the game's menu, live) has this hint beside it.
+LOCAL_COOP_HINT = {
+    True: N_('Up to 4 players: press Options / Start or PS / Guide on another controller in the game to join.'),
+    False: N_('One player: nobody can join, and any controller plays as player 1.'),
+}
+CONTROLLERS_HINT = N_('Player 1 keeps the keyboard and mouse. In the game, Insert > Controls picks who has which '
+                      'controller.')
 
 # Discord, on the Online panel: one choice for the two ways (the launcher's status, or the game's own with the place;
 # never both, they would fight over the profile). discord_in_game is the game's lbppc.ini key.

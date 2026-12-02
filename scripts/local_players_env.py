@@ -14,16 +14,18 @@ from pathlib import Path
 
 NAME = 'LBPPC_LOCAL_PLAYERS'
 KEY = 'local_players'
+SWITCH = 'local_coop'  # 0 = off; no line = on (BbSettings::Values::local_coop)
 MAX_PLAYERS = 4  # runtime_pad.c MAX_PLAYERS
 
 
-def read_players(ini: Path):
-    """lbppc.ini's old local_players line (the last one wins, as the game reads the file) as written, or None."""
+def read_players(ini: Path, wanted: str = KEY):
+    """lbppc.ini's old local_players line (the last one wins, as the game reads the file) as written, or None.
+    `wanted`: another key's line the same way."""
     found = None
     try:
         for line in ini.read_text(encoding='utf-8', errors='replace').splitlines():
             key, sep, value = line.partition('=')
-            if sep and key.strip() == KEY:
+            if sep and key.strip() == wanted:
                 found = value.strip()
     except OSError:
         pass
@@ -40,4 +42,8 @@ def session(env: dict, ini: Path, base: dict = None) -> str:
     env.pop(NAME, None)
     old = read_players(ini)
     note = f' (lbppc.ini {KEY}={old} ignored)' if old is not None else ''
+    # The on / off switch (launcher and in-game menu). The game reads the line itself and the menu changes it live, so
+    # nothing goes into the environment: only the log says how the session starts.
+    if read_players(ini, SWITCH) == '0':
+        return f'Local co-op: off (lbppc.ini {SWITCH}=0), one player{note}'
     return f'Local co-op: up to {MAX_PLAYERS} players, a further controller joins with Options / Start{note}'

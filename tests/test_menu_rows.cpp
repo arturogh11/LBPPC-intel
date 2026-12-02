@@ -130,6 +130,11 @@ static void States() {
     v.trophies_forced_off = true;
     const R::Status trophies = R::StatusOf(R::Trophies, v);
     assert(trophies.state == R::State::Greyed && trophies.text.find("LBPPC_TROPHIES=0") != std::string::npos);
+    // Local co-op: live; a tester's LBPPC_LOCAL_PLAYERS greys it, with the reason.
+    assert(R::Get(R::LocalCoop).page == R::PageControls && R::StatusOf(R::LocalCoop, v).state == R::State::Live);
+    v.local_players_fixed = true;
+    assert(R::StatusOf(R::LocalCoop, v).state == R::State::Greyed);
+    assert(R::StatusOf(R::LocalCoop, v).text.find("LBPPC_LOCAL_PLAYERS") != std::string::npos);
     // The rest of table C.
     v = R::Values{};
     assert(R::StatusOf(R::DisplayMode, v).state == R::State::ThisSession);

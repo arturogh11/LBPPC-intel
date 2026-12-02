@@ -16,7 +16,7 @@ edit a file for them.
 
 **The launcher's pages:** **Game** (game folder; resolution, display mode, **Frame rate**, **Frame generation**, low
 latency, **Upscaler**, language, save file; Online with the Discord status),
-**Controls** (controllers in the background, Create mode mouse, motion sensitivity, how local co-op joins, the keys
+**Controls** (controllers in the background, Create mode mouse, motion sensitivity, local co-op on / off, the keys
 and buttons), **Extras** (the stats, video recording and the F12 report, trophies and the **Trophy key**,
 the save list with pictures, mute in the background, the in-game menu look) and **Debug** (logs and fixes). The same
 names as in the in-game menu; a change in one shows in the other, also a change you make in the
@@ -33,6 +33,8 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
 - **Local co-op without a count**: the "Players on this PC" box is gone. Press **Options / Start** (or PS / Guide) on
   another controller in the game and it joins. Its old setting is ignored. `LBPPC_LOCAL_PLAYERS=2` in `beta.env`:
   a fixed number, as in beta 2.
+- **Local co-op on / off** (on by default): the launcher's Controls page, or Insert > Controls in the game (at once).
+  Off: one player, nobody can join, and any controller plays as player 1. Players who had joined leave.
 - **Controllers in the background** now works for button presses too (it could not before).
 - **Optional test: the shader list, off by default.** The package has a list of shaders (`lbp3-shaders.bin`, no game
   code) that your PC can prepare from your own game files at the first start. In our test (RTX 4090, Windows, DLSS
@@ -308,6 +310,9 @@ LBPPC, Blueprint and Plain.
       again? With one controller and DS4Windows or Steam Input running: no ghost player 2? Online with two players:
       does the game still sign in and connect (players 2-4 play as guests of player 1, named "you(2)")? Can you join
       a friend? Send a report either way (the log says "player 2 joined" / "left").
+- [ ] **Local co-op off and on** (Insert > Controls): with player 2 in a level, turn it off, once with player 1's and
+      once with player 2's controller. Does player 2 leave cleanly and the game go on? Turn it on: can player 2 join
+      again? Close the game: does the launcher's Controls page show the same choice?
 - [ ] Keyboard player, "controllers work while the game is in the background", motion sensitivity.
 - [ ] Controls page, Button mapping: change a button, play, change it back.
 
