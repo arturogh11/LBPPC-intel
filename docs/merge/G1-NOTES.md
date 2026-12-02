@@ -2766,3 +2766,34 @@ lines. The tool is git-ignored.
   0x800000000. No launcher start is like that; a bare `--hook-memory-test` is not a valid check.
 - **Real game starts: none.** No game or launcher was started in this job (Ethan at the PC). The 30 fps start has a fix;
   whether it holds in real starts is open.
+
+## 0.2.0 packages from 95e4b6d (2026-12-02); final, nothing published
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| dist/LBPPC-0.2.0-windows.zip | 117,437,343 | 98a3ca40a039b0437878feb85ce6e464882ccc60929727d1db675173e3e5a0ae |
+| out/LBPPC-0.2.0-linux-x86_64.AppImage | 37,976,568 | 3bb6926a792d543bf57b5d8d06becde3ce96281d43a10cc0b36ecb38c375cf89 |
+
+- Built as beta3, in out/pkg-src-0.2.0 (Windows exe with symbols: out/LBPPC-Game.exe there) and ~/lbppc-020; 1,336 files compared
+  with the commit on each side, no difference. Shader build 67a4cf61c7becb7f, list 6b126c96...201b in both, off by default.
+  Game binaries built from eacb44e + 48e99a2; 95e4b6d changes only Python, a test and a note.
+- **48e99a2:** LBPPC-Game.rc still said FileVersion / ProductVersion 0.2.0-beta3; now 0.2.0 (two strings, no code).
+- Against the beta3 zip: beta.env gone (package.sh ships it only for versions with a "-"), five licence files back (protobuf,
+  abseil, openssl, miniupnpc, zlib; 0.1.5 had them): package.sh reads /clang64/share/licenses, so it must run in MSYS2's own bash
+  (`C:/msys64/usr/bin/bash -lc`), not Git Bash. The beta3 zips lack them. Local paths 0; no dump, keys, logs or user files.
+  "beta3" is left only in a comment in run.py. The title bar says "0.2.0 beta" by design.
+- **Linux LTO link:** -flto=auto ran 8 jobs and took free memory to 5.35 GB (under the 6 GB rule); stopped, then done with
+  `taskset -c 0-3` (4 jobs, lowest reading 6.7 GB). Use that next time.
+- **Tests:** C++ on Windows 46 of 50 (the four known). Python 19 of 19 on Windows, 18 of 19 in WSL (test_icons, known). WSL
+  build.sh --test: only posix_mutexes. Packaged exe, hook memory test with LBPPC_LOW_BASE=0x400000: 10 of 10. AppImage: libraries
+  resolve (0 missing, 0 from build folders), the frozen launcher starts scripts, updater.stage() takes it; no window was opened.
+- **Update from 0.1.5** (the official zip, digest as on GitHub): 0.1.5's own updater.py check / download / stage / start_apply, with
+  GitHub replaced by a server on this PC; the staged 0.2.0 LBPPC.exe installed itself and started the launcher ("Updated to
+  LBPPC 0.2.0"). Invented saves (Main and a second save file) and input.ini byte-identical; the settings kept (launcher.json: new
+  keys only; lbppc.ini: upscaling=fsr1 added from launcher.json); all 1,204 packaged files are 0.2.0's (input.ini is the player's);
+  no old file left. The update card's buttons were not clicked: 0.1.5's LBPPC.exe itself was not run.
+- beta.env is neither in the 0.2.0 package nor in updater.KEEP: by the code (not run), an update over a beta leaves the
+  tester's beta.env in place, with any switch they turned on still in force.
+- **Change password:** lbppc.com answers 400 to the packaged scripts' GET; the link stays hidden (seen in two launcher starts).
+- **Launcher:** started with an empty data folder: the welcome card, closed with exit 0. Picture for the website: out/launcher-0.2.0.png.
+- **No game start to the Pod:** no LBPPC process was running, but the PC was in use (idle 0 s; Ethan's ~10 minute rule).
