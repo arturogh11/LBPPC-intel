@@ -28,7 +28,8 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
 - **Less shader stutter the first time**: the package now has a shader list (`lbp3-shaders.bin`). Your PC prepares the
   listed shaders from your own game files at the first start (the launcher says "Preparing shaders" for a moment)
   and builds them in the background while you play. It covers the intro, the Pod, the menus, the Introduction and The
-  Legend of Bunkum. Stutter there is less, not gone (one long frame at the end of the intro is known); other levels
+  Legend of Bunkum. Stutter there is less, not gone (one long frame when you first reach the Pod is known: about
+  0.7 s on our PC, 0.4 s without the list); other levels
   still build their shaders as you meet them. The list has no game code. It was only run on an NVIDIA GPU under
   Windows: AMD, Intel and Linux reports are very welcome.
 - **The shader cache is rebuilt once** with this update, so the first start can stutter more than your last beta 2 one.

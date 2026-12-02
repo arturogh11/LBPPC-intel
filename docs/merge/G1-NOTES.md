@@ -2503,3 +2503,46 @@ Notes on the table:
 - The other workers' builds from this shared tree also see out/lbp3-shaders.bin (run.py's fallback). It is used only
   when the shader build matches.
 - The list was not run on AMD or Linux. The shader build is a source fingerprint, so it is the same on Linux.
+
+## 0.2.0-beta3 packages (2026-12-02)
+
+Commit 912b47e, shader build 67a4cf61c7becb7f (in both packages' game binary). Nothing pushed or published.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| dist/LBPPC-0.2.0-beta3-windows.zip | 117,419,945 | 0bf23299e880328101ed08f32a60f77b5646b48d0a0630d0b4ea162bbb4dea70 |
+| out/LBPPC-0.2.0-beta3-linux-x86_64.AppImage | 37,968,376 | b50b87be7e0eecf63d2f8531f16b731844fd8554b846ee97bed482e33b5a9460 |
+| bin/lbp3-shaders.bin in both | 8,474,795 | 6b126c96e452b09ee25dcba4243a3c9e7f5519167dc7b193e9ed87d8d182201b |
+
+- **How (as beta2d):** `git archive` into out/pkg-src-beta3, the six submodules' sources by tar, the git-ignored root
+  input.ini, the DLSS files and lbp3-shaders.bin copied in by hand. Windows: LTO and PGO off, ninja -j4, package.sh.
+  Linux: an LF archive (`core.autocrlf=false`) into ~/lbppc-b3, ~/env.sh's environment, build.sh with -j4 and an emptied
+  fsr-vulkan patch loop, **LTO ON** (build.sh's default there, as beta2d's AppImage had).
+- **Contents:** against beta2's file lists the only difference is lbp3-shaders.bin, in both. Local paths 0; no game
+  files, keys, logs or user files. `shader_list.py --check --game` on the packaged list: 622 shaders read, 0 code runs
+  found.
+- **Tests:** Python 18 of 18 with Windows Python (MSYS2's Pillow fails test_icons: other PNG compression; a bash login
+  without USERPROFILE fails test_trophy_key). C++ on Windows 46 of 50, the four known failures (run them from
+  PowerShell: without TEMP five more fail). Linux build.sh --test: only posix_mutexes; pad-test passes with its co-op
+  cases.
+
+**Smoke runs** (through the launcher's Play, RTX 4090, text logs only, a pad file pressing Cross up to the Pod; all
+reached the Pod, 60.0 FPS there, no fault, no crash event, launcher closed with its X each time):
+
+| Run | List | Compiles | Worst frame reaching the Pod |
+|---|---|---|---|
+| beta3, new install, DLSS Quality 1080p | yes | 328 | 751 ms |
+| the same, `BB_SHADER_LIST=off` in beta.env | no | 543 | 400 ms |
+| beta3 first start on beta2 files, FSR 3.1 Balanced 720p | yes | 327 | 667 ms |
+| beta3 second start on them | cache | 293 | 234 ms |
+| beta2 first start, the same settings | - | 543 | 400 ms |
+| beta2 second start | cache | 437 | 384 ms |
+
+- The list saves compiles, but its single frame on reaching the Pod is **longer** (one run per case). This is the open item
+  in the section above (`InstallListedProgram` translates every listed permutation in one frame); the per-frame budget
+  there is the next step.
+- beta2 files: `Pipeline cache was written by another build (d8f5cf5a9bd6b3d8): rebuilding it for this one`, 933 files
+  cleared once; second start `679 of 824 pipelines preloaded`. 145 are not preloaded (beta2's second start also left
+  145: 47 of 192), so not new; not looked into. Settings kept (upscaler, quality, resolution, mouse_create=0);
+  `local_players=2 ignored` logged.
+- Not tested: real controllers, the AppImage on a real Linux desktop, AMD / Intel, online.
