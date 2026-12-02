@@ -540,6 +540,9 @@ def main(argv):
             for raw in process.stdout:
                 line = scrub(raw.decode('utf-8', 'replace')).encode('utf-8')
                 log.write(line)
+                # On disk at once: the file's buffer (128 KiB in newer Pythons) held the last minutes of play, lost
+                # when the game or the PC ended hard, and kept the log behind for whatever reads it live.
+                log.flush()
                 sys.stdout.buffer.write(line)
                 sys.stdout.flush()
             code = process.wait()

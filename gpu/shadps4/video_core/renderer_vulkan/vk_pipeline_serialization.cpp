@@ -570,14 +570,18 @@ size_t PipelineCache::ChoosePermIndex(u64 pgm_hash, const Program* program,
 namespace {
 
 // lbppc: the shader list (tools/shader_list.py writes it), little-endian:
-//   "LBPSLST1", u32 meta version, u32 binary version, u32 pipeline key version,
+//   "LBPSLST3", u32 meta version, u32 binary version, u32 pipeline key version,
+//   char[16] shader build (BB_SHADER_BUILD of the build that recorded it),
 //   u32 n, n x shader location: u64 program hash, str file (in the game folder), u8[20] SHA-1 of
 //       the archive resource holding it (all zero: the file itself), u32 offset of its footer
 //       (in the unpacked resource or the file),
 //   u32 n, n x shader metadata: str name, blob,
-//   u32 n, n x pipeline key: str name, blob
+//   u32 n, n x pipeline key: str name, blob,
+//   u32 n, n x vertex attribute V#s: u64 permutation hash, blob
 // (str: u16 length + bytes; blob: u32 length + bytes). Metadata and keys are cache blobs as this
-// build writes them; the shaders' code comes from the player's files.
+// build writes them, except that a metadata blob has no SRT walker (x86 code the recompiler made
+// from the shader's code): it ends with the SRT info, walker size 0. The shaders' code, and the
+// walkers made from it, come from the player's files.
 struct ListReader {
     const u8* p;
     const u8* end;
@@ -844,6 +848,58 @@ bool SameResources(const Shader::Info& a, const Shader::Info& b) {
            a.srt_info.flattened_bufsize_dw == b.srt_info.flattened_bufsize_dw;
 }
 
+// A metadata blob ends with its SRT info (and the walker's code, walker_func_size bytes).
+constexpr size_t SrtBytes = sizeof(Shader::PersistentSrtInfo);
+constexpr size_t SrtSizeAt = offsetof(Shader::PersistentSrtInfo, walker_func_size);
+
+/// A list's metadata as the list holds it: no walker.
+bool WalkerFree(const std::vector<u8>& blob) {
+    if (blob.size() < 24 + SrtBytes) {
+        return false;
+    }
+    u64 size;
+    std::memcpy(&size, blob.data() + blob.size() - SrtBytes + SrtSizeAt, sizeof(size));
+    return size == 0;
+}
+
+/// A list's metadata with the SRT info (and walker) of the player's translation: as the cache
+/// holds it (before the code check's trailer).
+std::vector<u8> WithSrt(const std::vector<u8>& blob, const Shader::PersistentSrtInfo& srt) {
+    Serialization::Archive ar;
+    srt.Serialize(ar);
+    const auto tail = ar.TakeOff();
+    std::vector<u8> out(blob.begin(), blob.end() - SrtBytes);
+    out.insert(out.end(), tail.begin(), tail.end());
+    return out;
+}
+
+/// Whether a meta in the cache is the list's (walker-free) blob with a walker and the code
+/// check's trailer: the one an earlier start saved from the list.
+bool SameAsListed(const std::vector<u8>& have, const std::vector<u8>& blob) {
+    const size_t prefix = blob.size() - SrtBytes;
+    if (have.size() < blob.size() + CacheIntegrity::TrailerSize ||
+        !std::equal(blob.begin(), blob.begin() + prefix, have.begin())) {
+        return false;
+    }
+    u64 walker_size;
+    u32 flat_have, flat_listed;
+    std::memcpy(&walker_size, have.data() + prefix + SrtSizeAt, sizeof(walker_size));
+    constexpr size_t flat_at = offsetof(Shader::PersistentSrtInfo, flattened_bufsize_dw);
+    std::memcpy(&flat_have, have.data() + prefix + flat_at, sizeof(flat_have));
+    std::memcpy(&flat_listed, blob.data() + prefix + flat_at, sizeof(flat_listed));
+    return flat_have == flat_listed &&
+           have.size() == blob.size() + walker_size + CacheIntegrity::TrailerSize;
+}
+
+/// The code check's hash in a cache meta's trailer (0: none).
+u64 TrailerHash(const std::vector<u8>& meta) {
+    return meta.size() >= CacheIntegrity::TrailerSize
+               ? CacheIntegrity::ParseTrailer(meta.data() + meta.size() -
+                                                  CacheIntegrity::TrailerSize,
+                                              CacheIntegrity::TrailerSize)
+               : 0;
+}
+
 } // namespace
 
 std::vector<u32> PipelineCache::TranslateRecorded(std::span<const u32> code,
@@ -896,6 +952,10 @@ std::vector<u32> PipelineCache::TranslateRecorded(std::span<const u32> code,
             spv.clear();
         }
     }
+    if (!spv.empty()) {
+        // The list has no walker: the one this translation made goes with the code (WithSrt).
+        recorded.srt_info = info.srt_info;
+    }
     return spv;
 }
 
@@ -909,8 +969,17 @@ void PipelineCache::InstallShaderList() {
         return; // another game holds the cache folder: nothing here would be saved
     }
     const auto list = ReadWholeFile(list_env);
-    if (list.size() < 20 || std::memcmp(list.data(), "LBPSLST2", 8) != 0) {
+    if (list.size() < 36 || std::memcmp(list.data(), "LBPSLST3", 8) != 0) {
         std::printf("Shaders: no shader list at %s\n", list_env);
+        return;
+    }
+    // A list is for the shader build that recorded it: another build's recompiler may describe
+    // the same shaders otherwise (as a cache from another build is rebuilt, WarmUp).
+    const std::string_view build{BB_SHADER_BUILD};
+    const std::string list_build(reinterpret_cast<const char*>(list.data()) + 20, 16);
+    if (list_build != build) {
+        std::printf("Shaders: the shader list is for shader build %s, this is %s: not used\n",
+                    list_build.c_str(), BB_SHADER_BUILD);
         return;
     }
     // Done once per list when everything in it was prepared; its fingerprint is kept beside the
@@ -936,6 +1005,7 @@ void PipelineCache::InstallShaderList() {
                     meta_version, binary_version, key_version);
         return;
     }
+    r.p += 16; // the shader build, checked above
     std::unordered_map<u64, ShaderLocation> where;
     for (u32 n = r.Get<u32>(); r.ok && n--;) {
         const u64 hash = r.Get<u64>();
@@ -1005,8 +1075,8 @@ void PipelineCache::InstallShaderList() {
         spec.info = &recorded;
         size_t perm_idx{};
         u64 perm_hash{};
-        if (blob.size() < 24) {
-            continue;
+        if (!WalkerFree(blob)) {
+            continue; // not a list's metadata (a walker, or too short)
         }
         std::memcpy(&perm_hash, blob.data() + 8, 8); // after the meta and binary versions
         {
@@ -1019,29 +1089,27 @@ void PipelineCache::InstallShaderList() {
         std::vector<u8> have_meta, have_spv;
         Storage::DataBase::Instance().Load(Storage::BlobType::ShaderMeta, name, have_meta);
         Storage::DataBase::Instance().Load(Storage::BlobType::ShaderBinary, spv_name, have_spv);
-        // (A meta this build wrote in play is the list's blob plus the code check's trailer.)
-        const bool same_with_trailer =
-            have_meta.size() == blob.size() + CacheIntegrity::TrailerSize &&
-            std::equal(blob.begin(), blob.end(), have_meta.begin()) &&
-            CacheIntegrity::ParseTrailer(have_meta.data() + blob.size(),
-                                         CacheIntegrity::TrailerSize) != 0;
-        if (!have_meta.empty() && have_meta != blob && !same_with_trailer) {
+        // (A meta an earlier start saved from the list is the list's blob with the translation's
+        // walker and the code check's trailer.)
+        const bool same_as_listed = SameAsListed(have_meta, blob) && TrailerHash(have_meta) != 0;
+        if (!have_meta.empty() && !same_as_listed) {
             continue; // the cache has its own permutation by this name: not mixed with the list
         }
-        list_metas[recorded.pgm_hash].push_back(blob);
+        // What the preload and InstallListedProgram load for it: the list's blob until it is
+        // translated, then the cache's meta (with its walker).
+        auto& listed = list_metas[recorded.pgm_hash].emplace_back(blob);
         // A10: "already cached" only when the code on disk is the code that meta was saved with.
         // Code alone (its meta lost at exit or pruned) or another write's code was taken for this
         // permutation's and loaded with the list's meta, which has no trailer to refuse it.
         bool cached = false;
-        if (same_with_trailer && !have_spv.empty() && have_spv.size() % 4 == 0) {
+        if (same_as_listed && !have_spv.empty() && have_spv.size() % 4 == 0) {
             std::vector<u32> words(have_spv.size() / 4);
             std::memcpy(words.data(), have_spv.data(), have_spv.size());
-            cached = CacheIntegrity::Check(
-                         CacheIntegrity::ParseTrailer(have_meta.data() + blob.size(),
-                                                      CacheIntegrity::TrailerSize),
-                         words) == CacheIntegrity::Verdict::Match;
+            cached = CacheIntegrity::Check(TrailerHash(have_meta), words) ==
+                     CacheIntegrity::Verdict::Match;
         }
         if (cached) {
+            listed = have_meta;
             list_ready.insert(perm_hash); // this cache already has it
             ++present;
             continue;
@@ -1068,8 +1136,10 @@ void PipelineCache::InstallShaderList() {
             ++different;
             continue;
         }
-        std::vector<u8> meta_out(blob); // lbppc (#68): with the code check's trailer
+        // lbppc (#68): with this translation's walker and the code check's trailer.
+        auto meta_out = WithSrt(blob, recorded.srt_info);
         CacheIntegrity::AppendTrailer(meta_out, CacheIntegrity::SpirvHash(spv));
+        listed = meta_out;
         Storage::DataBase::Instance().SavePair(spv_name, std::move(spv), name, std::move(meta_out));
         list_ready.insert(perm_hash);
         ++translated;
@@ -1159,8 +1229,10 @@ void PipelineCache::InstallListedProgram(const Shader::ShaderParams& params) {
         if (spv.empty()) {
             continue;
         }
-        std::vector<u8> meta_out(blob); // lbppc (#68): with the code check's trailer
+        // lbppc (#68): with this translation's walker and the code check's trailer; loaded below.
+        auto meta_out = WithSrt(blob, recorded.srt_info);
         CacheIntegrity::AppendTrailer(meta_out, CacheIntegrity::SpirvHash(spv));
+        blob = meta_out;
         Storage::DataBase::Instance().SavePair(
             Serialization::ShaderBinaryName(recorded.pgm_hash, perm_idx), std::move(spv),
             CachePairing::MetaName(perm_hash), std::move(meta_out));
@@ -1203,20 +1275,37 @@ void PipelineCache::InstallListedProgram(const Shader::ShaderParams& params) {
 }
 
 void PipelineCache::BuildListedPipelines() {
+    using Clock = std::chrono::steady_clock;
+    // A few per draw lookup, and at most Budget of setting up per 33 ms (one game frame), the
+    // rest at the next ones: the first use of the game's main vertex shader completed 329 at once
+    // (a 185 ms frame), and the end of the intro ~700 in 30 lookups of one frame (733 ms, each
+    // ~0.8 ms here; 0.2.0-beta3).
+    constexpr size_t MaxPerLookup = 24;
+    constexpr auto Budget = std::chrono::milliseconds(4);
+    static Clock::time_point window{};
+    static Clock::duration spent{};
+    static Clock::duration per_job = std::chrono::milliseconds(1); // measured below
+    const auto start = Clock::now();
+    if (start - window >= std::chrono::milliseconds(33)) {
+        window = start;
+        spent = {};
+    }
+    if (spent >= Budget) {
+        list_build_pending = true; // the next frame's
+        return;
+    }
     list_build_pending = false;
-    const auto start = std::chrono::steady_clock::now();
     const auto saved = sel;
     std::vector<PreloadJob> jobs;
-    // A few per draw lookup (each takes ~0.5 ms here): the first use of the game's main vertex
-    // shader completed 329 at once, a 185 ms frame.
-    constexpr size_t MaxPerLookup = 24;
     bool more = false;
     {
         std::unique_lock lk{programs_mutex};
         preload_jobs = &jobs;
         sel.runtime_infos = {};
         std::erase_if(list_keys, [&](const std::vector<u8>& blob) {
-            if (jobs.size() >= MaxPerLookup) {
+            if (jobs.size() >= MaxPerLookup ||
+                (!jobs.empty() &&
+                 Clock::now() - start + spent + per_job * (jobs.size() + 1) > Budget)) {
                 more = true;
                 return false;
             }
@@ -1247,24 +1336,57 @@ void PipelineCache::BuildListedPipelines() {
     sel = saved;
     list_build_pending = more;
     if (jobs.empty()) {
+        spent += Clock::now() - start;
         return;
     }
+    const auto jobs_start = Clock::now();
+    u32 kept = 0;
     for (auto& job : jobs) {
+        // A pipeline already there is never replaced: the game's draws with it can still wait for
+        // the recorder thread, and a replaced one took its layout with it (0.2.0-beta3: the NVIDIA
+        // driver read 0x8 in vkCmdPushDescriptorSetKHR, the Introduction, every start with a
+        // list).
+        auto& slot = graphics_pipelines[job.graphics_key];
+        if (slot) {
+            if (++kept <= 8) {
+                std::printf("Shaders: listed pipeline %016llx already made (origin %u, %u draws): "
+                            "kept\n",
+                            (unsigned long long)std::hash<GraphicsPipelineKey>{}(job.graphics_key),
+                            slot->origin, slot->BoundDraws());
+            }
+            continue;
+        }
         auto pipeline = std::make_unique<GraphicsPipeline>(
             instance, scheduler, desc_heap, profile, job.graphics_key, *pipeline_cache, job.infos,
             job.runtime_infos, job.fetch_shader, job.modules, job.graphics_sdata, true, true);
         GraphicsPipeline* raw = pipeline.get();
-        graphics_pipelines[job.graphics_key] = std::move(pipeline);
+        slot = std::move(pipeline);
         async_builds.push_back({job.graphics_key,
                                 std::hash<GraphicsPipelineKey>{}(job.graphics_key),
                                 job.graphics_sdata, raw});
         SubmitBackgroundBuild(raw);
     }
-    std::printf("Shaders: %zu listed pipelines building in the background (%zu still waiting), "
-                "set up in %.1f ms\n",
-                jobs.size(), list_keys.size(),
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-                    .count());
+    const auto end = Clock::now();
+    per_job = (per_job * 3 + (end - jobs_start) / jobs.size()) / 4;
+    spent += end - start;
+    // One line per run of them (the frames it took), not one per lookup.
+    static size_t run_jobs = 0;
+    static Clock::duration run_setup{};
+    static Clock::time_point run_start{};
+    if (run_jobs == 0) {
+        run_start = start;
+    }
+    run_jobs += jobs.size();
+    run_setup += end - start;
+    if (!more) {
+        std::printf("Shaders: %zu listed pipelines building in the background (%zu still "
+                    "waiting), set up in %.1f ms over %.0f ms\n",
+                    run_jobs, list_keys.size(),
+                    std::chrono::duration<double, std::milli>(run_setup).count(),
+                    std::chrono::duration<double, std::milli>(end - run_start).count());
+        run_jobs = 0;
+        run_setup = {};
+    }
 }
 
 void PipelineCache::WarmUp() {
@@ -1502,7 +1624,39 @@ namespace Shader {
 void Info::Serialize(Serialization::Archive& ar) const {
     Serialization::Writer info{ar};
 
-    info.Write(this, sizeof(InfoPersistent));
+    // lbppc: the persistent part is written whole (Deserialize reads it so), as a copy that holds
+    // its fields only: the resource lists' unused slots (static_vector storage) and all padding
+    // held whatever was in that memory before, and the shader list ships these metas.
+    // A new InfoPersistent made in zeroed memory (value-initialized: padding zero too), given
+    // every field; a field added to InfoPersistent must be copied here (the size check below).
+#ifdef _WIN32 // (the size on the Windows build; one check is enough to notice a change)
+    static_assert(sizeof(InfoPersistent) == 7544,
+                  "InfoPersistent changed: copy its new fields in Info::Serialize");
+#endif
+    alignas(InfoPersistent) std::array<u8, sizeof(InfoPersistent)> image{};
+    auto* clean = new (image.data()) InfoPersistent();
+    const auto copy_list = [](auto& to, const auto& from) {
+        for (auto item : from) {
+            Serialization::Writer::ClearPadding(&item);
+            to.push_back(item);
+        }
+    };
+    copy_list(clean->buffers, buffers);
+    copy_list(clean->images, images);
+    copy_list(clean->samplers, samplers);
+    copy_list(clean->fmasks, fmasks);
+    clean->fetch_shader_sgpr_base = fetch_shader_sgpr_base;
+    clean->shared_memory_scratch_size = shared_memory_scratch_size;
+    clean->pgm_hash = pgm_hash;
+    clean->tess_consts_dword_offset = tess_consts_dword_offset;
+    clean->tess_consts_ptr_base = tess_consts_ptr_base;
+    clean->hw_stage = hw_stage;
+    clean->sw_stage = sw_stage;
+    clean->mrt_mask = mrt_mask;
+    clean->has_fetch_shader = has_fetch_shader;
+    clean->has_bitwise_xor = has_bitwise_xor;
+    clean->uses_dma = uses_dma;
+    info.Write(image.data(), image.size());
     info.Write(flattened_ud_buf);
     srt_info.Serialize(ar);
 }
@@ -1540,7 +1694,11 @@ bool Gcn::FetchShaderData::Deserialize(Serialization::Archive& ar) {
 void PersistentSrtInfo::Serialize(Serialization::Archive& ar) const {
     Serialization::Writer srt{ar};
 
-    srt.Write(this, sizeof(*this));
+    // lbppc: without this process's walker address (Deserialize registers the code anew) and
+    // without padding.
+    PersistentSrtInfo header = *this;
+    header.walker_func = nullptr;
+    srt.Write(header);
     if (walker_func_size) {
         srt.Write(reinterpret_cast<void*>(walker_func), walker_func_size);
     }

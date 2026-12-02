@@ -59,9 +59,16 @@ if [[ -f out/lbppc_dlss.dll && -f out/nvngx_dlss.dll ]]; then
 else
     echo 'No DLSS in this package (packaging/windows/import_dlss.py)' >&2
 fi
-# The shader list (tools/shader_list.py): recorded pipelines and where their shaders are, no game code.
-if [[ -f out/lbp3-shaders.bin ]]; then
+# The shader list (tools/shader_list.py): recorded pipelines and where their shaders are, no game code. Only one
+# recorded with this game's shader build (the 16 characters after the header; the game refuses another build's).
+list_build=$( [[ -f out/lbp3-shaders.bin && $(head -c 8 out/lbp3-shaders.bin) == LBPSLST3 ]] &&
+              head -c 36 out/lbp3-shaders.bin | tail -c 16 || true)
+if [[ -n $list_build ]] && grep -qaF "$list_build" out/LBPPC-Game.exe; then
     cp out/lbp3-shaders.bin "$dest/bin/"
+    echo "Shader list: shader build $list_build"
+elif [[ -f out/lbp3-shaders.bin ]]; then
+    echo "WARNING: no shader list in this package: out/lbp3-shaders.bin (shader build ${list_build:-unknown}) is" \
+         'not for this game build; record it again (tools/shader_list.py, "Rebuild")' >&2
 else
     echo 'No shader list in this package (tools/shader_list.py)' >&2
 fi

@@ -65,6 +65,12 @@ public:
     using DescriptorWrites = std::vector<vk::WriteDescriptorSet>;
     void BindResources(DescriptorWrites& set_writes, const Shader::PushData& push_data) const;
 
+    /// lbppc: draws (or dispatches) recorded with it; a pipeline destroyed after one is logged
+    /// (its commands may still wait for the recorder thread).
+    u32 BoundDraws() const noexcept {
+        return bound_draws;
+    }
+
 protected:
     [[nodiscard]] std::string GetDebugString() const;
 
@@ -78,6 +84,7 @@ protected:
     std::array<const Shader::Info*, Shader::MaxStageTypes> stages{};
     bool uses_push_descriptors{};
     bool is_compute;
+    mutable u32 bound_draws{};
 };
 
 } // namespace Vulkan

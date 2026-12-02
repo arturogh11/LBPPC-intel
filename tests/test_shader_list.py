@@ -1,5 +1,7 @@
 """tools/shader_list.py on synthetic cache folders (no game data): metas a cache wrote with the code check's trailer
-(video_core/cache_integrity.h) go in the list without it, and agree with the same metas written without one.
+(video_core/cache_integrity.h) go in the list without it, and agree with the same metas written without one; the
+SRT walker (x86 code made from a shader's code) at the end of each meta is left out of the list; the list carries
+the caches' shader build, and caches of two builds are not mixed.
 usage: python tests/test_shader_list.py   (from anywhere)"""
 import struct
 import sys
@@ -22,40 +24,26 @@ def trailer(h):
     return S.TRAILER_MAGIC + struct.pack('<Q', h)
 
 
-def read_list(data):
-    """(meta names and blobs, key names) from a written list."""
-    pos = 8 + 12
+def srt(walker, flat=20, pointer=0, pad=0):
+    """PersistentSrtInfo as the cache writes it, then the walker's code."""
+    return struct.pack('<QQII', pointer, len(walker), flat, pad) + walker
 
-    def u32():
-        nonlocal pos
-        v = struct.unpack_from('<I', data, pos)[0]
-        pos += 4
-        return v
 
-    def s():
-        nonlocal pos
-        n = struct.unpack_from('<H', data, pos)[0]
-        pos += 2 + n
-        return data[pos - n:pos].decode()
-
-    def b():
-        n = u32()
-        nonlocal pos
-        pos += n
-        return data[pos - n:pos]
-
-    for _ in range(u32()):
-        pos += 8
-        s()
-        pos += 24
-    metas = [(s(), b()) for _ in range(u32())]
-    keys = [(s(), b()) for _ in range(u32())]
-    return metas, keys
+def run(argv):
+    saved = sys.argv
+    sys.argv = ['shader_list.py', *argv]
+    try:
+        return S.main()
+    finally:
+        sys.argv = saved
 
 
 def main():
     program = 0x1122334455667788
-    body = struct.pack('<II', 7, 3) + struct.pack('<Q', 0xabc) + bytes(40) + struct.pack('<Q', program)
+    head = struct.pack('<II', 7, 3) + struct.pack('<Q', 0xabc) + bytes(40) + struct.pack('<Q', program)
+    walker = bytes([0x49, 0x8b, 0x07, 0x90, 0x90, 0x41, 0x89, 0x06, 0x90, 0x90, 0xc3])
+    body = head + srt(walker)       # as the cache holds it (before the trailer)
+    listed = head + srt(b'')        # as the list holds it
 
     # strip_trailer: one trailer off; none, a short blob or a near-miss magic kept.
     check(S.strip_trailer(body + trailer(5)) == body, 'a trailer is stripped')
@@ -64,11 +52,29 @@ def main():
     near = body + b'BLPSPVH2' + bytes(8)
     check(S.strip_trailer(near) == near, 'another magic is not taken for a trailer')
 
+    # strip_walker: the walker's code left out, its size 0, the flat size kept.
+    check(S.strip_walker(body) == listed, 'the walker is left out of a meta')
+    check(S.strip_walker(listed) == listed, 'a meta without a walker is kept as it is')
+    check(S.strip_walker(head + srt(walker, flat=300)) == head + srt(b'', flat=300), 'the flat size is kept')
+    check(S.strip_walker(body + bytes(8)) == listed, 'zero bytes the writer left after a walker are left out')
+    check(S.strip_walker(listed + bytes(8)) == listed, 'zero bytes the writer left after the SRT info are left out')
+    for name, blob in (('a walker address (older build)', head + srt(walker, pointer=0x7ff612340000)),
+                       ('padding not zero (older build)', head + srt(walker, pad=0xcdcdcdcd)),
+                       ('no SRT info at the end', head)):
+        try:
+            S.strip_walker(blob)
+            check(False, f'refused: {name}')
+        except ValueError:
+            check(True, f'refused: {name}')
+
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        game, a, b = tmp / 'game', tmp / 'a', tmp / 'b'
-        for d in (game, a, b):
+        game, a, b, c = tmp / 'game', tmp / 'a', tmp / 'b', tmp / 'c'
+        for d in (game, a, b, c):
             d.mkdir()
+        for d in (a, b):
+            (d / 'build.bin').write_bytes(b'0123456789abcdef')
+        (c / 'build.bin').write_bytes(b'fedcba9876543210')
         name = '0x00000000000000aa'
         # Cache a was written by this build (trailer with its code's hash), cache b by an older one.
         (a / f'{name}.meta').write_bytes(body + trailer(0x1234))
@@ -77,15 +83,22 @@ def main():
         key = struct.pack('<II', 9, 1) + struct.pack('<Q', 0xaa)
         (b / 'c_1.key').write_bytes(key)
         out = tmp / 'list.bin'
-        argv = sys.argv
-        sys.argv = ['shader_list.py', str(game), str(a), str(b), '-o', str(out)]
-        try:
-            S.main()
-        finally:
-            sys.argv = argv
-        metas, keys = read_list(out.read_bytes())
-        check(metas == [(name, body)], 'the list holds the meta without the collector\'s trailer')
+        run([str(game), str(a), str(b), '-o', str(out)])
+        data = out.read_bytes()
+        header, _locations, metas, keys, _sharps = S.read_list(data)
+        check(header['build'] == '0123456789abcdef', 'the list carries the caches\' shader build')
+        check(metas == [(name, listed)], 'the list holds the meta without the trailer and without the walker')
+        check(walker not in data, 'the walker\'s code is nowhere in the list')
         check([k for k, _ in keys] == ['c_1'], 'the two caches agree: the pipeline using it is kept')
+        try:
+            run(['--check', str(out)])
+        except SystemExit as status:
+            check(status.code == 0, '--check finds nothing wrong')
+        try:
+            run([str(game), str(a), str(c), '-o', str(tmp / 'mixed.bin')])
+            check(False, 'caches of two shader builds are refused')
+        except SystemExit as status:
+            check('different shader builds' in str(status.code), 'caches of two shader builds are refused')
     print('test_shader_list: all checks passed')
 
 
