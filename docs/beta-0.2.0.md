@@ -36,8 +36,8 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
 - **Controllers in the background** now works for button presses too (it could not before).
 - **Optional test: the shader list, off by default.** The package has a list of shaders (`lbp3-shaders.bin`, no game
   code) that your PC can prepare from your own game files at the first start. In our test (RTX 4090, Windows, DLSS
-  Quality at 1080p, a new install up to the Pod, one run each way) there were fewer shaders to build (328 instead of
-  543), but the hitch on first reaching the Pod was longer (0.75 s instead of 0.4 s). So it stays off. To try it:
+  Quality at 1080p, a new install up to the Pod, two runs each way) there were fewer shaders to build (about 330 instead
+  of 543), but the hitch on first reaching the Pod was longer (about 0.7 s instead of 0.4 s). So it stays off. To try it:
   `LBPPC_SHADER_LIST=1` in `beta.env` (section 2).
 
 **New defaults in 0.2.0 beta 2:**

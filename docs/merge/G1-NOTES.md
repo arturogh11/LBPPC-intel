@@ -2506,6 +2506,8 @@ Notes on the table:
 
 ## 0.2.0-beta3 packages (2026-12-02)
 
+**These hashes are the first packages, replaced: see "The shader list off by default" below.**
+
 Commit 912b47e, shader build 67a4cf61c7becb7f (in both packages' game binary). Nothing pushed or published.
 
 | File | Bytes | SHA-256 |
@@ -2554,8 +2556,10 @@ reached the Pod, 60.0 FPS there, no fault, no crash event, launcher closed with 
 packages. The first beta3 packages (the table and hashes above, never handed out) had it on by default.
 
 **Why:** the evidence does not carry a default.
-- Intro and Pod: one run per case. The frame on reaching the Pod was longer with the list (751 against 400 ms), and with
-  DLSS so were the waits (178 against 125 ms) and the skipped draws (164 against 87); only the compile count improved.
+- Intro and Pod, at the decision: one run per case. The frame on reaching the Pod was longer with the list (751 against
+  400 ms); only the compile count was clearly better. The repackaged build's smoke runs are a second DLSS pair: the same
+  for both (683 against 399 ms; 325 against 543 compiles). The waits (178 / 152 ms with, 125 / 126 without) lean the
+  same way; the skipped draws (164 / 6 with, 87 / 56 without) are run-to-run noise.
 - Levels (Introduction, Bunkum; the A5 / B8 table): upscaler off, on the very route that was recorded, and the no-list
   Bunkum row is 3 visits.
 
@@ -2563,3 +2567,17 @@ packages. The first beta3 packages (the table and hashes above, never handed out
 - a per-frame budget in `InstallListedProgram` (a fingerprinted file: the list must be recorded again after it);
 - recording with DLSS and FSR on;
 - several runs each way.
+
+**The packages now (commit 0c6cb73, same shader build and list file):**
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| dist/LBPPC-0.2.0-beta3-windows.zip | 117,419,171 | 90a696574f968acc3f0fc1f7b4b48cd71987ad066e330b9743737167e351cda0 |
+| out/LBPPC-0.2.0-beta3-linux-x86_64.AppImage | 37,968,376 | bcb79d8f21ca0b35bdb4145f459cbbca7d161ce74d9ae541fb7bdd6fccd297f9 |
+
+Nothing was compiled: the commit's files over out/pkg-src-beta3 and ~/lbppc-b3 (compared: no difference), then
+package.sh. The game binaries are byte-identical to the first packages'. Changed: run.py, beta.env (beta.env.example) and
+what PyInstaller makes anew each time (`_internal/base_library.zip`; on Windows LBPPC.exe too). Python tests 18 of 18.
+Smoke (out/pkgcheck-beta3b, new install, DLSS Quality 1080p, to the Pod, 60.0 FPS there, no fault): list off, no
+`Shaders: list prepared` line, `Pipeline cache: 0 of 0 pipelines preloaded`; `LBPPC_SHADER_LIST=1` in beta.env, `Test
+switches: LBPPC_SHADER_LIST=1 (beta.env: 1 line)`, `Shaders: list prepared in 0.9 s: 632 shaders translated`.
