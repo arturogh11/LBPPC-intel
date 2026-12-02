@@ -3865,7 +3865,7 @@ class ControlsPage:
         # merge M-R11: Controllers (lbppc.ini, the in-game menu's Controls and Players pages' names): background input,
         # the Create mouse, motion sensitivity. Each player's controller needs the connected ones: in the game.
         cy0 = y + mouse_h + 12
-        pads_h = 44 + 3 * 38 + 40  # two switches, Players on this PC, a two-line hint
+        pads_h = 44 + 2 * 38 + 48  # two switches, a two-line hint (how a second player joins)
         scene.image('panel:pads', theme.panel(w, pads_h, t('Controllers')), x, cy0)
         self.pads_status = launcher.text(x + 22, cy0 + pads_h - 42, '', HINT_FONT, MUTED, 'nw', width=w - 44)
         self.ini = IniSwitches(launcher, self.pads_status)
@@ -3875,15 +3875,8 @@ class ControlsPage:
         mouse_row = cy0 + 44 + [key for key, _title, _on in LO.CONTROLS].index('mouse_create') * 38
         self.mouse_online_hint = launcher.text(x + 215, mouse_row - 5, '', HINT_FONT, WARN, 'nw',
                                                width=right - x - 230)
-        # Players on this PC (#45): lbppc.ini local_players, LBPPC_LOCAL_PLAYERS at the game's start (run.py).
-        py = cy0 + 44 + 2 * 38
-        launcher.label('label:local_players', x + 20, py + 1, t('Players on this PC'))
-        players = self.ini.values.get(LO.LOCAL_PLAYERS_KEY, '1')
-        self.local_players = tk.StringVar(value=players if players in LO.LOCAL_PLAYERS else '1')
-        box = ttk.Combobox(launcher, textvariable=self.local_players, values=LO.LOCAL_PLAYERS, state='readonly',
-                           font=UI_FONT, style='Night.TCombobox')
-        box.bind('<<ComboboxSelected>>', lambda _e: (self.local_players_changed(), launcher.selection_clear()))
-        scene.widget(box, x + 200, py - 4, 64, 28)
+        # Local co-op (2026-12-01): no count to choose; a further controller joins in the game with Options / Start
+        # (src/runtime_pad.c). The old "Players on this PC" box (#45, lbppc.ini local_players) is gone.
         self.players_hint()
         launcher.label('label:gyro', right, cy0 + 83, t('Motion sensitivity'))
         try:
@@ -3924,24 +3917,10 @@ class ControlsPage:
         self.update_mouse_hint()
         self.items = [item for item in scene.find_all() if item not in before]
 
-    # Players on this PC (#45)
+    # Local co-op: how players join (no setting)
 
     def players_hint(self, colour=MUTED, prefix=''):
-        count = int(self.local_players.get())
-        text = t(LO.LOCAL_PLAYERS_HINTS[1 if count == 1 else 2])
-        self.scene.itemconfigure(self.pads_status, text=prefix + text, fill=colour)
-
-    def local_players_changed(self):
-        value = self.local_players.get()
-        try:
-            ini_set(LO.LOCAL_PLAYERS_KEY, value)
-        except OSError as error:
-            self.scene.itemconfigure(self.pads_status, text=t('lbppc.ini could not be saved: {error}', error=error),
-                                     fill=ERROR)
-            return
-        saved = t('Saved: 1 player on this PC.') if value == '1' else t('Saved: {count} players on this PC.',
-                                                                         count=value)
-        self.players_hint(GOOD, saved + ' ')
+        self.scene.itemconfigure(self.pads_status, text=prefix + t(LO.LOCAL_COOP_HINT), fill=colour)
 
     # Mouse
 

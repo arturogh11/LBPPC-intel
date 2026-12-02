@@ -65,6 +65,20 @@ class LauncherOptionsTest(unittest.TestCase):
             self.assertEqual(options[key], name)
             self.assertIn(f'"{name}"', OVERLAY)
 
+    def test_no_player_count_to_choose(self):
+        # Local co-op (2026-12-01): players join in the game with Options / Start; the launcher writes no
+        # local_players line and shows no "Players on this PC" box, only how to join.
+        launcher = (ROOT / 'launcher' / 'lbppc_launcher.py').read_text(encoding='utf-8')
+        self.assertNotIn('local_players', LO.launcher_keys())
+        self.assertNotIn("t('Players on this PC')", launcher)
+        self.assertNotIn('LOCAL_PLAYERS_KEY', launcher)
+        self.assertIn('LO.LOCAL_COOP_HINT', launcher)
+        self.assertIn('Options / Start', LO.LOCAL_COOP_HINT)
+        strings = (ROOT / 'launcher' / 'lang' / 'strings.json').read_text(encoding='utf-8')
+        self.assertIn(LO.LOCAL_COOP_HINT, strings)  # python launcher/i18n.py --extract
+        # The game's own Players page says the same.
+        self.assertIn('press Options / Start to join', OVERLAY)
+
     def test_defaults_are_the_games(self):
         header = (ROOT / 'gpu' / 'shim' / 'bbport_settings.h').read_text(encoding='utf-8')
         members = dict(re.findall(r'\{"(\w+)", &Values::(\w+)\}', SETTINGS))

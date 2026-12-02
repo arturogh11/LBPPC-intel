@@ -16,7 +16,7 @@ edit a file for them.
 
 **The launcher's pages:** **Game** (game folder; resolution, display mode, **Frame rate**, **Frame generation**, low
 latency, **Upscaler**, language, save file; Online with the Discord status),
-**Controls** (controllers in the background, Create mode mouse, motion sensitivity, **Players on this PC**, the keys
+**Controls** (controllers in the background, Create mode mouse, motion sensitivity, how local co-op joins, the keys
 and buttons), **Extras** (the stats, video recording and the F12 report, trophies and the **Trophy key**,
 the save list with pictures, mute in the background, the in-game menu look) and **Debug** (logs and fixes). The same
 names as in the in-game menu; a change in one shows in the other, also a change you make in the
@@ -76,7 +76,9 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   Between FSR 3.1, FSR 4 and DLSS the menu switches at once; the others after a restart.
 - **New logo** (new): the stitched globe, on LBPPC.exe, the launcher's title bar and taskbar button, the game window
   and the Linux AppImage.
-- **Players on this PC** (new, #45): the launcher's Controls page, 1 to 4. Each further controller is another player.
+- **Local co-op, no setup** (new; replaces beta 2's "Players on this PC" box, #45): up to 4 players. Press
+  Options / Start (or PS / Guide) on another controller in the game and it joins as the next player; unplug it (or
+  turn it off) and that player leaves after 5 seconds, unless the controller comes back first.
 - **New in-game menu look and seven pages**: LBPPC's own look (the launcher's night blue, lime stitching and
   cardboard tags) is the default, with seven pages in a tab bar along the top (L1 / R1 or Q / E, or click a tab):
   Frame rate, Display, Controls (with Players), Stats, Game, Capture and About. Free camera and teleport, per-player
@@ -264,12 +266,13 @@ LBPPC, Blueprint and Plain.
 
 ### Controllers and players
 - [ ] Players page: with two controllers, choose which is player 1 and 2. Does it stick after a restart?
-- [ ] **Players on this PC** (launcher, Controls page; #45): set 2, start with two controllers. Does a second Sackboy
-      join with the second controller? Does player 1 still have the keyboard and mouse? Unplug the second controller:
-      does player 2 leave cleanly? Set it back to 1: is everything as before? Online with 2 and both controllers
-      connected: does the game still sign in and connect (beta1 stopped at "signed out"; now players 2-4 play as
-      guests of player 1, named "you(2)")? Can you join a friend? Send a report either way (the log's header says
-      "Players on this PC: 2").
+- [ ] **Local co-op, no setup** (#45): start with two controllers. Does only player 1 play until you press
+      Options / Start on the second one, and does a second Sackboy then join? Does player 1 still have the keyboard
+      and mouse? Unplug the second controller mid-level and plug it back within 5 seconds: is it still player 2?
+      Unplug it for longer: does player 2 leave cleanly? Plug it in again and press Options / Start: does it join
+      again? With one controller and DS4Windows or Steam Input running: no ghost player 2? Online with two players:
+      does the game still sign in and connect (players 2-4 play as guests of player 1, named "you(2)")? Can you join
+      a friend? Send a report either way (the log says "player 2 joined" / "left").
 - [ ] Keyboard player, "controllers work while the game is in the background", motion sensitivity.
 - [ ] Controls page, Button mapping: change a button, play, change it back.
 
@@ -320,7 +323,8 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
       controller; the three looks
 - [ ] PC Settings in the pause menu opens the menu
 - [ ] Trophies list and notice; the Trophy key status (with no key, and with your own)
-- [ ] Two controllers: player choice sticks; Players on this PC = 2 adds a second Sackboy
+- [ ] Two controllers: player choice sticks; Options / Start on the second adds a second Sackboy, unplugging it
+      removes it
 - [ ] Create mode: paint with the advanced colour selector, change the background, open the Popit on the moon (#104,
       #40, #74): no crash? Do outlines look closed?
 - [ ] Create mode mouse offline and online; the free camera online (tell us if co-op goes out of step)

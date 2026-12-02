@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Players on this PC (#45): lbppc.ini local_players (the launcher's Controls page) -> LBPPC_LOCAL_PLAYERS for the game
-(src/runtime_pad.c: 1..4, each further controller is another player). 1 when the line is absent (the default).
+"""Local co-op at the game's start (run.py). Since 2026-12-01 there is no count to choose: the game lets up to 4
+players join, a further controller with Options / Start (src/runtime_pad.c), as on a PS4.
 
-A LBPPC_LOCAL_PLAYERS a tester set (beta.env, the shell) wins over the file, as the other test switches do.
+The launcher's old "Players on this PC" box (#45) wrote lbppc.ini `local_players`. That line is now ignored (only
+named in the log): read as a fixed count it would keep a player who once chose 2 on the old behaviour for ever, with
+no box left to change it, and as a cap it would quietly stop a third friend from joining.
+
+LBPPC_LOCAL_PLAYERS stays a tester's switch (beta.env, the shell): set, the game uses the old fixed count instead
+(1 = one player only, no joining; 2..4 = each further controller is another player as soon as it is connected).
 """
 
 from pathlib import Path
@@ -12,9 +17,9 @@ KEY = 'local_players'
 MAX_PLAYERS = 4  # runtime_pad.c MAX_PLAYERS
 
 
-def read_players(ini: Path) -> int:
-    """lbppc.ini local_players (the last line wins, as the game reads the file), 1..4; 1 when absent or not a number."""
-    found = '1'
+def read_players(ini: Path):
+    """lbppc.ini's old local_players line (the last one wins, as the game reads the file) as written, or None."""
+    found = None
     try:
         for line in ini.read_text(encoding='utf-8', errors='replace').splitlines():
             key, sep, value = line.partition('=')
@@ -22,22 +27,17 @@ def read_players(ini: Path) -> int:
                 found = value.strip()
     except OSError:
         pass
-    try:
-        return min(max(int(found), 1), MAX_PLAYERS)
-    except ValueError:
-        return 1
+    return found
 
 
 def session(env: dict, ini: Path, base: dict = None) -> str:
-    """Sets env's LBPPC_LOCAL_PLAYERS from lbppc.ini (none for one player) unless `base` (the environment before any
-    session, default env itself) already has it; the log line, '' for one player."""
+    """Keeps a tester's LBPPC_LOCAL_PLAYERS from `base` (the environment before any session, default env itself) and
+    otherwise removes it, so the game joins players with a press; the log line."""
     base = env if base is None else base
     if base.get(NAME):
         env[NAME] = base[NAME]
-        return f'Players on this PC: {base[NAME]} ({NAME})'
-    players = read_players(ini)
-    if players > 1:
-        env[NAME] = str(players)
-        return f'Players on this PC: {players}'
+        return f'Players on this PC: {base[NAME]}, fixed ({NAME})'
     env.pop(NAME, None)
-    return ''
+    old = read_players(ini)
+    note = f' (lbppc.ini {KEY}={old} ignored)' if old is not None else ''
+    return f'Local co-op: up to {MAX_PLAYERS} players, a further controller joins with Options / Start{note}'

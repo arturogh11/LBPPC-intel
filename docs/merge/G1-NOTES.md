@@ -2284,3 +2284,80 @@ Bunkum / Needlepoint ~400 skipped each. The pipeline cache (storage database, fl
 (saved every 20 s and at exit) keep them, so a second launch of the same build should preload them (not checked on his
 PC: ask for the second run's `Pipeline cache: N of M pipelines preloaded` line). Interpolation of layer moves (LAYERDELAY, PLAYERFIX `layer`) shows small errors in the same log; not the
 cause. No change.
+
+## Local co-op without a count: console-style joining (2026-12-01)
+
+Ethan: "Local co-op needs to be more intuitive, a launcher option to select how many controllers will be used is
+clunky, I want seamless." Replaces #45's launcher box (Triage fixes, item 1).
+
+**How the game finds users (unchanged, read first).** src/runtime_services.c: user 1 is logged in from the start
+(`sceUserServiceGetInitialUser`, `GetLoginUserIdList` from `logged_in_mask`); users 2-4 come and go through
+`runtime_user_login`, which queues LOGIN / LOGOUT for `sceUserServiceGetEvent` (the game polls it). On LOGIN LBP3 runs
+its own join (it opens the user's pad with `scePadOpen(user)`, handle = user id, sets its light bar, adds a Sackboy,
+"Place: ... / 2 players"); on LOGOUT it drops the player. Names: `sceUserServiceGetUserName` gives `LBPPC_USER_NAME_<n>`
+or "<name> (n)"; online the users 2-4 are guests of user 1 (core/user_manager.h `guest_of`, np_guest.h ids
+"<npid>(n)"). Until now src/runtime_pad.c logged users 2..N in as soon as a further controller was connected, N from
+`LBPPC_LOCAL_PLAYERS` (launcher box -> lbppc.ini `local_players` -> scripts/local_players_env.py), default 1.
+
+**Design (src/runtime_pad.c `local_players_join`, default when `LBPPC_LOCAL_PLAYERS` is unset):**
+- Up to 4 players, no count. Player 1 = keyboard + mouse + the first controller, and it follows the controller in use
+  as before (the DS4Windows/Steam mirror fix), but never takes one that is pressing Options/Start or PS/Guide.
+- A controller nobody has joins as the lowest free user when **Options/Start or PS/Guide** is pressed on it (the
+  PS4's "press PS to sign in"; Start as the usual PC "press Start to join", since Windows or Steam often takes the
+  Xbox Guide button). Connecting alone does not join: a mirrored or
+  virtual twin of player 1's pad, a pad left plugged in, or a wheel would otherwise become a ghost player 2 at every
+  start. The press is confirmed 100 ms later and refused when, in that time, an owned controller (player 1's too)
+  pressed Options/Start or PS/Guide as well, or another free one started its press (then only the first joins): a
+  mirror presses with its real pad. The join press is hidden from the new player until let go (no pause menu).
+- Unplugged / turned off / Bluetooth drop: the user stays logged in for `LBPPC_COOP_GRACE_MS` (5000) with its pad
+  reading "not connected" (what a PS4 game sees); the same controller coming back (same serial when SDL has one, else
+  the same GUID) takes the player again with no press; after the grace time LOGOUT (the game's leave). A PS4 keeps the
+  user signed in for ever; logging out is the console-free way to let a friend leave by unplugging.
+- When all 4 play, a further press is logged ("no free player"); when all are taken and one is in its grace time, a
+  new controller's press takes that player over.
+- The Players page choices (player2_pad..player4_pad, a fixed controller) and `keyboard_player` work as before.
+- `LBPPC_LOCAL_PLAYERS=N` (tester's switch, beta.env or shell): exactly the old fixed-count code (1 = one player, no
+  joining; 2-4 = each further controller is a player at once, logged out the moment it goes).
+- Launcher: the "Players on this PC" box is gone; the Controllers panel's hint says how to join. lbppc.ini's old
+  `local_players` line is **ignored** (named in the log header): as a fixed count it would keep everyone who once chose
+  2 on the old behaviour with no box left to change it, and as a cap it would silently stop a third friend joining.
+- Online names/ids: core/user_manager.h (both copies) now creates the guests 2-4 whenever joining is on (it only knew
+  users 2..N before), same names "<name> (n)" and ids; only user 1 signs in to shadNet. test_np_guest updated.
+- Test hook (off by default): `LBPPC_TEST_VPADS=<file>`: tokens `N` / `N:start+guide+cross...` attach SDL virtual
+  controllers ("LBPPC test controller N") holding those buttons; unlisted ones are unplugged.
+- **Found on the way, fixed:** SDL drops controller presses while none of the game's windows has the keyboard focus
+  (`SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS` defaults to 0, never set), so the "Controllers in the background" switch
+  (on by default) could not have worked for presses, and a join press did nothing (launch coop1: "window focused: no",
+  no join). runtime_pad.c now sets the hint to 1 before it opens controllers; background_blocked() (the switch)
+  decides alone, and a join press is not taken while it blocks.
+- New log lines for players' reports: "controller connected: <name> (n connected)", "join press on <name>",
+  "player N joined (<name>)", "... ignored: another controller pressed with it", "player N controller gone (logged
+  out in 5000 ms unless it comes back)", "player N controller back", "player N left (controller gone)".
+
+**Tests.**
+- tests/test_pad.c (WSL Ubuntu, SDL3 /opt/deps, gcc -Werror; built in ~/coop-padtest): all 16 PASS, including the old
+  fixed-count player 2 test and 4 new ones on SDL virtual controllers: no join on connect; Options/Start joins
+  (LOGIN user 2), the join press hidden from player 2, player 1 keeps its controller; player 1 pressing with the
+  free one (at once or 40 ms later) = no join; two free ones at once = one joins; PS/Guide joins; 4 players max
+  (a fifth press: "no free player"); unplug = still logged in for the grace time, same controller back without a
+  press, then LOGOUT; re-plug + press joins as player 2 again; `LBPPC_LOCAL_PLAYERS=1` = no joining. (pad-test
+  hangs on Windows MSYS2 in the older file-injection part before any co-op code: run it in WSL, as before.)
+- np-guest-test (out/gpu-coop): all passed (unset = guests 2-4 exist with "host (n)" names; 1 / 2 / 9 / x as before).
+- Python: test_local_players_env 4/4 (old ini line ignored, tester switch wins, restart drops an earlier value),
+  test_launcher_options 6/6 (new: no box, no local_players key, hint in strings.json and the menu text). Launcher
+  screenshot of the Controls page (scratch data folder): the box gone, the two-line hint fits.
+- **Launches through the launcher** (out/tools/coopdrive.py: `lbppc_launcher.py --play`, own data folder
+  out/coop-data with an old `local_players=2` line, saves from m-r1-save-src, exe out/gpu-coop built from a HEAD copy
+  + this change only (out/coop-src), launch.lock held per launch, text logs only, no frame dumps). No real controller
+  was connected; virtual 1 became player 1's. **coop2** (fixed build): header "Local co-op: up to 4 players ...
+  (lbppc.ini local_players=2 ignored)"; Pod at 31 s; Start on controller 2 -> "player 2 joined", "UserService event
+  LOGIN user 2", "pad opened for user 2", the game's own **"Place: In the Pod / 2 players"**; unplugged 2 s and back ->
+  "controller back", no logout; unplugged 15 s -> "LOGOUT user 2" after 5 s, "Place: In the Pod"; controller 3 plugged
+  in + PS/Guide -> LOGIN user 2, "2 players"; controllers 3 (player 2) and 4 pressing Start together -> "ignored";
+  controller 4 alone -> LOGIN user 3, **"In the Pod / 3 players"**. 60 FPS throughout, no fault. All with the window
+  unfocused ("window focused: no").
+- **Not shown (needs Ethan with real controllers):** two real pads (a DualSense/DS4 and an Xbox pad) in a level, not
+  the Pod: join mid-level with Options/Start; the game's own on-screen join/leave (pictures not viewed here);
+  unplug/replug and turn-off/turn-on (Bluetooth) mid-level within and after 5 s; a pad with DS4Windows or Steam Input
+  mirroring it (no ghost player 2); the Xbox Guide button (Windows Game Bar may take it; Start works anyway); player
+  2's light bar colour; online with a joined guest.

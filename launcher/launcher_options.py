@@ -70,15 +70,11 @@ def menu_looks(values):
 CONTROLS = [('pad_background', N_('Controllers in the background'), True),
             ('mouse_create', N_('Mouse in Create mode'), True)]
 GYRO_RANGE = (0.25, 4.0)  # the slider (log scale); the menu also allows 0 (motion off)
-# Players on this PC (#45): lbppc.ini local_players, 1..4 (scripts/local_players_env.py -> LBPPC_LOCAL_PLAYERS,
-# src/runtime_pad.c MAX_PLAYERS 4). Read at the game's start; the menu's Players page shows it and has no row for it.
-LOCAL_PLAYERS_KEY = 'local_players'
-LOCAL_PLAYERS = ['1', '2', '3', '4']
-LOCAL_PLAYERS_HINTS = {
-    1: N_('Each player\'s controller and the button details: in the game, Insert > Controls.'),
-    2: N_('Each further controller is another player (player 1 keeps the keyboard and mouse); Insert > Controls '
-          'picks who has which. Online they play as player 1\'s guests. Used at the next start.'),
-}
+# Local co-op (2026-12-01): no count to choose. Up to 4 players: a further controller joins in the game with
+# Options / Start (src/runtime_pad.c). The old "Players on this PC" box (#45) wrote lbppc.ini local_players; that line
+# is now ignored (scripts/local_players_env.py), LBPPC_LOCAL_PLAYERS stays a tester's switch for a fixed count.
+LOCAL_COOP_HINT = N_('Local co-op: up to 4 players. Press Options / Start on another controller in the game to join; '
+                     'player 1 keeps the keyboard and mouse. Insert > Controls picks who has which controller.')
 
 # Discord, on the Online panel: one choice for the two ways (the launcher's status, or the game's own with the place;
 # never both, they would fight over the profile). discord_in_game is the game's lbppc.ini key.
@@ -112,4 +108,4 @@ def launcher_keys():
     keys = {key for key, _name, _on in COUNTER_MAIN + COUNTER_MORE + RECORDING + REPORTS + GAME_EXTRAS + CONTROLS}
     keys |= {key for key, _name, _on, _hint in DEBUG}
     return keys | {'menu_style', 'menu_style_seen', 'gyro_sensitivity', 'discord_in_game', 'frame_gen',
-                   'frame_rate_limit', LOCAL_PLAYERS_KEY}
+                   'frame_rate_limit'}

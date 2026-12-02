@@ -52,11 +52,31 @@ static void Users() {
     SetEnv("LBPPC_USER_NAME_2", nullptr);
     SetEnv("LBPPC_LOCAL_PLAYERS", nullptr);
     {
-        UserManager one; // one player: as before, only user 1
+        // Console-style joining (2026-12-01, the default): users 2-4 can join at any time, so all three guests exist
+        // from the start, named and numbered as before (the game asks about a user only once it logged in).
+        UserManager joining;
+        CHECK(joining.GetUserByID(1) && joining.GetUserByID(1)->shadnet_enabled);
+        for (int id = 2; id <= 4; ++id) {
+            const User* guest = joining.GetUserByID(id);
+            CHECK(guest != nullptr);
+            if (guest) {
+                CHECK(guest->guest_of == 1);
+                CHECK(!guest->shadnet_enabled && guest->shadnet_npid.empty() && guest->shadnet_password.empty());
+                CHECK(guest->user_name == "host (" + std::to_string(id) + ")");
+                CHECK(guest->player_index == id);
+            }
+        }
+        CHECK(joining.GetUserByID(5) == nullptr);
+        const auto signing_in = joining.GetLoggedInUsers(); // still only user 1 signs in to shadNet itself
+        CHECK(signing_in[0] && signing_in[0]->user_id == 1 && !signing_in[1] && !signing_in[2] && !signing_in[3]);
+    }
+    SetEnv("LBPPC_LOCAL_PLAYERS", "1"); // the tester's switch back to one player
+    {
+        UserManager one;
         CHECK(one.GetUserByID(1) && one.GetUserByID(1)->shadnet_enabled);
         CHECK(one.GetUserByID(2) == nullptr);
     }
-    SetEnv("LBPPC_LOCAL_PLAYERS", "2"); // Ethan's lbppc.ini local_players=2
+    SetEnv("LBPPC_LOCAL_PLAYERS", "2"); // a fixed count of 2 (the old lbppc.ini local_players=2)
     {
         UserManager two;
         const User* guest = two.GetUserByID(2);

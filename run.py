@@ -437,8 +437,8 @@ def main(argv):
     import frame_rate_env
     frame_rate_base = dict(env)
     frame_rate_line = frame_rate_env.session(env, DATA / 'lbppc.ini')  # in the log's header (below)
-    # Players on this PC (#45; the launcher's Controls page, lbppc.ini local_players, 1 by default): each further
-    # controller is another player (LBPPC_LOCAL_PLAYERS, src/runtime_pad.c). Read again at a restart from the menu.
+    # Local co-op: no count to choose, a further controller joins in the game with Options / Start (src/runtime_pad.c);
+    # lbppc.ini's old local_players line is ignored, a tester's LBPPC_LOCAL_PLAYERS fixes the count. Again at a restart.
     import local_players_env
     players_line = local_players_env.session(env, DATA / 'lbppc.ini', base=frame_rate_base)
     if players_line:

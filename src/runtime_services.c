@@ -48,9 +48,9 @@ static int new_id(void) { pthread_mutex_lock(&lock); int id=next_id++; pthread_m
 static void note(const char *what) { printf("Runtime: %s\n",what); }
 
 /* ---- UserService ----
- * User 1 is logged in from the start. Local players 2-4 (LBPPC_LOCAL_PLAYERS, runtime_pad.c) log in when a controller
- * is given to them and out when it goes (runtime_user_login), which queues LOGIN / LOGOUT events like shadPS4's user
- * manager. (The local players are from LittleBigPlanet 3 PC, merge step I1.) */
+ * User 1 is logged in from the start. Local players 2-4 (runtime_pad.c) log in when a further controller joins with
+ * Options/Start or PS/Guide (or, with a fixed LBPPC_LOCAL_PLAYERS, when one is given to them) and out when it is gone
+ * (runtime_user_login), which queues LOGIN / LOGOUT events like shadPS4's user manager. (The local players are from LittleBigPlanet 3 PC, merge step I1.) */
 #define MAX_LOCAL_USERS 4
 static int logged_in_mask=1; /* bit n-1: user n */
 static int32_t user_events[16][2]={{0,USER_ID}}; /* {type 0 LOGIN / 1 LOGOUT, user} */

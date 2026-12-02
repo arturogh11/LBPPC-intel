@@ -1358,7 +1358,7 @@ void PlayersRows() {
             if (info.connected) {
                 ImGui::Text("%s%s%s", info.name, p == 0 ? " + keyboard" : "", info.motion ? " (motion)" : "");
             } else {
-                ImGui::TextDisabled("%s", p == 0 ? "keyboard (no controller)" : "press a button on a free controller");
+                ImGui::TextDisabled("%s", p == 0 ? "keyboard (no controller)" : "press Options / Start to join");
             }
             ImGui::TableNextColumn();
             if (info.light_set) {
@@ -1373,13 +1373,18 @@ void PlayersRows() {
         ImGui::EndTable();
     }
     ImGui::PushTextWrapPos(0.0f);
-    if (players == 1) {
-        // #45: the launcher's Controls page, "Players on this PC" (lbppc.ini local_players -> LBPPC_LOCAL_PLAYERS).
-        ImGui::TextDisabled("One player on this PC. Up to 4 can play: choose Players on this PC on the launcher's "
-                            "Controls page; each further controller is another player. Applies at the next start.");
+    // Local co-op (2026-12-01): console-style joining, no count to choose (src/runtime_pad.c); LBPPC_LOCAL_PLAYERS
+    // (a tester's switch) fixes the count instead.
+    const char* fixed = std::getenv("LBPPC_LOCAL_PLAYERS");
+    if (!fixed || !fixed[0]) {
+        ImGui::TextDisabled("Up to 4 players: press Options / Start (or PS / Guide) on another controller to join. "
+                            "Player 1 keeps the keyboard and the controller it last used. A player whose controller "
+                            "is unplugged or turned off leaves after 5 seconds, unless it comes back.");
+    } else if (players == 1) {
+        ImGui::TextDisabled("One player on this PC (LBPPC_LOCAL_PLAYERS=1): other controllers cannot join.");
     } else {
-        ImGui::TextDisabled("%d players on this PC this session: player 1 keeps the keyboard and the controller it "
-                            "last used; the others join with their own controller. Not tested online yet.", players);
+        ImGui::TextDisabled("%d players on this PC (LBPPC_LOCAL_PLAYERS): player 1 keeps the keyboard and the "
+                            "controller it last used; the others take a further controller as it connects.", players);
     }
     ImGui::PopTextWrapPos();
     PlayerChoiceRows(players); // lbp3 (merge M-R8)

@@ -103,9 +103,10 @@ or in the launcher (its Extras and Controls pages). You never need to edit a fil
   if you ask for one. Nothing is sent anywhere.
 - **Discord status from the game:** the game itself tells Discord where you are.
 - **Save list with pictures:** the game's save chooser shows your saves with pictures.
-- **Two to four players on one PC** (#45, new and still being tested): on the launcher's **Controls** page, set
-  **Players on this PC** to 2, 3 or 4 before you start. Each further controller is another player; player 1 keeps the
-  keyboard and mouse, and the in-game **Players** page chooses which controller is whose. Online, the extra players
+- **Two to four players on one PC** (#45, new and still being tested), no setup: press **Options / Start** (or
+  PS / Guide) on another controller in the game and it joins as the next player, as on a PS4; unplug it or turn it
+  off and that player leaves after 5 seconds, unless it comes back. Player 1 keeps the keyboard and mouse, and the
+  in-game **Players** page chooses which controller is whose. Online, the extra players
   play as guests of player 1's account (as on PS4); their own scores and trophies are not kept online.
 - **Trophies** are on: you earn them in the game and see them on the Trophies page. Your own PS4 trophy key
   (launcher: Extras > Menus and trophies > **Trophy key**) adds their names, descriptions and grades; the launcher

@@ -533,6 +533,165 @@ static void test_reload_on_f8(void) {
     puts("PASS: F8 reloads input.ini live (AC-018)");
 }
 
+/* ---- Console-style local co-op (2026-12-01): LBPPC_LOCAL_PLAYERS unset ---- */
+static SDL_JoystickID vpad_attach(const char *name, SDL_Joystick **out) {
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type=SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes=SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;
+    desc.button_mask=(1u<<SDL_GAMEPAD_BUTTON_COUNT)-1;
+    desc.axis_mask=(1u<<SDL_GAMEPAD_AXIS_COUNT)-1;
+    desc.name=name;
+    desc.vendor_id=0x1d50;
+    desc.product_id=0x6189;
+    const SDL_JoystickID id=SDL_AttachVirtualJoystick(&desc);
+    assert(id!=0);
+    *out=SDL_OpenJoystick(id);
+    assert(*out);
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
+    return id;
+}
+static void vpad_detach(SDL_JoystickID id, SDL_Joystick *j) {
+    SDL_CloseJoystick(j);
+    assert(SDL_DetachVirtualJoystick(id));
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
+}
+static void vpad_button(SDL_Joystick *j, SDL_GamepadButton b, int down) {
+    assert(SDL_SetJoystickVirtualButton(j,b,down));
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
+}
+/* Reads every handle once (as the game does each frame), `us` apart. */
+static void reads_for(int us) {
+    PadData d;
+    for (int t=0;t<=us;t+=20000) {
+        pad_read_state(1,&d);
+        for (int h=2;h<=4;++h) if (local[h-1].opened) pad_read_state(h,&d);
+        usleep(20000);
+    }
+}
+/* `p1_joystick` is player 1's controller (the test controller above). */
+static void test_console_joining(SDL_Joystick *p1_joystick) {
+    PadData data;
+    unsetenv("LBPPC_LOCAL_PLAYERS");
+    setenv("LBPPC_COOP_GRACE_MS","300",1);
+    local_player_count=0;
+    memset(local,0,sizeof(local));
+    memset(logged_in,0,sizeof(logged_in));
+    assert(coop_dynamic() && local_players()==4);
+    /* The game opens users 2-4 when they log in; all three handles exist. */
+    assert(pad_open(2,0,0,NULL)==2 && pad_open(3,0,0,NULL)==3 && pad_open(4,0,0,NULL)==4);
+    SDL_Gamepad *p1=current_gamepad();
+    assert(p1 && SDL_GetGamepadJoystick(p1)==p1_joystick);
+
+    /* A second controller connected: nobody joins until it presses Options/Start. */
+    SDL_Joystick *jb; SDL_JoystickID b=vpad_attach("coop test B",&jb);
+    reads_for(200000);
+    assert(!logged_in[2] && pad_read_state(2,&data)==0 && !data.connected);
+    /* Options/Start on it: not player 1's (it does not follow a joining controller); joins after the confirm time. */
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,1);
+    pad_read_state(1,&data);
+    assert(current_gamepad()==p1 && !(data.buttons & BTN_OPTIONS) && !logged_in[2]);
+    reads_for(140000);
+    assert(logged_in[2] && local[1].joined && local[1].pad);
+    /* The join press itself is not player 2's first press (no pause menu): hidden until let go. */
+    assert(pad_read_state(2,&data)==0 && data.connected && !(data.buttons & BTN_OPTIONS));
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,0);
+    reads_for(0);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_SOUTH,1);
+    assert(pad_read_state(2,&data)==0 && (data.buttons & BTN_CROSS));
+    assert(pad_read_state(1,&data)==0 && !(data.buttons & BTN_CROSS) && current_gamepad()==p1);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_SOUTH,0);
+    puts("PASS: co-op: a further controller joins with Options/Start (user 2 LOGIN), its press hidden, player 1 kept");
+
+    /* A mirrored controller (DS4Windows, Steam Input): player 1's controller presses Options with it -> no join. */
+    SDL_Joystick *jc; SDL_JoystickID c=vpad_attach("coop test C",&jc);
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_START,1);
+    vpad_button(jc,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(200000);
+    assert(!logged_in[3] && !local[2].joined);
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_START,0);
+    vpad_button(jc,SDL_GAMEPAD_BUTTON_START,0);
+    reads_for(40000);
+    /* The same press a moment later than player 1's (the mirror updates a few ms after the real one). */
+    vpad_button(jc,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(20000);
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(160000);
+    assert(!logged_in[3]);
+    vpad_button(p1_joystick,SDL_GAMEPAD_BUTTON_START,0);
+    vpad_button(jc,SDL_GAMEPAD_BUTTON_START,0);
+    reads_for(40000);
+    /* Two free controllers pressing together (a mirrored pair nobody has yet): only one joins. */
+    SDL_Joystick *jd; SDL_JoystickID dd=vpad_attach("coop test D",&jd);
+    vpad_button(jc,SDL_GAMEPAD_BUTTON_START,1);
+    vpad_button(jd,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(200000);
+    assert(logged_in[3] && !logged_in[4]);
+    vpad_button(jc,SDL_GAMEPAD_BUTTON_START,0);
+    vpad_button(jd,SDL_GAMEPAD_BUTTON_START,0);
+    reads_for(40000);
+    /* PS/Guide joins too (the one of C and D that did not join, now on its own). */
+    SDL_Joystick *other=local_player_owns(SDL_GetGamepadFromID(c)) ? jd : jc;
+    vpad_button(other,SDL_GAMEPAD_BUTTON_GUIDE,1);
+    reads_for(160000);
+    assert(logged_in[4]);
+    vpad_button(other,SDL_GAMEPAD_BUTTON_GUIDE,0);
+    puts("PASS: co-op: mirrored presses do not make a player; PS/Guide joins; up to 4 players");
+
+    /* Unplugged: still logged in for the grace time (pad not connected), the same controller back takes it again
+     * without a press; gone for longer: LOGOUT. */
+    vpad_detach(b,jb);
+    reads_for(100000);
+    assert(logged_in[2] && pad_read_state(2,&data)==0 && !data.connected);
+    b=vpad_attach("coop test B",&jb);
+    reads_for(40000);
+    assert(logged_in[2] && local[1].pad && pad_read_state(2,&data)==0 && data.connected && !local[1].gone_since);
+    vpad_detach(b,jb);
+    reads_for(400000);
+    assert(!logged_in[2] && !local[1].joined && pad_read_state(2,&data)==0 && !data.connected);
+    assert(logged_in[3] && logged_in[4]); /* the others stay */
+    /* Plugged in again mid-game: joins as the lowest free player (2) with a press. */
+    b=vpad_attach("coop test B",&jb);
+    reads_for(100000);
+    assert(!logged_in[2]);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(160000);
+    assert(logged_in[2] && local[1].pad);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,0);
+    /* All four play: a fifth controller's press finds no free player. */
+    SDL_Joystick *je; SDL_JoystickID e=vpad_attach("coop test E",&je);
+    vpad_button(je,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(160000);
+    assert(!local_player_owns(SDL_GetGamepadFromID(e)) && current_gamepad()==p1);
+    vpad_button(je,SDL_GAMEPAD_BUTTON_START,0);
+    vpad_detach(e,je);
+    puts("PASS: co-op: unplug keeps the player for the grace time, same controller back, then LOGOUT; re-plug joins");
+
+    vpad_detach(b,jb);
+    vpad_detach(c,jc);
+    vpad_detach(dd,jd);
+    reads_for(400000); /* the grace time counts from the read that finds them gone */
+    assert(!logged_in[2] && !logged_in[3] && !logged_in[4]);
+    for (int h=2;h<=4;++h) assert(pad_close(h)==0);
+
+    /* LBPPC_LOCAL_PLAYERS=1 (the tester's switch): one player, a press joins nobody, users 2-4 have no pad. */
+    setenv("LBPPC_LOCAL_PLAYERS","1",1);
+    local_player_count=0;
+    assert(!coop_dynamic() && local_players()==1 && pad_open(2,0,0,NULL)==ERR_INVALID_ARG);
+    b=vpad_attach("coop test B",&jb);
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,1);
+    reads_for(160000);
+    assert(!logged_in[2] && !local[1].pad); /* (player 1 may follow it, as before) */
+    vpad_button(jb,SDL_GAMEPAD_BUTTON_START,0);
+    vpad_detach(b,jb);
+    reads_for(20000);
+    puts("PASS: co-op: LBPPC_LOCAL_PLAYERS=1 keeps one player");
+}
+
 int main(void) {
     test_binding_evaluation();
     test_combos();
@@ -644,6 +803,7 @@ int main(void) {
     SDL_UpdateGamepads();
     assert(pad_read_state(2,&data)==0 && !data.connected && !logged_in[2]);
     assert(pad_close(2)==0 && pad_read_state(2,&data)==ERR_INVALID_HANDLE);
+    test_console_joining(joystick);
     SDL_CloseJoystick(joystick);
     if (gamepad) SDL_CloseGamepad(gamepad);
     gamepad=NULL;

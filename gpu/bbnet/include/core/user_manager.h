@@ -50,7 +50,7 @@ public:
         user.shadnet_enabled = !user.shadnet_npid.empty();
         user.np_country = text("BB_NP_COUNTRY", "us");
         user.np_language = text("BB_NP_LANGUAGE", "en");
-        // The local players (runtime_pad.c: LBPPC_LOCAL_PLAYERS=2..4): guests of user 1, named as runtime_services.c's
+        // The local players 2-4 (runtime_pad.c; they exist here before they join): guests of user 1, named as runtime_services.c's
         // user_name() names them (LBPPC_USER_NAME_<n>, else "<name> (n)").
         guest_count = LocalPlayers() - 1;
         for (int i = 0; i < guest_count; ++i) {
@@ -68,10 +68,11 @@ public:
         }
     }
 
-    /// LBPPC_LOCAL_PLAYERS as runtime_pad.c reads it: 1 to 4, 1 when unset or not a number.
+    /// The local players as runtime_pad.c reads LBPPC_LOCAL_PLAYERS: unset (console-style joining, users 2-4 log in
+    /// when a further controller joins) 4; set, the fixed count 1 to 4 (1 when not a number).
     static int LocalPlayers() {
         const char* v = std::getenv("LBPPC_LOCAL_PLAYERS");
-        const int n = v ? std::atoi(v) : 1;
+        const int n = v && v[0] ? std::atoi(v) : MaxUsers;
         return n < 1 ? 1 : n > MaxUsers ? MaxUsers : n;
     }
 

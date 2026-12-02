@@ -133,6 +133,8 @@ static void use_gamepad(SDL_Gamepad *g) {
 static int local_player_owns(SDL_Gamepad *g);
 static void local_player_forget(SDL_Gamepad *g);
 static void local_players_update(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1);
+static int coop_dynamic(void);
+static int join_down(SDL_Gamepad *g);
 
 /* ---- The in-game menu's Players page (merge M-R8; LittleBigPlanet 3 PC's F66 settings, gpu/lbp3gpu.h) ----
  * Each player's controller: "auto" (LBPPC's assignment above and below, the default), "none", or "GUID|name|k": the
@@ -186,9 +188,74 @@ static void scale_gyro(float gyro[3]) {
     if (sensitivity!=1.0f) for (int i=0;i<3;++i) gyro[i]*=sensitivity;
 }
 
+/* LBPPC_TEST_VPADS=<file> (tests only, off by default): SDL virtual controllers for trying local co-op without
+ * real ones. The file holds whitespace-separated tokens N or N:button[+button...] (N 1..4; buttons start guide cross
+ * circle square triangle): virtual controller N ("LBPPC test controller N") is connected while listed, holding the
+ * buttons given; one not listed is unplugged. Re-read when it changes (at most every 50 ms). Under `lock`. */
+static void test_vpads(void) {
+    static const char *path; static int checked; static uint64_t last_check; static struct stat seen;
+    static SDL_JoystickID ids[4]; static SDL_Joystick *joy[4];
+    if (!checked) { path=getenv("LBPPC_TEST_VPADS"); checked=1; }
+    if (!path || !*path) return;
+    const uint64_t now=now_us();
+    if (now-last_check<50000) return;
+    last_check=now;
+    struct stat st;
+    if (stat(path,&st)!=0 || (st.st_mtime==seen.st_mtime && st.st_size==seen.st_size)) return;
+    seen=st;
+    FILE *f=fopen(path,"r");
+    if (!f) return;
+    static const struct { const char *name; SDL_GamepadButton b; } names[]={
+        {"start",SDL_GAMEPAD_BUTTON_START}, {"guide",SDL_GAMEPAD_BUTTON_GUIDE}, {"cross",SDL_GAMEPAD_BUTTON_SOUTH},
+        {"circle",SDL_GAMEPAD_BUTTON_EAST}, {"square",SDL_GAMEPAD_BUTTON_WEST}, {"triangle",SDL_GAMEPAD_BUTTON_NORTH},
+    };
+    int listed[4]={0}; uint32_t held[4]={0};
+    char token[96];
+    while (fscanf(f,"%95s",token)==1) {
+        const int n=atoi(token);
+        if (n<1 || n>4) continue;
+        listed[n-1]=1;
+        for (const char *b=strchr(token,':');b && *b;b=strchr(b+1,'+'))
+            for (size_t i=0;i<sizeof(names)/sizeof(*names);++i)
+                if (!strncmp(b+1,names[i].name,strlen(names[i].name))) held[n-1]|=1u<<i;
+    }
+    fclose(f);
+    for (int n=0;n<4;++n) {
+        if (listed[n] && !ids[n]) {
+            char name[48]; snprintf(name,sizeof(name),"LBPPC test controller %d",n+1);
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type=SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.naxes=SDL_GAMEPAD_AXIS_COUNT; desc.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;
+            desc.button_mask=(1u<<SDL_GAMEPAD_BUTTON_COUNT)-1; desc.axis_mask=(1u<<SDL_GAMEPAD_AXIS_COUNT)-1;
+            desc.name=name; desc.vendor_id=0x1d50; desc.product_id=0x6189;
+            ids[n]=SDL_AttachVirtualJoystick(&desc);
+            joy[n]=ids[n] ? SDL_OpenJoystick(ids[n]) : NULL;
+        } else if (!listed[n] && ids[n]) {
+            if (joy[n]) SDL_CloseJoystick(joy[n]);
+            SDL_DetachVirtualJoystick(ids[n]);
+            ids[n]=0; joy[n]=NULL;
+        }
+        if (joy[n])
+            for (size_t i=0;i<sizeof(names)/sizeof(*names);++i)
+                SDL_SetJoystickVirtualButton(joy[n],names[i].b,(held[n]>>i)&1);
+    }
+    SDL_UpdateJoysticks();
+    SDL_UpdateGamepads();
+    printf("Runtime: test controllers (LBPPC_TEST_VPADS):");
+    for (int n=0;n<4;++n) if (ids[n]) printf(" %d%s",n+1,held[n] ? "+" : "");
+    printf(" (window focused: %s)\n",SDL_WasInit(SDL_INIT_VIDEO) && SDL_GetKeyboardFocus() ? "yes" : "no");
+    fflush(stdout);
+}
+
 static SDL_Gamepad *current_gamepad(void) {
+    /* SDL drops controller presses while none of the game's windows has the keyboard focus (its default): then the
+     * "Controllers in the background" switch (lbp3gpu_pad_background, on by default) could not work, and a second
+     * player's controller could not join while player 1 is in another window. background_blocked() decides instead. */
+    if (!sdl_ready) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
     if (!sdl_ready) sdl_ready = SDL_WasInit(SDL_INIT_GAMEPAD) ? 1 : SDL_InitSubSystem(SDL_INIT_GAMEPAD) ? 1 : -1;
     if (sdl_ready<0) return NULL;
+    test_vpads();
     /* Drop the pads that went away. */
     for (int i=0;i<pad_count;) {
         if (SDL_GamepadConnected(pads[i])) { ++i; continue; }
@@ -205,7 +272,13 @@ static SDL_Gamepad *current_gamepad(void) {
         for (int j=0;j<pad_count;++j) if (SDL_GetGamepadID(pads[j])==ids[i]) open=1;
         if (!open) {
             SDL_Gamepad *g=SDL_OpenGamepad(ids[i]);
-            if (g) pads[pad_count++]=g;
+            if (g) {
+                pads[pad_count++]=g;
+                if (coop_dynamic()) { /* who joins with what, for players' logs */
+                    printf("Runtime: controller connected: %s (%d connected)\n",SDL_GetGamepadName(g),pad_count);
+                    fflush(stdout);
+                }
+            }
         }
     }
     SDL_free(ids);
@@ -221,9 +294,11 @@ static SDL_Gamepad *current_gamepad(void) {
         }
     } else {
         if (gamepad && pad_reserved(gamepad,0)) gamepad=NULL; /* another player chose it */
+        /* Console-style joining: a free controller pressing Options/Start or PS/Guide is joining, not player 1's. */
         if (!gamepad || !pad_in_use(gamepad))
             for (int i=0;i<pad_count;++i)
-                if (pads[i]!=gamepad && !local_player_owns(pads[i]) && !pad_reserved(pads[i],0) && pad_in_use(pads[i])) {
+                if (pads[i]!=gamepad && !local_player_owns(pads[i]) && !pad_reserved(pads[i],0) && pad_in_use(pads[i]) &&
+                    !(gamepad && coop_dynamic() && join_down(pads[i]))) {
                     use_gamepad(pads[i]);
                     break;
                 }
@@ -498,11 +573,18 @@ static StickState p1_sticks;
 /* Touch ids as the DualShock 4 gives them (touch_ids), per player. next_id starts at 1. */
 typedef struct { uint8_t next_id, ids[2]; int down[2]; uint64_t since; } TouchIdState;
 
-/* ---- Local players 2-4 (from LittleBigPlanet 3 PC's runtime_pad.c, merge step I1) ----
- * LBPPC_LOCAL_PLAYERS=2..4 (default 1: one player, as before): each further connected controller is another PS4 user
- * (2, 3, 4), logged in while it is connected (runtime_user_login), with its own pad handle (= the user id). Player 1
- * keeps the keyboard, the mouse and the controller it last used; the others read their controller through the same
- * input.ini controller bindings, without keyboard or mouse. Called under `lock`. */
+/* ---- Local players 2-4 (from LittleBigPlanet 3 PC's runtime_pad.c, merge step I1; console-style joining 2026-12-01)
+ * Each further player is another PS4 user (2, 3, 4) with its own pad handle (= the user id), logged in and out through
+ * runtime_user_login (sceUserService LOGIN / LOGOUT events: the game's own join and leave). Player 1 keeps the
+ * keyboard, the mouse and the controller it last used; the others read their controller through the same input.ini
+ * controller bindings, without keyboard or mouse. Called under `lock`.
+ *
+ * Default (LBPPC_LOCAL_PLAYERS unset), as a PS4: no count to choose. A controller player 1 does not have joins as the
+ * next free user when Options/Start or PS/Guide is pressed on it (local_players_join below). Its user stays logged in
+ * for LBPPC_COOP_GRACE_MS (5000) after its controller goes, so a dropped Bluetooth link or a replugged cable comes back
+ * as the same player (the same controller takes it again without a press); then LOGOUT.
+ * LBPPC_LOCAL_PLAYERS=N (a tester's switch, 1..4): the old fixed count instead: players 2..N each take a further
+ * controller as soon as it is connected and log out the moment it goes; 1 = one player only, no joining. */
 enum { MAX_PLAYERS=4 };
 typedef struct {
     SDL_Gamepad *pad;
@@ -511,17 +593,29 @@ typedef struct {
     StickState sticks;
     TouchIdState touch;
     MotionState motion; int motion_sensors; uint64_t motion_last_us;
+    /* Console-style joining: joined by a press (logged in while joined), its controller gone since (0: not gone),
+     * and that controller's GUID and serial, to know it when it comes back. */
+    int joined; uint64_t gone_since; SDL_GUID guid; char serial[64];
 } LocalPlayer;
 static LocalPlayer local[MAX_PLAYERS]; /* [1..3]: users 2-4 ([0] unused: player 1 is the code above) */
+static int local_player_count, local_players_fixed; /* read once; tests reset local_player_count to 0 */
 static int local_players(void) {
-    static int count;
-    if (!count) {
+    if (!local_player_count) {
         const char *v=getenv("LBPPC_LOCAL_PLAYERS");
-        count=v && *v ? atoi(v) : 1;
-        count=count<1 ? 1 : count>MAX_PLAYERS ? MAX_PLAYERS : count;
-        if (count>1) printf("Runtime: %d local players (LBPPC_LOCAL_PLAYERS)\n",count);
+        local_players_fixed=v && *v;
+        int count=local_players_fixed ? atoi(v) : MAX_PLAYERS;
+        local_player_count=count<1 ? 1 : count>MAX_PLAYERS ? MAX_PLAYERS : count;
+        if (local_players_fixed)
+            printf("Runtime: %d local players, fixed (LBPPC_LOCAL_PLAYERS)\n",local_player_count);
+        else
+            printf("Runtime: local co-op: a further controller joins with Options/Start or PS/Guide (up to %d players)\n",
+                   local_player_count);
     }
-    return count;
+    return local_player_count;
+}
+static int coop_dynamic(void) { local_players(); return !local_players_fixed; }
+static int join_down(SDL_Gamepad *g) {
+    return g && (SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_START) || SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_GUIDE));
 }
 static int local_player_owns(SDL_Gamepad *g) {
     for (int p=1;p<MAX_PLAYERS;++p) if (g && local[p].pad==g) return 1;
@@ -544,10 +638,157 @@ static void local_player_take(LocalPlayer *lp, int p, SDL_Gamepad *g) {
     lp->motion_sensors=sensors_wanted(lp->pad);
     motion_reset(&lp->motion);
     if (lp->light_set) SDL_SetGamepadLED(lp->pad,lp->light[0],lp->light[1],lp->light[2]);
+    lp->guid=SDL_GetJoystickGUID(SDL_GetGamepadJoystick(g));
+    const char *serial=SDL_GetGamepadSerial(g);
+    snprintf(lp->serial,sizeof(lp->serial),"%s",serial ? serial : "");
     printf("Runtime: player %d controller: %s\n",p+1,SDL_GetGamepadName(lp->pad));
     fflush(stdout);
 }
+
+/* ---- Console-style joining (LBPPC_LOCAL_PLAYERS unset) ----
+ * A press of Options/Start or PS/Guide on a controller nobody has is confirmed JOIN_CONFIRM_US later, unless in that
+ * time a controller somebody has (player 1's included) pressed Options/Start or PS/Guide too, or another free one
+ * started its press within that time (then only the first joins): a controller mirrored onto a virtual one (DS4Windows,
+ * Steam Input, ViGEm) presses both at once and must not become a second player. */
+enum { JOIN_CONFIRM_US=100000 };
+typedef struct { SDL_JoystickID id; uint64_t since; int rejected, was_down; } JoinPress;
+static JoinPress join_press[MAX_PADS];
+static uint64_t coop_grace_us(void) {
+    static long ms=-1;
+    if (ms<0) {
+        const char *v=getenv("LBPPC_COOP_GRACE_MS");
+        ms=v && *v ? atol(v) : 5000;
+        if (ms<0) ms=0;
+    }
+    return (uint64_t)ms*1000u;
+}
+/* `g` is the controller that player `lp` had (the same serial when both have one, else the same GUID). */
+static int local_player_same_pad(const LocalPlayer *lp, SDL_Gamepad *g) {
+    const char *serial=SDL_GetGamepadSerial(g);
+    if (lp->serial[0] && serial && *serial) return strcmp(lp->serial,serial)==0;
+    const SDL_GUID guid=SDL_GetJoystickGUID(SDL_GetGamepadJoystick(g));
+    return memcmp(&guid,&lp->guid,sizeof(guid))==0;
+}
+/* A controller nobody has: not player 1's, not a local player's, not chosen on the Players page. */
+static int pad_free(SDL_Gamepad *g, SDL_Gamepad *p1) { return g && g!=p1 && !local_player_owns(g) && !pad_reserved(g,-1); }
+/* The free controllers whose join press is confirmed now, the earliest first; returns how many. */
+static int join_presses(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1, uint64_t now, SDL_Gamepad **ready) {
+    int owned_down=join_down(p1);
+    for (int p=1;p<MAX_PLAYERS;++p) owned_down|=join_down(local[p].pad);
+    /* Forget the presses of controllers that went or were taken. */
+    for (int k=0;k<MAX_PADS;++k) {
+        if (!join_press[k].id) continue;
+        int still=0;
+        for (int i=0;i<count;++i) if (SDL_GetGamepadID(all[i])==join_press[k].id && pad_free(all[i],p1)) still=1;
+        if (!still) memset(&join_press[k],0,sizeof(join_press[k]));
+    }
+    for (int i=0;i<count;++i) {
+        if (!pad_free(all[i],p1)) continue;
+        const SDL_JoystickID id=SDL_GetGamepadID(all[i]);
+        JoinPress *e=NULL;
+        for (int k=0;k<MAX_PADS && !e;++k) if (join_press[k].id==id) e=&join_press[k];
+        for (int k=0;k<MAX_PADS && !e;++k) if (!join_press[k].id) { e=&join_press[k]; e->id=id; }
+        if (!e) continue;
+        const int down=join_down(all[i]);
+        /* Background input off and the game not focused: controllers give the game nothing, joining included. */
+        if (down && !e->was_down && !e->since && !background_blocked()) {
+            e->since=now ? now : 1; e->rejected=owned_down;
+            printf("Runtime: join press on %s\n",SDL_GetGamepadName(all[i]));
+            fflush(stdout);
+        }
+        e->was_down=down;
+        if (e->since && owned_down) e->rejected=1;
+    }
+    int n=0;
+    uint64_t first=0;
+    for (;;) { /* the earliest confirmed press next */
+        JoinPress *best=NULL;
+        for (int k=0;k<MAX_PADS;++k)
+            if (join_press[k].since && now-join_press[k].since>=JOIN_CONFIRM_US &&
+                (!best || join_press[k].since<best->since)) best=&join_press[k];
+        if (!best) break;
+        SDL_Gamepad *g=NULL;
+        for (int i=0;i<count;++i) if (SDL_GetGamepadID(all[i])==best->id) g=all[i];
+        if (n && best->since-first<JOIN_CONFIRM_US) best->rejected=1; /* pressed with an earlier one: its mirror */
+        if (best->rejected) {
+            printf("Runtime: join press on %s ignored: another controller pressed with it (a mirrored or virtual "
+                   "controller?)\n",g ? SDL_GetGamepadName(g) : "a controller");
+            fflush(stdout);
+        } else if (g) {
+            if (!n) first=best->since;
+            ready[n++]=g;
+        }
+        best->since=0; /* held on: no second join until it is let go and pressed again */
+    }
+    return n;
+}
+/* The default: players join with a press and leave when their controller is gone for the grace time. */
+static void local_players_join(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1) {
+    const int players=local_players();
+    const uint64_t now=now_us();
+    for (int p=1;p<players;++p) {
+        LocalPlayer *lp=&local[p];
+        if (pad_choice_fixed(p)) { /* merge M-R8: the Players page chose this player's controller (or none) */
+            SDL_Gamepad *chosen=pad_chosen(p);
+            if (chosen==p1) chosen=NULL;
+            if (chosen!=lp->pad) {
+                lp->pad=NULL;
+                if (chosen) local_player_take(lp,p,chosen);
+            }
+            lp->joined=lp->pad!=NULL;
+            lp->gone_since=0;
+            continue;
+        }
+        if (lp->pad && pad_reserved(lp->pad,p)) lp->pad=NULL;
+        if (!lp->joined || lp->pad) { lp->gone_since=0; continue; }
+        if (!lp->gone_since) {
+            lp->gone_since=now ? now : 1;
+            printf("Runtime: player %d controller gone (logged out in %llu ms unless it comes back)\n",p+1,
+                   (unsigned long long)(coop_grace_us()/1000u));
+            fflush(stdout);
+        }
+        for (int i=0;i<count && !lp->pad;++i)
+            if (pad_free(all[i],p1) && local_player_same_pad(lp,all[i])) {
+                local_player_take(lp,p,all[i]);
+                printf("Runtime: player %d controller back\n",p+1);
+            }
+        if (!lp->pad && now-lp->gone_since>=coop_grace_us()) { lp->joined=0; lp->gone_since=0; }
+    }
+    SDL_Gamepad *ready[MAX_PADS];
+    const int n=join_presses(all,count,p1,now,ready);
+    for (int r=0;r<n;++r) {
+        /* The lowest free player; when all are taken, the one whose controller has been gone longest. */
+        LocalPlayer *slot=NULL; int sp=0;
+        for (int p=1;p<players && !slot;++p)
+            if (!pad_choice_fixed(p) && !local[p].joined && !local[p].pad) { slot=&local[p]; sp=p; }
+        for (int p=1;p<players;++p)
+            if (!pad_choice_fixed(p) && local[p].joined && !local[p].pad &&
+                (!slot || (slot->gone_since && local[p].gone_since<slot->gone_since))) { slot=&local[p]; sp=p; }
+        if (!slot) {
+            printf("Runtime: join press on %s: no free player (%d play)\n",SDL_GetGamepadName(ready[r]),players);
+            fflush(stdout);
+            continue;
+        }
+        local_player_take(slot,sp,ready[r]);
+        slot->joined=1;
+        slot->gone_since=0;
+        slot->hold_after_capture=1; /* the join press itself is not the new player's first press */
+        printf("Runtime: player %d joined (%s)\n",sp+1,SDL_GetGamepadName(ready[r]));
+        fflush(stdout);
+    }
+    for (int p=1;p<players;++p) {
+        LocalPlayer *lp=&local[p];
+        /* merge M-R8: a player with the keyboard (keyboard_player) is logged in without a controller too. */
+        const int present=lp->joined || keyboard_player()==p+1;
+        if (present!=lp->logged_in) {
+            lp->logged_in=present;
+            runtime_user_login(p+1,lp->logged_in);
+            if (!present) { printf("Runtime: player %d left (controller gone)\n",p+1); fflush(stdout); }
+        }
+    }
+}
 static void local_players_update(SDL_Gamepad *const *all, int count, SDL_Gamepad *p1) {
+    if (coop_dynamic()) { local_players_join(all,count,p1); return; }
     const int players=local_players();
     for (int p=1;p<players;++p) {
         LocalPlayer *lp=&local[p];
@@ -1383,7 +1624,7 @@ static ABI int32_t pad_light_bar(int32_t handle, const uint8_t *rgb) {
     return 0;
 }
 /* The in-game menu's Players page (merge M-R7; lbp3gpu_set_runtime): player `player` (0..3) now. Returns the
- * session's local player count (LBPPC_LOCAL_PLAYERS). */
+ * session's local player count: 4 with console-style joining, LBPPC_LOCAL_PLAYERS when set. */
 int runtime_pad_player(int player, Lbp3PadPlayer *out) {
     const int players=local_players();
     if (!out) return players;

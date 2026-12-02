@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""scripts/local_players_env.py: Players on this PC (#45), lbppc.ini local_players -> LBPPC_LOCAL_PLAYERS."""
+"""scripts/local_players_env.py: local co-op without a count to choose (2026-12-01). lbppc.ini's old local_players line
+(the launcher's former "Players on this PC" box, #45) is ignored; a tester's LBPPC_LOCAL_PLAYERS fixes the count."""
 import sys
 import tempfile
 import unittest
@@ -17,36 +18,40 @@ class LocalPlayersEnvTest(unittest.TestCase):
         path.write_text(text, encoding='utf-8')
         return path
 
-    def test_default_is_one_player(self):
+    def test_default_joins_with_a_press(self):
         env = {}
-        self.assertEqual(lp.session(env, self.ini('frame_rate_limit=60\n')), '')
+        line = lp.session(env, self.ini('frame_rate_limit=60\n'))
+        self.assertIn('up to 4 players', line)
+        self.assertIn('Options / Start', line)
+        self.assertNotIn('ignored', line)
         self.assertNotIn(lp.NAME, env)
-        self.assertEqual(lp.session(env, Path('missing.ini')), '')
+        self.assertIn('up to 4', lp.session(env, Path('missing.ini')))
         self.assertNotIn(lp.NAME, env)
 
-    def test_two_players(self):
-        env = {}
-        self.assertEqual(lp.session(env, self.ini('local_players=2\n')), 'Players on this PC: 2')
-        self.assertEqual(env[lp.NAME], '2')
+    def test_old_ini_line_is_ignored(self):
+        # A player who chose 2 on the old launcher box is not stuck on the fixed count.
+        for text in ('local_players=2\n', 'local_players=1\n', 'local_players=4\nlocal_players=3\n', 'local_players=x\n'):
+            env = {}
+            line = lp.session(env, self.ini(text))
+            self.assertNotIn(lp.NAME, env, text)
+            self.assertIn('ignored', line, text)
+        self.assertEqual(lp.read_players(self.ini('local_players=3\nlocal_players=2\n')), '2')
+        self.assertIsNone(lp.read_players(self.ini('frame_rate_limit=60\n')))
 
-    def test_range_and_last_line(self):
-        self.assertEqual(lp.read_players(self.ini('local_players=9\n')), 4)
-        self.assertEqual(lp.read_players(self.ini('local_players=0\n')), 1)
-        self.assertEqual(lp.read_players(self.ini('local_players=x\n')), 1)
-        self.assertEqual(lp.read_players(self.ini('local_players=3\nlocal_players=2\n')), 2)
-
-    def test_back_to_one_at_a_restart(self):
-        env = {}
+    def test_restart_drops_an_earlier_value(self):
+        # A restart from the menu: the session's env may hold a value an older launcher's run.py set; the base has none.
+        env = {lp.NAME: '3'}
         lp.session(env, self.ini('local_players=3\n'), base={})
-        self.assertEqual(env[lp.NAME], '3')
-        lp.session(env, self.ini('local_players=1\n'), base={})
         self.assertNotIn(lp.NAME, env)
 
     def test_tester_switch_wins(self):
-        base = {lp.NAME: '4'}
-        env = dict(base)
-        self.assertIn('4', lp.session(env, self.ini('local_players=2\n'), base=base))
-        self.assertEqual(env[lp.NAME], '4')
+        for value in ('1', '2', '4'):
+            base = {lp.NAME: value}
+            env = dict(base)
+            line = lp.session(env, self.ini('local_players=2\n'), base=base)
+            self.assertIn('fixed', line)
+            self.assertIn(value, line)
+            self.assertEqual(env[lp.NAME], value)
 
 
 if __name__ == '__main__':
