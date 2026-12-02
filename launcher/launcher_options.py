@@ -79,8 +79,8 @@ LOCAL_COOP_HINT = {
     True: N_('Up to 4 players: press Options / Start or PS / Guide on another controller in the game to join.'),
     False: N_('One player: nobody can join, and any controller plays as player 1.'),
 }
-CONTROLLERS_HINT = N_('Player 1 keeps the keyboard and mouse. In the game, Insert > Controls picks who has which '
-                      'controller.')
+CONTROLLERS_HINT = N_('Player 1 keeps the keyboard, the mouse and the first controller used. In the game, Insert > '
+                      'Controls picks who has which controller.')
 
 # Discord, on the Online panel: one choice for the two ways (the launcher's status, or the game's own with the place;
 # never both, they would fight over the profile). discord_in_game is the game's lbppc.ini key.

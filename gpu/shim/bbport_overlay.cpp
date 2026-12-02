@@ -1320,8 +1320,8 @@ void PlayerChoiceRows(int players) {
     if (ImGui::Combo("Keyboard and mouse", &kb, keyboard, std::min(players, 4) + 1)) {
         Store(s.keyboard_player, kb, true);
     }
-    Hint("Automatic is LBPPC's way: player 1 takes the controller used last, the others the next free one. A chosen "
-         "controller stays that player's. The keyboard and mouse belong to one player (player 1 by default).");
+    Hint("Automatic is LBPPC's way: player 1 keeps the first controller used, the others join with theirs. With Local "
+         "co-op off, player 1 takes the one used last. A chosen controller stays that player's. The keyboard and mouse belong to one player (player 1 by default).");
     RowCheckbox(MenuRows::PadBackground, s.pad_background); // M-R13: "Controllers in the background"
 }
 
@@ -1388,8 +1388,9 @@ void PlayersRows() {
         ImGui::TextDisabled("Local co-op is off: one player. Any controller plays as player 1; nobody else can join.");
     } else if (!fixed || !fixed[0]) {
         ImGui::TextDisabled("Up to 4 players: press Options / Start (or PS / Guide) on another controller to join. "
-                            "Player 1 keeps the keyboard and the controller it last used. A player whose controller "
-                            "is unplugged or turned off leaves after 5 seconds, unless it comes back.");
+                            "Player 1 keeps the keyboard and the first controller used; to change it, unplug it or "
+                            "choose one below. A player whose controller is unplugged or turned off leaves after 5 "
+                            "seconds, unless it comes back.");
     } else if (players == 1) {
         ImGui::TextDisabled("One player on this PC (LBPPC_LOCAL_PLAYERS=1): other controllers cannot join.");
     } else {
@@ -1591,6 +1592,7 @@ void UpdateTrophyListTextures() {
 
 // The trophy unlock notice (their TrophyNoticeBox, ShowTrophy): queued by any thread, shown in the corner.
 struct TrophyNotice {
+    std::string title; // lbppc (ShowNotice): the heading of a notice that is no trophy; empty for a trophy
     std::string name;
     int grade = 0;
     Lbp3Png::Image picture;
@@ -1674,7 +1676,11 @@ void TrophyNoticeBox() {
     const int grade = trophy_shown.grade >= 0 && trophy_shown.grade <= 4 ? trophy_shown.grade : 0;
     ImGui::BeginGroup();
     ImGui::Dummy(ImVec2(0.0f, size * 0.12f));
-    ImGui::TextColored(colors[grade], "%s unlocked", grades[grade]);
+    if (trophy_shown.title.empty()) {
+        ImGui::TextColored(colors[grade], "%s unlocked", grades[grade]);
+    } else {
+        ImGui::TextColored(colors[0], "%s", trophy_shown.title.c_str());
+    }
     ImGui::SetWindowFontScale(1.15f);
     ImGui::TextUnformatted(trophy_shown.name.empty() ? "(add the trophy key to see its name)" : trophy_shown.name.c_str());
     ImGui::SetWindowFontScale(1.0f);
@@ -3720,6 +3726,15 @@ void ShowTrophy(const std::string& icon, const std::string& name, int grade) {
     if (!icon.empty()) {
         Lbp3Png::LoadRgba(icon.c_str(), notice.picture); // a small PNG, on the unlocking thread
     }
+    std::scoped_lock lock{trophy_queue_mutex};
+    trophy_queue.push_back(std::move(notice));
+    trophy_pending = true;
+}
+
+void ShowNotice(const std::string& title, const std::string& text) {
+    TrophyNotice notice;
+    notice.title = title;
+    notice.name = text;
     std::scoped_lock lock{trophy_queue_mutex};
     trophy_queue.push_back(std::move(notice));
     trophy_pending = true;

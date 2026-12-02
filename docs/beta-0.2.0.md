@@ -33,6 +33,10 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
 - **Local co-op without a count**: the "Players on this PC" box is gone. Press **Options / Start** (or PS / Guide) on
   another controller in the game and it joins. Its old setting is ignored. `LBPPC_LOCAL_PLAYERS=2` in `beta.env`:
   a fixed number, as in beta 2.
+- **A second controller no longer takes over player 1.** Once player 1 used a controller, it stays player 1's while it
+  is connected; another one waits for Options / Start (or PS / Guide), whatever else is pressed on it, and a short
+  notice in the corner says so. To swap controllers yourself: unplug the first (or turn it off), choose the other one
+  in Insert > Controls, or turn Local co-op off.
 - **Local co-op on / off** (on by default): the launcher's Controls page, or Insert > Controls in the game (at once).
   Off: one player, nobody can join, and any controller plays as player 1. Players who had joined leave.
 - **Controllers in the background** should now work for button presses too. Not tried with a real controller yet:
@@ -311,6 +315,11 @@ LBPPC, Blueprint and Plain.
       again? With one controller and DS4Windows or Steam Input running: no ghost player 2? Online with two players:
       does the game still sign in and connect (players 2-4 play as guests of player 1, named "you(2)")? Can you join
       a friend? Send a report either way (the log says "player 2 joined" / "left").
+- [ ] **The second controller, in any order**: play with the first, then press Cross, Square and the stick on the second
+      one. Does player 1 stay player 1? Does a notice in the corner say how to join? Then Start on it: does player 2
+      join, and does the game go on (no pause)? Player 1's Bluetooth controller off and on again within 5 seconds, and
+      after it slept: is it still player 1's? With DS4Windows or Steam Input: no notice, no ghost player, player 1
+      never loses control?
 - [ ] **Local co-op off and on** (Insert > Controls): with player 2 in a level, turn it off, once with player 1's and
       once with player 2's controller. Does player 2 leave cleanly and the game go on? Turn it on: can player 2 join
       again? Close the game: does the launcher's Controls page show the same choice?

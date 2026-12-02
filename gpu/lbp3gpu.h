@@ -34,6 +34,8 @@ int lbp3gpu_choice_poll(void);
 /* A trophy unlock notice in the corner for a few seconds (queued after any shown one).
  * icon: PNG path or NULL; name: UTF-8, may be empty; grade: 1 platinum .. 4 bronze, 0 unknown. */
 void lbp3gpu_trophy_notice(const char *icon, const char *name, int grade);
+/* lbppc: the same corner notice with two lines of its own (runtime_pad.c: how to join local co-op). Any thread. */
+void lbp3gpu_notice(const char *title, const char *text);
 /* Controllers tab settings (lbp3.ini pad_background, gyro, gyro_sensitivity; F66). */
 int lbp3gpu_pad_background(void);
 /* lbppc: "Local co-op" (lbppc.ini local_coop, on by default; live): 0 = one player, nobody joins (runtime_pad.c). */

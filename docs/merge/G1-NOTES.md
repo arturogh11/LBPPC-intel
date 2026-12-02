@@ -2631,3 +2631,40 @@ Controllers, "Local co-op", with what it does now beside it. In-game menu: Contr
   off-screen. Linux's layout (no title bar) only as drawn on Windows. Python tests 18 of 18 files.
 - **Not checked:** a real Linux desktop; the banner over a real game's artwork (a plain colour picture stood in for
   it); restoring from the taskbar by hand. Not packaged: Ethan sees out/launcher-logo first.
+
+## Player 1 keeps its controller; the join notice (2026-12-02, Ethan's two real controllers)
+
+**Cause** (his log, pkgcheck-beta3b, DualSense + DualSense Edge): current_gamepad() let player 1 follow any free
+controller in use while its own was idle, except one holding Start / PS. The Edge pressed Cross first (5249-5250), became
+player 1's, and its Start then only paused (5938 -> "Paused" 5958). It joined at 7192 because Start was its first press
+after a connect. (The pause at 5780 has no Start in the log; not explained.) 667d85c's pad-test never tried another
+button first.
+
+**Rule, with local co-op on** (src/runtime_pad.c "Player 1's controller"; off or `LBPPC_LOCAL_PLAYERS`: as before):
+- The controller player 1 really used is player 1's while it is connected. Used = a button, or a stick or trigger past
+  half, after it was seen at rest once (a pedal held since the connection is no use).
+- One only assigned (silent virtual pad, wheel, a keyboard player's) gives way to the one used, Start included: no ghost
+  player 2. So a friend who presses a second controller before player 1 ever used one is player 1; for a player 1 on
+  the keyboard only, choose "None" for player 1 on the Players page, then the first controller joins as player 2.
+- Player 1's drops: a free one is lent at once; player 1's own back within 5 s is player 1's again, also when the lent
+  one was pressed. Back later: again with any press, if the lent one was not used; if it was used, it stays and the old
+  one waits to join (a single player who swapped).
+- Mirrors (DS4Windows, Steam Input) are learned: 5 presses in a row that both have within 100 ms and none that only one
+  has. A mirror never joins, gets no notice, and player 1 has it when its own goes silent. A single press of one's own
+  settles the other way for that connection. Not covered: player 1's controller goes silent, still connected, before
+  its mirror was learned; then Players page, or unplug.
+- Notice ("Press Options / Start on this controller to join as player N", the trophy notice's box, lbp3gpu_notice): once
+  per connection, at most one a minute and five a session; not for the join press, a mirror, a full game, co-op off,
+  the menu open.
+
+**The join press does not pause the game for player 1**: his log has no player 1 Options read and no "Paused" between the
+join press (7192) and "2 players" (7592); pad-test reads both players at each frame of the press.
+
+**Tests.** pad-test (WSL): the regression test (Cross, stick, then Start on the second one) fails on 2dd9579
+("current_gamepad()==p1") and passes now; 6 new ones for the rules above; all pass. The tests found two faults in the new
+code before it was committed: a quick Start tap gave the notice too, and a lent controller's press made player 1's own
+forgotten (seen in the code after a failed run; that run may also have failed from the test's own timing, 280 of 300 ms,
+which later failed a run of the fixed code; shortened, then 8 of 8 runs pass). Virtual controllers only. out/tools/coopdrive.py needs a press on virtual controller 1 first now.
+
+**Not done:** no game launch (a launcher was open), so the notice was never seen on screen. Real controllers: the tester
+guide's "The second controller, in any order".

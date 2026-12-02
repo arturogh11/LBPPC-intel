@@ -108,8 +108,8 @@ or in the launcher (its Extras and Controls pages). You never need to edit a fil
 - **Save list with pictures:** the game's save chooser shows your saves with pictures.
 - **Two to four players on one PC** (#45, new and still being tested), no setup: press **Options / Start** (or
   PS / Guide) on another controller in the game and it joins as the next player, as on a PS4; unplug it or turn it
-  off and that player leaves after 5 seconds, unless it comes back. Player 1 keeps the keyboard and mouse, and the
-  in-game **Players** page chooses which controller is whose. Online, the extra players
+  off and that player leaves after 5 seconds, unless it comes back. Player 1 keeps the keyboard, the mouse and
+  the first controller used, as long as it is connected (a notice tells the second player how to join), and the in-game **Players** page chooses which controller is whose. Online, the extra players
   play as guests of player 1's account (as on PS4); their own scores and trophies are not kept online. **Local co-op**
   (launcher: Controls; in the game: Insert > Controls) turns joining off; any controller then plays as player 1.
 - **Trophies** are on: you earn them in the game and see them on the Trophies page. Your own PS4 trophy key

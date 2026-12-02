@@ -64,6 +64,10 @@ void lbp3gpu_trophy_notice(const char* icon, const char* name, int grade) {
     BbOverlay::ShowTrophy(icon ? icon : "", name ? name : "", grade); // merge M-R7: their corner notice
 }
 
+void lbp3gpu_notice(const char* title, const char* text) {
+    BbOverlay::ShowNotice(title ? title : "", text ? text : "");
+}
+
 // merge M-R8: the Players page's settings (bbport_settings.h; defaults = LBPPC's behaviour before the merge).
 int lbp3gpu_pad_background(void) {
     return BbSettings::Get().pad_background ? 1 : 0;

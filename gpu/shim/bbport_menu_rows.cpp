@@ -203,8 +203,8 @@ const Row Rows[RowCount] = {
      "plays as player 1.",
      LocalCoopStatus},
     {PlayerController, PageControls, "Player controllers",
-     "Which controller each local player uses. Automatic: player 1 takes the controller used last, the others the "
-     "next free one.",
+     "Which controller each local player uses. Automatic: player 1 keeps the first one used, the others join with "
+     "theirs.",
      Live},
     {KeyboardPlayer, PageControls, "Keyboard and mouse",
      "The player the keyboard and mouse belong to (player 1 by default).", Live},
