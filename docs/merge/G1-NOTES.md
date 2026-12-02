@@ -2546,3 +2546,20 @@ reached the Pod, 60.0 FPS there, no fault, no crash event, launcher closed with 
   145: 47 of 192), so not new; not looked into. Settings kept (upscaler, quality, resolution, mouse_create=0);
   `local_players=2 ignored` logged.
 - Not tested: real controllers, the AppImage on a real Linux desktop, AMD / Intel, online.
+
+### The shader list off by default, beta3 repackaged (Ethan, 2026-12-02)
+
+`run.py` (`use_shader_list`) sets `BB_SHADER_LIST` only with `LBPPC_SHADER_LIST=1` (a commented `beta.env` line); a
+`BB_SHADER_LIST` someone set still wins. Nothing else turns it on (launcher and AppRun checked). The list stays in both
+packages. The first beta3 packages (the table and hashes above, never handed out) had it on by default.
+
+**Why:** the evidence does not carry a default.
+- Intro and Pod: one run per case. The frame on reaching the Pod was longer with the list (751 against 400 ms), and with
+  DLSS so were the waits (178 against 125 ms) and the skipped draws (164 against 87); only the compile count improved.
+- Levels (Introduction, Bunkum; the A5 / B8 table): upscaler off, on the very route that was recorded, and the no-list
+  Bunkum row is 3 visits.
+
+**Still to do before it can be on by default:**
+- a per-frame budget in `InstallListedProgram` (a fingerprinted file: the list must be recorded again after it);
+- recording with DLSS and FSR on;
+- several runs each way.

@@ -19,8 +19,8 @@ turn them on.
 
 - **Set the game up again once.** In the launcher, press **Set up...** next to the game folder and go through it
   with your game (and 1.28 update) folder. The voice fixes below change files during setup.
-- **The first start is slower.** The shader cache is rebuilt once ("Preparing shaders" in the launcher), so the first
-  minutes may stutter. After that it is back to normal.
+- **The first start is slower.** The shader cache is rebuilt once, so the first minutes may stutter. After that it is
+  back to normal.
 - Your settings and saves are kept in your `user` folder. Back it up before you update, to be safe.
 
 ## What's new
@@ -139,9 +139,6 @@ list, choose **Import from LittleBigPlanet 3 PC...**.
 
 ### Picture
 
-- **Less shader stutter the first time you play:** LBPPC now comes with a shader list. At the first start your PC
-  prepares the listed shaders from your own game files, then builds them in the background. It covers the intro, the
-  Pod, the menus, the Introduction and The Legend of Bunkum; other places still build theirs as you meet them.
 - **Red and green picture** (#68, #82, #46): the shader cache could mix up two effects, and the picture then showed
   red and green edges until the cache was deleted. The cache now checks every effect when it loads it and never saves
   such a mix-up.
@@ -222,9 +219,9 @@ list, choose **Import from LittleBigPlanet 3 PC...**.
   runs; at Quality), if you never chose one; otherwise Off. Your own choice, FSR 1 and its Quality included, stays.
 - **The mouse in Create mode is on for everyone:** on by default, and turned on once for existing players (the
   game before 0.2.0 saved it off whether you chose that or not). Turn it off on the Controls page and it stays off.
-  Dive In stays
-  off, the game starts with one local player, and Discord status from the game, recording and the F12 report are all
-  off. The Resolution of a new install is 1920 x 1080, as before.
+- **Local players:** player 1 plays from the start; others on the same PC join by pressing Options / Start (or
+  PS / Guide) on their own controller. There is no number of players to set.
+- Dive In stays off, and Discord status from the game, recording and the F12 report are all off. The Resolution of a new install is 1920 x 1080, as before.
 - The in-game menu is bigger, has seven pages and a new look (see above). If you used the old default look you are
   moved to the new one once; Plain is the old one.
 - **A new logo:** a stitched globe, on LBPPC.exe, the launcher, the game window and the Linux AppImage.

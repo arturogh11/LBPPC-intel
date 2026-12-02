@@ -25,13 +25,6 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
 (Show log).
 
 **What's new in 0.2.0 beta 3** (since beta 2):
-- **Less shader stutter the first time**: the package now has a shader list (`lbp3-shaders.bin`). Your PC prepares the
-  listed shaders from your own game files at the first start (the launcher says "Preparing shaders" for a moment)
-  and builds them in the background while you play. It covers the intro, the Pod, the menus, the Introduction and The
-  Legend of Bunkum. Stutter there is less, not gone (one long frame when you first reach the Pod is known: about
-  0.7 s on our PC, 0.4 s without the list); other levels
-  still build their shaders as you meet them. The list has no game code. It was only run on an NVIDIA GPU under
-  Windows: AMD, Intel and Linux reports are very welcome.
 - **The shader cache is rebuilt once** with this update, so the first start can stutter more than your last beta 2 one.
 - **Frame rate "no limit"** (and other rates above 60) no longer stays locked at 60 after a hitch.
 - **Sessions stuck at 30 fps**: now and then a start could not set up the 60 fps mode and the whole session ran at
@@ -41,6 +34,11 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   another controller in the game and it joins. Its old setting is ignored. `LBPPC_LOCAL_PLAYERS=2` in `beta.env`:
   a fixed number, as in beta 2.
 - **Controllers in the background** now works for button presses too (it could not before).
+- **Optional test: the shader list, off by default.** The package has a list of shaders (`lbp3-shaders.bin`, no game
+  code) that your PC can prepare from your own game files at the first start. In our test (RTX 4090, Windows, DLSS
+  Quality at 1080p, a new install up to the Pod, one run each way) there were fewer shaders to build (328 instead of
+  543), but the hitch on first reaching the Pod was longer (0.75 s instead of 0.4 s). So it stays off. To try it:
+  `LBPPC_SHADER_LIST=1` in `beta.env` (section 2).
 
 **New defaults in 0.2.0 beta 2:**
 - **Frame generation Off.** The game's own extra frames already give 60, and frame generation made Sackboy look a
@@ -141,8 +139,7 @@ Do **not** unzip it over your normal LBPPC folder.
 4. Start `LBPPC.exe` from the new folder. The title bar should say **0.2.0-beta3**.
 5. Choose your game folder (and the 1.28 update folder, if yours is separate) and let it set up, the same way you
    did the first time. Sign in again on the Online page if you play online.
-6. The first start builds the shader cache once (the launcher says "Preparing shaders" for a moment, and the first
-   minutes may stutter). That is normal, also when you bring your `user` folder from beta 2.
+6. The first start builds the shader cache once (the first minutes may stutter). That is normal, also when you bring your `user` folder from beta 2.
 
 **Linux (AppImage):** run `LBPPC-0.2.0-beta3-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
 the same place as before, so back up `~/.local/share/LBPPC/user` before you start it.
@@ -154,9 +151,13 @@ front of one line, save, start the game from the launcher. Put the `#` back to g
 time. The log's first lines say `Test switches: ...`. On Linux, a `beta.env` you already have in
 `~/.local/share/LBPPC` is kept as it is: add the line yourself.
 
-New in beta 3 (only to compare, or if something got worse):
+New in beta 3 (only if something got worse):
 - `LBPPC_LOCAL_PLAYERS=2`: a fixed number of local players, as beta 2's "Players on this PC" box (1: no joining).
-- `BB_SHADER_LIST=off`: no shader list. Use **Clear shader cache** (launcher, Debug page) first, then start with it.
+
+To try in beta 3 (off by default):
+- `LBPPC_SHADER_LIST=1`: the shader list. To compare, use **Clear shader cache** (launcher, Debug page) before each
+  start, with and without the line. It covers the intro, the Pod, the menus, the Introduction and The Legend of
+  Bunkum. Tell us which one stutters less, and where.
 
 New in beta 2 (each brings back beta 1's behaviour for one fix; use them only to compare, or if something got
 worse):
@@ -193,7 +194,7 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
       few seconds, or does it sit at 60? The log's `F94: ... F120:` lines show it.
 - [ ] First start (new folder, or your beta 2 `user` folder): how much does it stutter in the intro, the Pod, the
       Introduction and Bunkum, compared with beta 2's first start? Is the second start smoother? Any missing or wrong
-      objects? Make a report after the first session (the log's `Shaders:` lines are in it).
+      objects? Make a report after the first session. Up for more: the same with `LBPPC_SHADER_LIST=1` (section 2).
 - [ ] Does every start run at the frame rate you chose? A session stuck at 30: make a report before you restart.
 - [ ] Anything worse than beta 2.
 

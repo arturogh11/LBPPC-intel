@@ -1,7 +1,7 @@
 """tools/shader_list.py on synthetic cache folders (no game data): metas a cache wrote with the code check's trailer
 (video_core/cache_integrity.h) go in the list without it, and agree with the same metas written without one; the
 SRT walker (x86 code made from a shader's code) at the end of each meta is left out of the list; the list carries
-the caches' shader build, and caches of two builds are not mixed.
+the caches' shader build, and caches of two builds are not mixed. run.py uses the list only with LBPPC_SHADER_LIST=1.
 usage: python tests/test_shader_list.py   (from anywhere)"""
 import struct
 import sys
@@ -99,7 +99,32 @@ def main():
             check(False, 'caches of two shader builds are refused')
         except SystemExit as status:
             check('different shader builds' in str(status.code), 'caches of two shader builds are refused')
+    switch()
     print('test_shader_list: all checks passed')
+
+
+def switch():
+    """run.py's use_shader_list: off by default, on with LBPPC_SHADER_LIST=1, a tester's BB_SHADER_LIST wins."""
+    sys.path.insert(0, str(ROOT))
+    import run as R
+    with tempfile.TemporaryDirectory() as folder:
+        here, out = Path(folder) / 'here', Path(folder) / 'out'
+        (here / 'bin').mkdir(parents=True)
+        out.mkdir()
+        packaged, built = here / 'bin' / 'lbp3-shaders.bin', out / 'lbp3-shaders.bin'
+
+        def used(**env):
+            R.use_shader_list(env, here, out)
+            return env.get('BB_SHADER_LIST')
+
+        check(used(LBPPC_SHADER_LIST='1') is None, 'switch on, no list file: nothing set')
+        built.write_bytes(b'x')
+        check(used(LBPPC_SHADER_LIST='1') == str(built), 'switch on: out/ is used without a packaged list')
+        packaged.write_bytes(b'x')
+        check(used() is None and used(LBPPC_SHADER_LIST='0') is None, 'the list is off by default')
+        check(used(LBPPC_SHADER_LIST='1') == str(packaged), 'LBPPC_SHADER_LIST=1 uses the packaged list')
+        check(used(BB_SHADER_LIST='mine') == 'mine' and used(BB_SHADER_LIST='mine', LBPPC_SHADER_LIST='1') == 'mine',
+              'a BB_SHADER_LIST someone set wins')
 
 
 if __name__ == '__main__':

@@ -38,7 +38,8 @@ RESTART_EXIT_CODE = 75  # the in-game menu's Apply and restart (probe.c runtime_
 TEST_SWITCHES = ('LBPPC_GPU_CLOCK_MHZ', 'LBPPC_MOTION_SENSORS', 'LBPPC_PIPELINE_WAIT_MS', 'LBPPC_SCREEN_CONSTANTS',
                  'LBPPC_VOICE_HASH_FIX', 'LBPPC_VOICE_FALLBACK', 'LBPPC_SORT_KEYS_FIX', 'LBPPC_FLUID_A',
                  'LBPPC_PRESENT_PACE', 'LBPPC_FLIP_NOW', 'LBPPC_SIGNIN_FAIL_OFFLINE', 'LBPPC_60FPS_ONLINE',
-                 'LBPPC_MOUSE_FREECAM_OFFLINE_ONLY', 'LBPPC_MOUSE_ONLINE', 'LBPPC_TELEPORT_ONLINE', 'LBPPC_GAME_SETTINGS')
+                 'LBPPC_MOUSE_FREECAM_OFFLINE_ONLY', 'LBPPC_MOUSE_ONLINE', 'LBPPC_TELEPORT_ONLINE', 'LBPPC_GAME_SETTINGS',
+                 'LBPPC_SHADER_LIST')
 
 
 def secret_switch(name):
@@ -84,6 +85,18 @@ def load_test_switches():
     if ignored:
         text += '\nTest switches: beta.env lines not used (names must start LBPPC_ or BB_): ' + ' | '.join(ignored[:5])
     return text
+
+
+def use_shader_list(env, here=HERE, out=OUT):
+    """The shader list (tools/shader_list.py): pipelines recorded in play, built from the player's own game files at
+    the first start (and after an update clears the cache). Off unless LBPPC_SHADER_LIST=1 (Ethan, 0.2.0-beta3: fewer
+    builds, but a longer hitch on first reaching the Pod). A BB_SHADER_LIST someone set wins."""
+    if env.get('LBPPC_SHADER_LIST') != '1':
+        return
+    for path in (here / 'bin' / 'lbp3-shaders.bin', out / 'lbp3-shaders.bin'):
+        if path.is_file():
+            env.setdefault('BB_SHADER_LIST', str(path))
+            return
 
 
 def script(name, *args):
@@ -455,13 +468,7 @@ def main(argv):
     # Beta: frame rate, pacing and where each frame's time went, every 5 s in the log (a few KB a minute), so a
     # player's slow level can be told apart (the game's own work, the GPU, shader compiles, stalls).
     env.setdefault('BB_FRAME_STATS', '1')
-    # The shader list (tools/shader_list.py): pipelines recorded in play, built from the player's own game files at the
-    # first start (and after an update clears the cache), so the game doesn't freeze the first time it uses them.
-    shader_list = HERE / 'bin' / 'lbp3-shaders.bin'
-    if not shader_list.is_file():
-        shader_list = OUT / 'lbp3-shaders.bin'
-    if shader_list.is_file():
-        env.setdefault('BB_SHADER_LIST', str(shader_list))
+    use_shader_list(env)
     # LBPPC_PROFILE=1 (Debug page: "Slow-frame profiler", off by default): where the game's main thread was during
     # each slow frame, and CPU per thread ("Profile:" and "Threads:" lines). Measured to cost nothing visible.
     # Guest writes into GPU-written memory skip the copy back (buffer_cache.cpp): faster in busy levels, nothing
