@@ -28,7 +28,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-VERSION = '0.2.0-beta3'
+VERSION = '0.2.0'
 DISCORD = 'https://discord.gg/YqfBQCU4vc'  # the permanent invite: help, bug reports, finding co-op partners
 # Discord Rich Presence (scripts/discord_presence.py): LBPPC's application on the Discord Developer Portal, whose name
 # Discord shows ("Playing LBPPC") and whose art asset "lbppc" is the picture. Empty: no presence.
@@ -104,8 +104,8 @@ LATENCY = [(N_('On (NVIDIA Reflex / AMD Anti-Lag 2)'), 'on'), (N_('On + Boost (N
 # itself (the menu's names). 60 by default since 0.2.0, online too (LBPPC_60FPS_ONLINE=0: online at 30;
 # scripts/frame_rate_env.py). merge M-R11 (Ethan): a list of its own; frame generation adds its frames between the
 # drawn ones (LBPPC_60FPS_WITH_FG=0: their never-both rule).
-FRAME_RATE_LIST = [(N_('30 (original)'), '30'), (N_('60 (beta)'), '60'), (N_('120 (beta)'), '120'),
-                   (N_('Match display (beta)'), '0')]
+FRAME_RATE_LIST = [(N_('30 (original)'), '30'), (N_('60'), '60'), (N_('120'), '120'),
+                   (N_('Match display'), '0')]
 FRAME_RATES = {'rate60': '60', 'rate120': '120', 'rate0': '0'}  # launcher.json frame_gen values before M-R11
 # A limit the in-game menu set that is not in the list (unlimited, a custom number): shown as itself, kept on save.
 FRAME_RATE_CUSTOM = 'custom'
