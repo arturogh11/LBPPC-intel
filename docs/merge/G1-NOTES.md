@@ -2410,7 +2410,8 @@ verified, overlap waits 0; no error lines, no exit in 13 launches (both modes).
   ran 58-62 FPS (a real ceiling there, the lock correct).
 - Locks above 60 that do run their length are at rates that really failed (e.g. lock at 130 while the rate holds 125).
 
-**Found on the way: 60 fps hooks missing for a whole session (fixed).** 2 of the first 6 launches here (b3aA1, b3mB2;
+**Found on the way: 60 fps hooks missing for a whole session (NOT fixed by this change, and the cause given here was
+wrong: it was never checked, the image is at 0xbf40000 and up, not 0x400000; see "60 fps hook memory" at the end).** 2 of the first 6 launches here (b3aA1, b3mB2;
 also hA1, nB2 earlier: 4 of ~160 logs) printed `LBP3 60fps: unavailable (no memory within reach of the image)` and ran
 at 30 all session. `alloc_near` (src/runtime_lbp3_60fps.c) searched 256 MiB above image + 64 MiB (below 0x400000 there is
 almost nothing with `LBPPC_LOW_BASE`); when that was taken by host / driver allocations, no hook block fitted. Now 960
@@ -2696,7 +2697,9 @@ used; virtual pads by LBPPC_TEST_VPADS, both named "LBPPC test controller 1" by 
 - Not driven: opening the menu with Insert or L3 + R3 (the menu file's `open`), the notice seen on screen, real
   controllers, a level.
 
-**Open, not fixed: `LBP3 60fps: unavailable (no memory within reach of the image)` in 2 of 5 beta3 starts** (new install
+(The cause and the fix after these packages: "60 fps hook memory" at the end.)
+
+**Open in these packages: `LBP3 60fps: unavailable (no memory within reach of the image)` in 2 of 5 beta3 starts** (new install
 first start; second start on beta2 files), so those sessions ran at 30. The wider search (4da49ef) does not help there.
 - Read-only map (VirtualQueryEx) at the Pod, below 0x50000000: a 1,024 MiB private block, ~80-98 MiB committed, at
   0x132a0000 to 0x140e0000 in every mapped start, good ones too. It starts ~100 MiB above the image (0xbf40000), and the
@@ -2706,3 +2709,40 @@ first start; second start on beta2 files), so those sessions ran at 30. The wide
   hook installation. The first failed start was not mapped.
 - To look at: the block's owner; a search past its end (rel32 reaches 2 GiB); or a hook block reserved at process start, as
   the stub pool is (probe.c stub_pool_reserve).
+
+## 60 fps hook memory: the cause of the 30 fps starts, and the fix (2026-12-02, 56a01b1)
+
+**Cause.** The exe is linked without high-entropy addresses, on purpose (gpu/CMakeLists.txt: the PS4 range must stay
+free), so every allocation without an address goes to the lowest place it fits, next to the image (0xbf40000 in the
+packages; 0xd6a0000 / 0xee10000 in some checkout starts). The hooks were the last to ask, after `bbgpu_init` had loaded the driver.
+- The 1,024 MiB private block is NVIDIA's driver: lldb with a breakpoint on `NtAllocateVirtualMemory` >= 512 MiB shows
+  two reservations of 0x40000000 with no address: `nvoglv64.dll`, then `nvgpucomp64.dll` (the driver's shader
+  compiler). Same in `bb-gpu-capabilities.exe` (once) and `LBPPC-Game.exe --vulkan-only` (3 of 3 runs). Driver 617.14, RTX 4090.
+- Map of one `--vulkan-only` run: the first block at 0x9d40000-0x49d40000, the second does not fit below 2 GiB
+  (0x7fff0000), and ~830 MiB between the first one's end and 0x7ffe0000 is free. 4da49ef searched to image + 1 GiB,
+  which ends inside the first block.
+- So a start depended on the small gaps left between the image and that block. What fills them on a bad start (heaps,
+  stacks, DLL data) is inferred from the packager's maps (0.1 MiB free in the failed start, 5.5-13.1 in good ones).
+- Not the SlotVectors (58 and 6 MiB), checked in the exe.
+- Frequency: 41 different starts in this worktree's readable logs, 6 failed, all on driver 617.14 (38 starts); 621.14
+  has 3 starts, too few to compare. No commit found that made it more frequent. 0.1.x has no such hooks.
+
+**Fix.** `alloc_near` takes its blocks from the 2 MiB pool probe.c reserves first thing in `main` (`runtime_hook_memory`):
+from the top down, each with a no-access page after it; the game patches keep the bottom. The search is the fallback:
+to image + 1728 MiB, 256 MiB below, so every block is within rel32 of the image and of the others. A failure logs the
+largest free gap and the largest allocation; the first block's address is logged at every start. Linux installs no
+60 fps hooks (both files pass `gcc -fsyntax-only` in WSL; no Linux build made).
+
+**Deterministic test** (no window, no GPU): `LBPPC_LOW_BASE=0x400000 LBPPC-Game.exe --hook-memory-test` takes every free
+64 KiB place within reach of the image. The search alone then finds nothing; with the pool 24 of 24 blocks are placed,
+in reach and executable. 30 of 30 runs pass; also with the pool's usual place taken (`LBPPC_TEST_STUB_SPACE=below`,
+build before the wider fallback); with `LBPPC_TEST_HOOK_SPACE=nopool` it fails. In a game start, `full` / `nopool`
+does the same before the hooks (not run).
+
+Tests: all 50 C++ test targets build; object-motion-cache, np-guest, pad-use and settings-union pass, the other 46 were
+not run. 5 related Python tests pass. Shader build 67a4cf61c7becb7f unchanged.
+
+**NOT DONE: real game starts.** 0 of the 20 asked for, and no start with the new code has installed the hooks in the game
+yet: the PC was in use at every attempt (Ethan's ~10 minute rule). When it is free:
+`python out/tools/hookstarts.py cold 20` (stops by itself when anything is in the way), then one longer start to see F94
+lines. The tool is git-ignored.
