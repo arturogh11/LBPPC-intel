@@ -2797,3 +2797,5 @@ lines. The tool is git-ignored.
 - **Change password:** lbppc.com answers 400 to the packaged scripts' GET; the link stays hidden (seen in two launcher starts).
 - **Launcher:** started with an empty data folder: the welcome card, closed with exit 0. Picture for the website: out/launcher-0.2.0.png.
 - **No game start to the Pod:** no LBPPC process was running, but the PC was in use (idle 0 s; Ethan's ~10 minute rule).
+
+- **Game start of the packaged 0.2.0 build (after the list above):** the first try was closed while loading (free memory below 6 GB, a build in WSL). The second reached the Pod in 30 s and stayed there 65 s at 59-60 FPS; closed by its window, launcher exit 0. Offline, own data folder.
