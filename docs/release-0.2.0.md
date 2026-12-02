@@ -202,8 +202,8 @@ list, choose **Import from LittleBigPlanet 3 PC...**.
 
 ### Controllers
 
-- **Controllers in the background** now works for button presses; before, presses were lost while another window had
-  the focus.
+- **Controllers in the background** should now work for button presses while another window has the focus. <!-- not
+  tried with a real controller: check the beta 3 reports --> Please check.
 
 ### Linux
 

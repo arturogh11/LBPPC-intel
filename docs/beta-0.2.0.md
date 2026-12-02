@@ -35,7 +35,8 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
   a fixed number, as in beta 2.
 - **Local co-op on / off** (on by default): the launcher's Controls page, or Insert > Controls in the game (at once).
   Off: one player, nobody can join, and any controller plays as player 1. Players who had joined leave.
-- **Controllers in the background** now works for button presses too (it could not before).
+- **Controllers in the background** should now work for button presses too. Not tried with a real controller yet:
+  please check.
 - **Optional test: the shader list, off by default.** The package has a list of shaders (`lbp3-shaders.bin`, no game
   code) that your PC can prepare from your own game files at the first start. In our test (RTX 4090, Windows, DLSS
   Quality at 1080p, a new install up to the Pod, two runs each way) there were fewer shaders to build (about 330 instead
