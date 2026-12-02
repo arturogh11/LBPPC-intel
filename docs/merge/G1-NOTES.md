@@ -2419,3 +2419,87 @@ log line `hook memory at ..., beyond the old 256 MiB search` when the new range 
 
 Build: out/gpu (-j4, rc 0; the default unchanged; includes the alloc_near change and, from the shared tree, the
 shader-list worker's uncommitted pipeline-serialization edits at the time of the build).
+
+## Shader list for 0.2.0-beta3: list loading fixed, no code in the list, first list recorded (2026-12-02)
+
+Ethan approved shipping a shader list in beta3. Commit 2a24229 (shader build 67a4cf61c7becb7f). Recording still works
+on the merged tree (`*_vs.meta`, `.meta`, `.key`, `build.bin` in user/cache/CUSA00473). Loading a list did not.
+
+**Found and fixed**
+- **Crash with a list (every cold start, in the Introduction, 3 of 3):** `Fault: read access to 0x8 at nvoglv64.dll`
+  in `vkCmdPushDescriptorSetKHR` on `lbp3:VkRecorder`. Validation (B5): `Couldn't find VkPipelineLayout`. Instrumented
+  (B6): `BuildListedPipelines` replaced pipelines the game had just made at use (origin 2) and drawn once; with the
+  merge's deferred recording their commands still waited for the recorder thread. Now a pipeline already there is
+  kept (`Shaders: listed pipeline ... already made: kept`, 6-7 per run) and `GPU: a ... pipeline was destroyed after N
+  draws` logs any pipeline destroyed after use (0 since). Not explained: how the slot was filled between the
+  "already there" check and the jobs loop on one thread (all were game-made, 1 draw); the fix holds either way.
+- **733 ms frame at the end of the intro:** ~700 listed pipelines set up in 30 lookups of one frame. Now at most 4 ms
+  of setting up per 33 ms (B8: 508 set up in 486 ms over 4.4 s); one log line per run.
+- **Game-derived code in the list:** every meta ends with the SRT walker, x86 code the recompiler makes from the
+  shader's own code. `tools/shader_list.py` now leaves it out (walker size 0, no address, also the writer's zero slack
+  after it); the player's game makes it again from its own copy (`TranslateRecorded`) and saves it with the code.
+  Format `LBPSLST3`.
+- **Old memory in cache files:** `InfoPersistent` was written raw with its resource lists' unused `static_vector`
+  slots, and every struct with its padding. Now `Info::Serialize` writes a clean copy, serdes `Write(const T&)` clears
+  padding (`__builtin_clear_padding`), and the SRT header has no walker address. Format unchanged; a warm start from
+  such a cache preloaded 873 of 873 (W1). The shader build changed (d8f5cf5a -> 67a4cf61): caches rebuild once.
+- **Versioning:** the list carries the shader build that recorded it. Another build logs `Shaders: the shader list is
+  for shader build X, this is Y: not used`. Both `package.sh` ship `out/lbp3-shaders.bin` only when the game binary
+  holds that build, else print a WARNING. Any change to a fingerprinted source (gpu/CMakeLists.txt
+  BB_SHADER_BUILD_SOURCES) means recording again.
+- `run.py` flushes last_run.log per line. Python's 128 KiB file buffer kept minutes of log off disk, lost on a hard
+  end and late for live readers.
+
+**The list** (not in git; built from Ethan's dump): `out/lbp3-shaders.bin`, 8,474,795 bytes, SHA-256 6b126c96...201b,
+shader build 67a4cf61c7becb7f. It holds:
+- 857 pipelines (849 graphics, 8 compute) and 797 shader metadata;
+- 719 programs: 622 located in the game files (file name, resource SHA-1, footer offset), 97 the game makes in memory
+  (prepared at their first use);
+- 83 vertex V# sets.
+
+Recorded with out/tools/sldrive.py A5: through the launcher (`--play`), a fresh data folder (empty cache), the route
+save, 4090. Covers the boot intro and its cutscene, the Pod and its menus, the Introduction (pause menu, Popit, tutorial
+videos, prize bubbles), and The Legend of Bunkum. Needlepoint Peaks is not covered (A6 tried; a merge added nothing).
+- Rebuild: see the `tools/shader_list.py` docstring (play on an empty cache with the build shipped, then the tool, then
+  `--check`).
+
+**What is in it, checked:** `tools/shader_list.py --check out/lbp3-shaders.bin --game <dump>` parses every section and
+confirms every meta is walker-free. It reads all 622 listed shaders' code from the dump (110,703 distinct 16-byte
+runs) and finds none of them in the list. An independent pass on the A3 list searched every run with `bytes.find`
+(unfiltered), every whole program and every first 32 bytes: 0 found, and a planted 64-byte piece was found.
+
+The metadata is the recompiler's description of each shader:
+- resource lists with their T#/V#/S# locations (and the small immediates the shader builds them from);
+- the runtime info and specialization;
+- the flattened user-data buffer: descriptor values and any dwords the shader read through its tables, as recorded.
+
+The keys are pipeline state, and the V# sets are vertex buffer descriptors. No shader code, no SPIR-V, no walker.
+
+**Cold start, same build, same route (Pod, Introduction, Bunkum; 4090, 1080p, upscaler off), A5 no list / B8 list:**
+
+| place | compiles | waits (ms) | draws skipped | slow frames | worst frame |
+|---|---|---|---|---|---|
+| intro cutscene (to the Pod) | 367 / 147 | 114 (77) / 90 (67) | 107 / 43 | 0 / 2 | 266 / 400 ms |
+| Pod | 367 / 17 | 93 (81) / 32 (32) | 59 / 0 | 5 / 6 | 317 / 133 ms |
+| Introduction | 736 / 99 | 353 (369) / 80 (65) | 118 / 17 | 6 / 4 | 251 / 134 ms |
+| The Legend of Bunkum | 130 / 5 | 61 (81) / 4 (6) | 6 / 0 | 26 / 0 | 150 / 35 ms |
+| total | 1,600 / 268 | 621 (608) / 206 (170) | 290 / 60 | 37 / 12 | |
+
+Notes on the table:
+- A5's Bunkum row covers 3 visits; most of its compiles are on the first.
+- Needlepoint (not in the list): B8 83 compiles, 36 waits, 11 skipped; A3 (older build, no list) 86 / 43 / 1.
+- First start: the preparation scripts took 6.7-7.7 s before the game's first line, the same with and without.
+- With the list the game spends 0.9 s more before play ("632 shaders translated from the game files ... 11 of 857
+  pipelines ready, 846 waiting"). The launcher shows "Preparing shaders" from 0 % to 100 % in 53 steps over that 0.9 s,
+  then "Running".
+
+**Open**
+- **One 400 ms frame at the end of the intro with the list:** about 60 in-memory programs are first used in one frame,
+  and `InstallListedProgram` translates all of each one's listed permutations at once (up to 22, 31 ms). Without the
+  list the same point had 367 compiles, 107 skipped draws and a 266 ms worst frame. A per-frame budget there would
+  spread it.
+- 846 of 857 pipelines wait for programs the game makes in memory, so most of the list's pipelines are set up during
+  play (budgeted), not at the start.
+- The other workers' builds from this shared tree also see out/lbp3-shaders.bin (run.py's fallback). It is used only
+  when the shader build matches.
+- The list was not run on AMD or Linux. The shader build is a source fingerprint, so it is the same on Linux.
