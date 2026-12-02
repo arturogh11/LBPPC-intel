@@ -8167,20 +8167,94 @@ static ABI uint64_t lbp3_paced_flip(int arg) {
 }
 
 /* ---- installation ---- */
-/* lbppc (0.2.0-beta3): the search went 256 MiB each way; with the image at 0x400000 (LBPPC_LOW_BASE) nothing fits
- * below, and when the 256 MiB above was taken (driver / host allocations, ~2 of 7 launches on the 4090 at 4K) the
- * whole session ran at 30 ("LBP3 60fps: unavailable (no memory within reach of the image)"). Now 960 MiB each way:
- * every block stays within 1.03 GiB of the image and within 2 GiB of every other block (rel32 both ways). */
-#define ALLOC_NEAR_STEPS 15360 /* x 64 KiB = 960 MiB */
-static void *alloc_near(size_t bytes) { /* within +-2 GiB of the image (rel32 reach) */
-    for (int i = 1; i < ALLOC_NEAR_STEPS; ++i) {
+/* lbppc (0.2.0-beta3): the hooks are installed after the graphics driver has loaded; the free places near the image were
+ * then sometimes all taken, and the whole session ran at 30 ("unavailable (no memory within reach of the image)"):
+ * NVIDIA's driver (nvoglv64.dll) reserves 1 GiB at the lowest place it fits, just above the image. A wider search
+ * (960 MiB each way instead of 256) ended inside that block and did not cure it. The memory now comes from the pool
+ * probe.c reserves first thing in main (runtime_hook_memory); the search is the fallback, past the end of that block,
+ * and a failure logs what is in the way. The search goes 1728 MiB above the image and 256 MiB below it, so every block
+ * is within 2 GiB of the image and of every other block (rel32 both ways). */
+#define ALLOC_NEAR_UP 26624  /* x 64 KiB from image + 64 MiB: to image + 1728 MiB */
+#define ALLOC_NEAR_DOWN 4096 /* x 64 KiB = 256 MiB */
+extern void *runtime_hook_memory(size_t bytes); /* probe.c */
+static void *alloc_near_search(size_t bytes);
+#ifdef _WIN32
+#define HOOK_REACH UINT64_C(0x7ff00000) /* rel32, less the image's own end */
+/* Test (LBPPC_TEST_HOOK_SPACE): reserves every free 64 KiB place within reach of the image. */
+static unsigned hook_space_fill(void) {
+    unsigned n = 0;
+    const uintptr_t lo = (uintptr_t)g > HOOK_REACH ? (uintptr_t)g - HOOK_REACH : 0x10000, hi = (uintptr_t)g + HOOK_REACH;
+    for (uintptr_t at = lo & ~(uintptr_t)0xffff; at < hi;) {
+        MEMORY_BASIC_INFORMATION m;
+        if (!VirtualQuery((void *)at, &m, sizeof(m)) || !m.RegionSize) break;
+        const uintptr_t end = (uintptr_t)m.BaseAddress + m.RegionSize;
+        if (m.State == MEM_FREE)
+            for (uintptr_t a = (at + 0xffff) & ~(uintptr_t)0xffff; a + 0x10000 <= end && a < hi; a += 0x10000)
+                n += VirtualAlloc((void *)a, 0x10000, MEM_RESERVE, PAGE_NOACCESS) != NULL;
+        at = end;
+    }
+    return n;
+}
+/* Why there is no hook memory: the largest free gap in reach, and the largest allocation there. */
+static void hook_space_report(void) {
+    const uintptr_t lo = (uintptr_t)g > HOOK_REACH ? (uintptr_t)g - HOOK_REACH : 0x10000, hi = (uintptr_t)g + HOOK_REACH;
+    uintptr_t gap = 0, gap_size = 0, big = 0, big_size = 0, run = 0, run_base = 0, committed = 0, big_committed = 0, total_free = 0;
+    DWORD type = 0, big_type = 0;
+    for (uintptr_t at = lo; at < hi;) {
+        MEMORY_BASIC_INFORMATION m;
+        if (!VirtualQuery((void *)at, &m, sizeof(m)) || !m.RegionSize) break;
+        const uintptr_t end = (uintptr_t)m.BaseAddress + m.RegionSize;
+        if (m.State == MEM_FREE) {
+            const uintptr_t a = (at + 0xffff) & ~(uintptr_t)0xffff, usable = end > a ? (end - a) & ~(uintptr_t)0xffff : 0;
+            total_free += usable;
+            if (usable > gap_size) { gap = a; gap_size = usable; }
+            run_base = run = 0;
+        } else {
+            if ((uintptr_t)m.AllocationBase != run_base) { run_base = (uintptr_t)m.AllocationBase; run = committed = 0; type = m.Type; }
+            run += m.RegionSize;
+            if (m.State == MEM_COMMIT) committed += m.RegionSize;
+            if (run >= big_size) { big = run_base; big_size = run; big_committed = committed; big_type = type; }
+        }
+        at = end;
+    }
+    char name[MAX_PATH] = "";
+    if (big_type == MEM_IMAGE) GetModuleFileNameA((HMODULE)big, name, sizeof(name));
+    const char *base = strrchr(name, '\\');
+    printf("LBP3 60fps: image %p; within 2 GiB of it: largest free gap %llu KiB at %llx, %llu KiB free in 64 KiB places; largest allocation %llu MiB at %llx (%s%s%s, %llu MiB committed)%c",
+           (void *)g, (unsigned long long)gap_size >> 10, (unsigned long long)gap, (unsigned long long)total_free >> 10,
+           (unsigned long long)big_size >> 20, (unsigned long long)big, big_type == MEM_IMAGE ? "module" : big_type == MEM_MAPPED ? "mapped" : "private",
+           base ? " " : "", base ? base + 1 : "", (unsigned long long)big_committed >> 20, 10);
+}
+#else
+static void hook_space_report(void) {}
+#endif
+static void *alloc_near(size_t bytes) {
+    static int said, test = -1; /* LBPPC_TEST_HOOK_SPACE (test, off): full = no free place left near the image; nopool = full and without the pool (as before) */
+#ifdef _WIN32
+    if (test < 0) {
+        const char *v = getenv("LBPPC_TEST_HOOK_SPACE");
+        test = v && !strcmp(v, "full") ? 1 : v && !strcmp(v, "nopool") ? 2 : 0;
+        if (test) printf("LBP3 60fps: LBPPC_TEST_HOOK_SPACE: %u free places near the image taken%s%c", hook_space_fill(), test == 2 ? ", the pool not used" : "", 10);
+    }
+#endif
+    void *p = test == 2 ? NULL : runtime_hook_memory(bytes);
+    const int pool = p != NULL;
+    if (!p) p = alloc_near_search(bytes);
+    if (!p) { hook_space_report(); return NULL; }
+    if (!said || (!pool && said == 1)) { /* the first block, and the first one the pool did not give */
+        printf("LBP3 60fps: hook memory at %p (%s), image %p%c", p, pool ? "the pool reserved at start" : "found by searching", (void *)g, 10);
+        said = pool ? 1 : 2;
+    }
+    return p;
+}
+static void *alloc_near_search(size_t bytes) {
+    for (int i = 1; i < ALLOC_NEAR_UP; ++i) {
         const intptr_t delta = (intptr_t)i * 0x10000;
         uintptr_t candidates[2] = {(uintptr_t)g + 0x4000000 + delta, (uintptr_t)g - delta};
         for (int k = 0; k < 2; ++k) {
-            if (candidates[k] < 0x10000) continue;
+            if (k && (i > ALLOC_NEAR_DOWN || (uintptr_t)g < (uintptr_t)delta + 0x10000)) continue;
 #ifdef _WIN32
             void *p = VirtualAlloc((void *)candidates[k], bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-            if (p && i >= 4096) printf("LBP3 60fps: hook memory at %p, beyond the old 256 MiB search%c", p, 10);
             if (p) return p;
 #else
             void *p = mmap((void *)candidates[k], bytes, PROT_READ | PROT_WRITE,
@@ -8191,6 +8265,32 @@ static void *alloc_near(size_t bytes) { /* within +-2 GiB of the image (rel32 re
     }
     return NULL;
 }
+#ifdef _WIN32
+/* LBPPC-Game.exe --hook-memory-test: with every free place near the image taken, the search alone (what the hooks had
+ * before) must find nothing and the pool must still give all the blocks an install takes. 0 = passed. */
+int runtime_lbp3_hook_memory_test(unsigned char *image) {
+    g = image;
+    printf("Hook memory test: %u free places near the image taken%c", hook_space_fill(), 10);
+    void *old = alloc_near_search(0x10000);
+    printf("Hook memory test: the search alone (before the fix): %s%c", old ? "found memory (the test does not show the fault)" : "nothing", 10);
+    hook_space_report();
+    int got = 0, bad = 0;
+    for (int i = 0; i < 24; ++i) { /* 5 blocks of 64 KiB and up to a dozen of 4 KiB in a real install */
+        const size_t size = i < 8 ? 0x10000 : 0x1000;
+        unsigned char *p = alloc_near(size);
+        if (!p) break;
+        ++got;
+        const int64_t d = (int64_t)(uintptr_t)p - (int64_t)(uintptr_t)g;
+        DWORD was;
+        for (size_t k = 0; k < size; k += 0x1000) if (p[k]) bad = 1;
+        p[0] = 0xc3; p[size - 1] = 0xc3;
+        if (d < -0x70000000ll || d > 0x70000000ll || !VirtualProtect(p, size, PAGE_EXECUTE_READ, &was)) bad = 1;
+        else ((void (*)(void))(uintptr_t)p)();
+    }
+    printf("Hook memory test: %d of 24 blocks with the pool%s: %s%c", got, bad ? ", a block not usable" : "", !old && got == 24 && !bad ? "PASSED" : "FAILED", 10);
+    return !old && got == 24 && !bad ? 0 : 1;
+}
+#endif
 static int rel32_target(uint64_t site, uint64_t *target) {
     if (g[site] != 0xe8) return 0;
     int32_t rel;

@@ -1396,6 +1396,7 @@ static void voice_fallback_install(void) {
 enum { STUB_POOL=2u<<20 };
 static unsigned char *stub_pool;
 static size_t stub_pool_used;
+static size_t hook_pool_used; /* the pool's other end: runtime_hook_memory, from the top down */
 #ifdef _WIN32 /* called from the Windows start-up; on Linux the pool stays empty */
 /* What the start test (--start-test) prints: how many places the reservation tried, the last error. */
 static int stub_pool_tries;
@@ -1426,6 +1427,20 @@ static void stub_pool_reserve(void) {
     /* Security: no access until a block is handed out (near_image_alloc). */
     DWORD was;
     if (stub_pool && !VirtualProtect(stub_pool,STUB_POOL,PAGE_NOACCESS,&was)) stub_pool_protect_error=GetLastError();
+}
+/* The 60 fps / free camera hooks' memory (runtime_lbp3_60fps.c alloc_near), read-write, from the same pool: they are
+   installed after the graphics driver has loaded, and this program's heaps, stacks and driver blocks all go into low
+   memory (no high-entropy addresses, gpu/CMakeLists.txt), so by then nothing within reach of the image may be free.
+   Page-sized, each block with a no-access page after it. NULL: no pool, too far, or full (the caller searches). */
+void *runtime_hook_memory(size_t bytes) {
+    const size_t take=((bytes+4095)&~(size_t)4095)+4096;
+    if (!stub_pool || (uintptr_t)stub_pool-(uintptr_t)image+0x70000000u>=0xe0000000u) return NULL;
+    if (stub_pool_used+hook_pool_used+take>STUB_POOL) return NULL;
+    unsigned char *p=stub_pool+STUB_POOL-hook_pool_used-take;
+    DWORD was;
+    if (!VirtualProtect(p,take-4096,PAGE_READWRITE,&was)) return NULL;
+    hook_pool_used+=take;
+    return p;
 }
 /* One line at every start: where the patch code goes, or why there is no pool. */
 static void stub_pool_report(void) {
@@ -1488,7 +1503,7 @@ static unsigned char *near_image_alloc_raw(void) {
     /* LBPPC_TEST_STUB_SPACE=none (test): no patch memory anywhere, to see the start stop (near_image_alloc). */
     const char *space=getenv("LBPPC_TEST_STUB_SPACE");
     if (space && !strcmp(space,"none")) { stub_alloc_step="the test switch LBPPC_TEST_STUB_SPACE=none"; return NULL; }
-    if (stub_pool && !stub_open_error && stub_pool_used+65536<=STUB_POOL &&
+    if (stub_pool && !stub_open_error && stub_pool_used+hook_pool_used+65536<=STUB_POOL &&
         (uintptr_t)stub_pool-(uintptr_t)image+0x70000000u<0xe0000000u) {
         p=stub_pool+stub_pool_used;
         DWORD was;
@@ -3194,6 +3209,14 @@ int main(int argc, char **argv) {
     runtime_memory_reserve();
     runtime_thread_tcb_offset();
     if (argc>=2 && !strcmp(argv[1],"--start-test")) return start_test(argc>2 ? argv[2] : NULL);
+    /* Test, no window and no GPU: the 60 fps hooks' memory with every free place in reach of the image taken. */
+    if (argc>=2 && !strcmp(argv[1],"--hook-memory-test")) {
+        SYSTEM_INFO si; GetSystemInfo(&si); page_size=si.dwPageSize;
+        image_size_hint=24u<<20;
+        image=allocate(round_page(image_size_hint));
+        stub_pool_report();
+        return runtime_lbp3_hook_memory_test(image);
+    }
     /* Windows 11 throttles a process whose window is not in front (EcoQoS: lower clocks, and
      * the 1 ms timer resolution ignored): the guest's timed waits then round to 15.6 ms. LBP3
      * fell from 30 to 15 FPS a few minutes into every unattended session. */
