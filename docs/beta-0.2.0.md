@@ -27,7 +27,7 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
 **What's new in 0.2.0 beta 3** (since beta 2):
 - **The shader cache is rebuilt once** with this update, so the first start can stutter more than your last beta 2 one.
 - **Frame rate "no limit"** (and other rates above 60) no longer stays locked at 60 after a hitch.
-- **Sessions stuck at 30 fps: should be fixed, please check.** Now and then a start could not set up the 60 fps mode and
+- **Sessions stuck at 30 fps: a fix is in, not proven in real game starts yet, please check.** Now and then a start could not set up the 60 fps mode and
   the whole session ran at 30 (the log says `LBP3 60fps: unavailable`). The memory it needs is now set aside before the
   graphics driver loads. If a session still starts at 30, make a report before you restart: the log now says what was
   in the way.

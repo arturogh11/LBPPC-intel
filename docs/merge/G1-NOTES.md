@@ -2670,7 +2670,7 @@ which later failed a run of the fixed code; shortened, then 8 of 8 runs pass). V
 **Not done:** no game launch (a launcher was open), so the notice was never seen on screen. Real controllers: the tester
 guide's "The second controller, in any order".
 
-## 0.2.0-beta3 packages from d657f0c (2026-12-02); these replace all earlier beta3 packages
+## 0.2.0-beta3 packages from d657f0c (2026-12-02); replaced by the 5097320 packages at the end
 
 | File | Bytes | SHA-256 |
 |---|---|---|
@@ -2746,3 +2746,23 @@ not run. 5 related Python tests pass. Shader build 67a4cf61c7becb7f unchanged.
 yet: the PC was in use at every attempt (Ethan's ~10 minute rule). When it is free:
 `python out/tools/hookstarts.py cold 20` (stops by itself when anything is in the way), then one longer start to see F94
 lines. The tool is git-ignored.
+
+## 0.2.0-beta3 packages from 5097320 (2026-12-02); these replace all earlier beta3 packages
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| dist/LBPPC-0.2.0-beta3-windows.zip | 117,429,595 | 592436e669c8e898fa2f360f31bc6963360b6122bde5f9d1cc2e17f094c72f62 |
+| out/LBPPC-0.2.0-beta3-linux-x86_64.AppImage | 37,976,568 | 13215bb3c8d1772d1b93bc0dcba6f6bfd001b559705cf5b3a791a558e619710f |
+
+- Built as the d657f0c packages; 1,334 files compared with the commit, no difference. Against those packages only the game
+  binary changed (and what PyInstaller makes anew). Shader build 67a4cf61c7becb7f, list 6b126c96...201b in both, off by
+  default. Local paths 0, no dump, keys or user files.
+- Tests: C++ on Windows 46 of 50 (the four known). Python 18 of 18 on Windows, 17 of 18 in WSL: test_icons, the icon
+  file compared byte for byte (see "Tests" in the first beta3 packages section for the same under MSYS2). WSL build.sh
+  --test: only posix_mutexes.
+- **Hook memory test, the packaged exe:** with `LBPPC_LOW_BASE=0x400000` (what run.py sets, with setdefault, at every
+  start) 20 of 20 pass, "24 of 24 blocks with the pool"; the control `LBPPC_TEST_HOOK_SPACE=nopool` fails, as it should.
+  **Without LBPPC_LOW_BASE it fails every time (10 of 10)**: stub_pool_reserve makes no pool then and the image goes to
+  0x800000000. No launcher start is like that; a bare `--hook-memory-test` is not a valid check.
+- **Real game starts: none.** No game or launcher was started in this job (Ethan at the PC). The 30 fps start has a fix;
+  whether it holds in real starts is open.

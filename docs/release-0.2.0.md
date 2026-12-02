@@ -61,7 +61,7 @@ The menu is in English for now.
   needed.
 - **No limit** climbs back after a hitch instead of staying at 60.
 - **If a session starts at 30** although you chose 60 ("LBP3 60fps: unavailable" in the log), close the game, start it
-  again and send the log. <!-- cause fixed in 56a01b1, after the d657f0c packages (2 of 5 starts failed); proven by the
+  again and send the log. <!-- a fix is in since 56a01b1, after the d657f0c packages (2 of 5 starts failed); proven by the
   deterministic test only, real starts not run yet: remove this line once they pass -->
 - **Frame generation works on top of it:** at 60 with FSR 3.1 or DLSS frame generation you get up to 120 frames a
   second on a fast enough display. Frame rate and frame generation are two separate settings, in the launcher and in
