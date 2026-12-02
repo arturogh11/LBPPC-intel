@@ -221,7 +221,7 @@ BG = theme.hex_colour(theme.NIGHT)
 # Windows: the launcher draws its own title bar (CUSTOM_FRAME); elsewhere the window manager's stays.
 CUSTOM_FRAME = os.name == 'nt'
 # The window: the settings in a column on the left, the friends list on the right.
-WIDTH, MAIN_WIDTH, TITLE_HEIGHT, BANNER_HEIGHT = 1180, 860, 38 if os.name == 'nt' else 0, 176
+WIDTH, MAIN_WIDTH, TITLE_HEIGHT, BANNER_HEIGHT = 1180, 860, 52 if os.name == 'nt' else 0, 176
 UI_FONT = ('Segoe UI', 10)
 HINT_FONT = ('Segoe UI', 9)
 
@@ -766,6 +766,7 @@ class BetaNotice:
         card, buttons_y = self.draw()
         self.buttons_y = buttons_y
         scene = self.open_window(card)
+        self.add_logo(scene)
         self.ok = Tab(scene, t('Got it'), self.close, self.W - 30, buttons_y, 'e', size=15)
         self.discord = Tab(scene, t('Join the Discord'), lambda: webbrowser.open(DISCORD),
                            self.ok.cx - self.ok.width / 2 - 16, buttons_y, 'e', size=15, fill=BLURPLE)
@@ -813,6 +814,15 @@ class BetaNotice:
         shade.bind('<Button-1>', lambda _e: self.nudge())
         launcher.card = self  # one card at a time (Launcher.show_update waits for it)
         return scene
+
+    LOGO = 112  # its shadow's room included: the globe is 84
+
+    def add_logo(self, scene):
+        """The logo in the card's top right corner, beside its title: the welcome and the setup, a player's first
+        two screens. Its own item, made at the shown pixel size."""
+        logo = theme.exact_logo(self.LOGO, theme.shadowed_logo)
+        if logo is not None:
+            scene.image('card:logo', logo, self.W - 30 + round(self.LOGO * theme.LOGO_MARGIN) - self.LOGO, 10)
 
     def present(self):
         shade, window, launcher = self.shade, self.window, self.launcher
@@ -980,6 +990,7 @@ class SetupWizard(BetaNotice):
         self.events = queue.Queue()
         card, self.rows, self.buttons_y = self.draw()
         scene = self.open_window(card)
+        self.add_logo(scene)
         window = self.window
 
         # The folders: a field, Browse..., and a line saying what was found. DLC is optional.
@@ -1836,14 +1847,15 @@ class TitleBar:
         globe = theme.title_globe(TITLE_HEIGHT)
         if globe is not None:
             scene.image('title:globe', globe, *theme.TITLE_GLOBE, tags=('titlebar',))
+        felt = TITLE_HEIGHT - theme.TITLE_RULE  # the buttons centred above the lime rule, as the globe is
         close, margin = theme.window_button('close', theme.RED)
-        x = width - 12 - (close.width - 2 * margin)
-        item = scene.image('title:close', close, x - margin, (TITLE_HEIGHT - close.height) // 2)
+        x = width - 14 - (close.width - 2 * margin)
+        item = scene.image('title:close', close, x - margin, (felt - close.height) // 2)
         self.button(scene, item, on_close)
         if minimise:
             low, margin = theme.window_button('min', theme.BLUE)
             x -= 8 + (low.width - 2 * margin)
-            item = scene.image('title:min', low, x - margin, (TITLE_HEIGHT - low.height) // 2)
+            item = scene.image('title:min', low, x - margin, (felt - low.height) // 2)
             self.button(scene, item, self.minimise)
         scene.tag_bind('titlebar', '<ButtonPress-1>', self.grab)
         scene.tag_bind('titlebar', '<B1-Motion>', self.drag)
@@ -1941,7 +1953,7 @@ class LogWindow:
     panel, dark scroll bars). A log under the launcher's bar made it taller than a 1080p screen. Hidden, it keeps
     filling; its close button hides it."""
 
-    W, H = 1180, 520
+    W, H = 1180, 482 + (TITLE_HEIGHT or 38)  # as much log under the title bar at any bar height
 
     def __init__(self, launcher, on_close):
         top = self.top = tk.Toplevel(launcher, bg=BG)
@@ -2019,6 +2031,7 @@ class Launcher(tk.Tk):
     ONLINE_Y = GRAPHICS_Y + 380  # the settings panel: four rows
     BAR_Y = ONLINE_Y + 216
     HEIGHT = BAR_Y + 92
+    BANNER_LOGO = 176  # its shadow's room included: the globe is 132 (theme.LOGO_MARGIN)
 
     def __init__(self, direct=False):
         super().__init__()
@@ -2349,6 +2362,13 @@ class Launcher(tk.Tk):
         title = title.rotate(2, resample=Image.BICUBIC, expand=True)
         self.scene.image('banner:title', theme.shadowed(title, 5, (0, 3))[0], 14, TITLE_HEIGHT + BANNER_HEIGHT - 90)
         self.scene.tag_raise('banner:title')
+        # The logo: whole, on the banner's right end over the friends list, away from the title bar's small one and
+        # from Play. On Linux (no title bar of ours) it is the window's only logo.
+        logo = theme.exact_logo(self.BANNER_LOGO, theme.shadowed_logo)
+        if logo is not None:
+            item = self.scene.image('banner:logo', logo, self.SIDE_X + (self.SIDE_W - logo.width) // 2,
+                                    TITLE_HEIGHT + (BANNER_HEIGHT - logo.height) // 2)
+            self.scene.tag_raise(item)
         for tab in getattr(self, 'page_tabs', {}).values():  # the page tabs sit on the banner
             self.scene.tag_raise(tab.item)
 

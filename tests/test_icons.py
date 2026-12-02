@@ -50,6 +50,23 @@ class IconsTest(unittest.TestCase):
         diff = ImageChops.difference(made.convert('RGB'), plain.convert('RGB'))
         self.assertGreater(max(high for _, high in diff.getextrema()), 20)
 
+    def test_launcher_logo_at_every_scale(self):
+        # The launcher's globes are made at the shown size, and scaled text keeps the height it was drawn at.
+        import lbppc_theme as theme
+        import ui_scale
+        kept = ui_scale.U
+        try:
+            for ui_scale.U in (0.6, 0.75, 0.9, 1.5):
+                for logo in (theme.title_globe(52), theme.exact_logo(176, theme.shadowed_logo)):
+                    size = round(logo.width * ui_scale.U)
+                    make = logo.info['exact'][2]
+                    self.assertEqual(ui_scale.image(logo).tobytes(), make(size).tobytes())
+                text = theme.text_image('Password', 13, theme.TEXT, 'Medium')
+                drawn = text.info['redraw'][2](ui_scale.U * 2)
+                self.assertGreaterEqual(ui_scale.image(text).height, round(drawn.height / 2))
+        finally:
+            ui_scale.U = kept
+
 
 if __name__ == '__main__':
     unittest.main()

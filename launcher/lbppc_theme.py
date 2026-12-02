@@ -64,13 +64,31 @@ def logo_icon(size, source=None):
     return out.copy()
 
 
-def exact_logo(size):
+def exact_logo(size, make=logo_icon):
     """The logo for the launcher's canvas at `size` design pixels: ui_scale.image makes it again at the shown pixel
-    size (info['exact']) instead of resizing this one, so the title bar's globe is crisp at any scale."""
-    img = logo_icon(size)
+    size (info['exact']) instead of resizing this one, so the globe is crisp at any scale."""
+    img = make(size)
     if img is not None:
-        img.info['exact'] = (id(img), img.size, logo_icon)
+        img.info['exact'] = (id(img), img.size, make)
     return img
+
+
+LOGO_MARGIN = 1 / 8  # shadowed_logo: the shadow's room on each side, as a part of the whole image
+
+
+def shadowed_logo(size):
+    """The globe over a soft shadow of its own, so it stands off any artwork: `size` pixels square, the globe
+    LOGO_MARGIN in from each side; None without logo.png. For exact_logo (the banner's and the cards' globe)."""
+    margin = round(size * LOGO_MARGIN)
+    globe = logo_icon(size - 2 * margin)
+    if globe is None:
+        return None
+    out = Image.new('RGBA', (size, size), (5, 6, 12, 0))
+    shade = Image.new('L', out.size, 0)
+    shade.paste(globe.getchannel('A').point(lambda a: a * 170 // 255), (margin, margin + round(margin * 0.3)))
+    out.putalpha(shade.filter(ImageFilter.GaussianBlur(margin * 0.36)))
+    out.alpha_composite(globe, (margin, margin))
+    return out
 
 
 S = 2  # drawing scale
@@ -368,7 +386,7 @@ def tag(text, colour):
 
 def window_button(kind, fill):
     """The title bar's minimise ('min') or close button: a small hand-cut square, a white symbol."""
-    w = h = 24 * S
+    w = h = 28 * S
     mask, pad = handcut_mask(w, h, seed=kind, corner=0.34)
     img = Image.new('RGBA', mask.size, fill + (0,))
     img.putalpha(mask)
@@ -384,12 +402,13 @@ def window_button(kind, fill):
     return finish(out), margin
 
 
-TITLE_GLOBE = (8, 4)  # the title bar's globe: x, y (and h - 2 * y high), its own canvas item (title_globe)
+TITLE_RULE = 2  # the lime rule along the title bar's bottom; everything else is centred in the felt above it
+TITLE_GLOBE = (10, 4)  # the title bar's globe: x, y (and as much room below it), its own canvas item (title_globe)
 
 
 def title_globe(h):
     """The title bar's globe, made at the pixel size it is shown at (exact_logo), or None without logo.png."""
-    return exact_logo(h - 2 * TITLE_GLOBE[1])
+    return exact_logo(h - TITLE_RULE - 2 * TITLE_GLOBE[1])
 
 
 def title_bar(w, h, subtitle):
@@ -397,15 +416,16 @@ def title_bar(w, h, subtitle):
     its own item so it is made at its shown size), a small LBPPC sticker and `subtitle`."""
     img = felt(w * S, h * S, (14, 17, 30)).convert('RGBA')
     d = ImageDraw.Draw(img)
-    d.line((0, h * S - 2 * S, w * S, h * S - 2 * S), fill=LIME, width=2 * S)
+    d.rectangle((0, (h - TITLE_RULE) * S, w * S, h * S), fill=LIME)
+    middle = (h - TITLE_RULE) * S // 2
     globe = (ASSETS / 'logo.png').is_file()
-    x = TITLE_GLOBE[0] * S + ((h - 2 * TITLE_GLOBE[1]) * S + 6 * S if globe else 3 * S)
-    f = font(17, 'Bold')
+    x = TITLE_GLOBE[0] * S + ((h - TITLE_RULE - 2 * TITLE_GLOBE[1]) * S + 8 * S if globe else 3 * S)
+    f = font(23, 'Bold')
     logo = sticker_text('LBPPC', f, ORANGE, CREAM, 3 * S)
-    img.alpha_composite(logo, (x, (h * S - logo.height) // 2))
+    img.alpha_composite(logo, (x, middle - logo.height // 2))
     if subtitle:
-        x += logo.width + 6 * S
-        d.text((x, h // 2 * S + S), subtitle, font=font(12, 'Medium', subtitle), fill=(170, 178, 196), anchor='lm')
+        x += logo.width + 8 * S
+        d.text((x, middle + S), subtitle, font=font(13, 'Medium', subtitle), fill=(170, 178, 196), anchor='lm')
     return finish(img)
 
 

@@ -2614,3 +2614,20 @@ Controllers, "Local co-op", with what it does now beside it. In-game menu: Contr
 - **Shader build 67a4cf61c7becb7f, unchanged** (in out/gpu/LBPPC-Game.exe too): no file of the fingerprint was edited.
 - **Not done:** no game launch (Ethan's launcher was open). Not seen: the row in the real menu, with a controller; how
   the game takes a LOGOUT from the menu, two or three at once, mid-level or online.
+
+## Launcher: taller title bar, the logo on the banner (2026-12-02, Ethan)
+
+- **Title bar 38 -> 52** (Windows; `TITLE_HEIGHT`, still 0 on Linux): globe 30 -> 42 px, LBPPC 17 -> 23, version 12 ->
+  13, buttons 24 -> 28, all centred in the felt above the lime rule (`theme.TITLE_RULE`). The window is 1180 x 1046 (was
+  1032); the Game log window has the same bar and grew by 14 too. The scale a screen gets is unchanged at 1080p and
+  1440p (100 %); on 1280 x 720 about 0.617 (was 0.625), at 1536 x 864 about 0.749 (was 0.759).
+- **The logo** (logo.png as it is, over a soft shadow, `theme.shadowed_logo`, made at the shown pixel size): 132 px on
+  the banner's right end over the friends list, on Linux the window's only one; 84 px in the top right corner of the
+  welcome and setup cards. No new asset: both package.sh pass launcher/assets to PyInstaller (--add-data; no .spec).
+- **Older fault fixed on the way:** `ui_scale.image` cropped redrawn text to its scaled height, so labels lost their
+  lowest 1-2 pixels at 0.75 ("Password", "Save file"). It now keeps the height, as it did the width.
+- **Checked:** all pages at 0.6, 0.75, 0.9, 1.0, 1.5 (nothing outside the window, nothing on the logo, no text over
+  text), the two cards' titles clear of the globe in every language, drag, minimise, close, Game log, with the window
+  off-screen. Linux's layout (no title bar) only as drawn on Windows. Python tests 18 of 18 files.
+- **Not checked:** a real Linux desktop; the banner over a real game's artwork (a plain colour picture stood in for
+  it); restoring from the taskbar by hand. Not packaged: Ethan sees out/launcher-logo first.

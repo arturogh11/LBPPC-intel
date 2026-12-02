@@ -1,6 +1,6 @@
 """The launcher at the screen's size.
 
-The launcher is drawn at fixed sizes for a 1440p screen (1180 x 1032). Here every Tk canvas works in those sizes while
+The launcher is drawn at fixed sizes for a 1440p screen (1180 x 1046). Here every Tk canvas works in those sizes while
 showing them scaled by one factor: positions and sizes going in are multiplied by it, positions read back (coords,
 bbox, the canvas's size, pointer events) are divided by it, images placed through the launcher's Scene are resized, and
 fonts follow Tk's scaling. So the launcher's own code keeps its numbers.
@@ -203,15 +203,15 @@ def image(pil):
     owner, owner_size, redraw = pil.info.get('redraw') or (None, None, None)
     if owner == id(pil) and owner_size == pil.size and redraw is not None:
         # Text drawn again at twice its real pixel size and halved once (drawn at 1x, FreeType's whole-pixel
-        # advances space letters unevenly; shrunk twice from the design size, it reads soft), on a canvas of the
-        # scaled height and at least the scaled width: text redrawn this way can come out a few pixels wider than
-        # the design width times the factor, and cropping it cut the last letters off (merge M-R11 review).
+        # advances space letters unevenly; shrunk twice from the design size, it reads soft), on a canvas of at least
+        # the scaled size: text redrawn this way can come out a few pixels larger than the design size times the
+        # factor, and cropping it cut the last letters off (merge M-R11 review) or, at 0.75, the letters' feet.
         big = redraw(U * 2)
         drawn = big.resize((max(1, round(big.width / 2)), max(1, round(big.height / 2))), Image.LANCZOS)
         if drawn.size == size:
             return drawn
-        out = Image.new('RGBA', (max(size[0], drawn.width), size[1]), (0, 0, 0, 0))
-        out.alpha_composite(drawn.crop((0, 0, drawn.width, min(drawn.height, size[1]))))
+        out = Image.new('RGBA', (max(size[0], drawn.width), max(size[1], drawn.height)), (0, 0, 0, 0))
+        out.alpha_composite(drawn)
         return out
     owner, owner_size, hires = pil.info.get('hires') or (None, None, None)
     if owner == id(pil) and owner_size == pil.size and hires is not None and hires.width >= size[0]:
