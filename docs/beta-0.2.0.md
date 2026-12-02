@@ -1,4 +1,4 @@
-# LBPPC 0.2.0 beta 2: tester guide
+# LBPPC 0.2.0 beta 3: tester guide
 
 Thank you for testing! 0.2.0 is LBPPC's biggest release yet. Everything from 0.1.6 beta 4 is still in it, plus a
 60 fps mode, a bigger in-game menu, trophies, video recording, per-player controllers and more. Nobody has played all
@@ -7,7 +7,7 @@ of it on a real PC yet. That is your job: try the things below, tell us what you
 This is a beta. It can have new bugs. Keep your saves safe (step 1 below) and keep your normal LBPPC around.
 
 **60 fps is the new default, online too.** To go back to 30: the launcher's Game page, **Frame rate: 30 (original)**,
-or the in-game menu's **Frame rate** page (a 30 you choose stays 30). **New defaults in beta 2:** frame generation
+or the in-game menu's **Frame rate** page (a 30 you choose stays 30). **Defaults since beta 2:** frame generation
 **Off**, the **Upscaler on** where your GPU has a good one (DLSS at Quality on NVIDIA RTX; FSR 4 at Quality on AMD
 Radeon RX 9000 where it runs; Off on other GPUs), Resolution 1920 x 1080 for a new install, and the **Create mode
 mouse on** for everyone (turned on once for existing players too). Every other new extra (recording, the F12 report key, Discord status from the game) is off until you turn
@@ -23,6 +23,23 @@ names as in the in-game menu; a change in one shows in the other, also a change 
 game while the launcher is open. **The launcher's new texts are in English for now** (translations come later).
 Importing a PS4 save and opening the saves folder are in the Save file list; the log file opens from the log window
 (Show log).
+
+**What's new in 0.2.0 beta 3** (since beta 2):
+- **Less shader stutter the first time**: the package now has a shader list (`lbp3-shaders.bin`). Your PC prepares the
+  listed shaders from your own game files at the first start (the launcher says "Preparing shaders" for a moment)
+  and builds them in the background while you play. It covers the intro, the Pod, the menus, the Introduction and The
+  Legend of Bunkum. Stutter there is less, not gone (one long frame at the end of the intro is known); other levels
+  still build their shaders as you meet them. The list has no game code. It was only run on an NVIDIA GPU under
+  Windows: AMD, Intel and Linux reports are very welcome.
+- **The shader cache is rebuilt once** with this update, so the first start can stutter more than your last beta 2 one.
+- **Frame rate "no limit"** (and other rates above 60) no longer stays locked at 60 after a hitch.
+- **Sessions stuck at 30 fps**: now and then a start could not set up the 60 fps mode and the whole session ran at
+  30. The game now looks for the memory it needs in a wider range. The fault is rare, so we cannot say yet that it is
+  gone: if a session runs at 30 although you chose 60, send a report (the log says `LBP3 60fps: unavailable`).
+- **Local co-op without a count**: the "Players on this PC" box is gone. Press **Options / Start** (or PS / Guide) on
+  another controller in the game and it joins. Its old setting is ignored. `LBPPC_LOCAL_PLAYERS=2` in `beta.env`:
+  a fixed number, as in beta 2.
+- **Controllers in the background** now works for button presses too (it could not before).
 
 **New defaults in 0.2.0 beta 2:**
 - **Frame generation Off.** The game's own extra frames already give 60, and frame generation made Sackboy look a
@@ -41,7 +58,7 @@ Importing a PS4 save and opening the saves folder are in the Save file list; the
 - **Setup asks about trophies:** after the game folder is set up, an optional step explains that trophies unlock
   without a key and offers the Trophy key field (the same as Extras > Trophy key). **Skip** is fine.
 
-**What's new in 0.2.0 beta 2** (fixes from your beta 1 reports):
+**What was new in 0.2.0 beta 2** (fixes from your beta 1 reports):
 - **DLSS / FSR smear in motion**: grass, cloth and other things that move by themselves smeared into themselves with
   an upscaler on. They now give the upscaler their own motion (before, only the camera's motion was passed on).
   `LBPPC_LBP3_OBJECT_MOTION=0` in `beta.env`: as in beta 1.
@@ -116,16 +133,17 @@ Do **not** unzip it over your normal LBPPC folder.
 
 1. **Back up your saves first.** Open your normal LBPPC folder and copy the `user` folder somewhere safe
    (for example your Desktop, renamed to `user-backup`). That folder holds your saves and profile.
-2. Unzip `LBPPC-0.2.0-beta2-windows.zip` into a **new** folder, for example `C:\LBPPC-merge-beta`.
+2. Unzip `LBPPC-0.2.0-beta3-windows.zip` into a **new** folder, for example `C:\LBPPC-merge-beta`.
    You will get a folder called `LBPPC` with `LBPPC.exe` inside.
 3. To play with your own saves, copy your `user` folder (a copy, not the original) into the new `LBPPC` folder,
    next to `LBPPC.exe`. Your 0.1.6 settings come along with it.
-4. Start `LBPPC.exe` from the new folder. The title bar should say **0.2.0-beta2**.
+4. Start `LBPPC.exe` from the new folder. The title bar should say **0.2.0-beta3**.
 5. Choose your game folder (and the 1.28 update folder, if yours is separate) and let it set up, the same way you
    did the first time. Sign in again on the Online page if you play online.
-6. The first start builds the shader cache once (the first minutes may stutter). That is normal.
+6. The first start builds the shader cache once (the launcher says "Preparing shaders" for a moment, and the first
+   minutes may stutter). That is normal, also when you bring your `user` folder from beta 2.
 
-**Linux (AppImage):** run `LBPPC-0.2.0-beta2-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
+**Linux (AppImage):** run `LBPPC-0.2.0-beta3-linux-x86_64.AppImage`. Your files live in `~/.local/share/LBPPC`,
 the same place as before, so back up `~/.local/share/LBPPC/user` before you start it.
 
 ## 2. Test switches (A/B tests)
@@ -134,6 +152,10 @@ A few tests need a switch. As in beta 4: open **`beta.env`** in the new `LBPPC` 
 front of one line, save, start the game from the launcher. Put the `#` back to go back to normal. One switch at a
 time. The log's first lines say `Test switches: ...`. On Linux, a `beta.env` you already have in
 `~/.local/share/LBPPC` is kept as it is: add the line yourself.
+
+New in beta 3 (only to compare, or if something got worse):
+- `LBPPC_LOCAL_PLAYERS=2`: a fixed number of local players, as beta 2's "Players on this PC" box (1: no joining).
+- `BB_SHADER_LIST=off`: no shader list. Use **Clear shader cache** (launcher, Debug page) first, then start with it.
 
 New in beta 2 (each brings back beta 1's behaviour for one fix; use them only to compare, or if something got
 worse):
@@ -145,8 +167,8 @@ worse):
 
 To try in beta 2 (off by default):
 - `LBPPC_ASYNC_DOWNLOADS=1`: at 4K, or when your GPU is the limit (GPU usage near 100 %), the pictures the game reads
-  back each frame are copied without the game waiting for the GPU. Fewer hitches and a few more frames in our test.
-  Tell us if it helps, or if anything flickers, shows an old picture or stops.
+  back each frame are copied without the game waiting for the GPU. A few more frames in a gas-heavy level in our
+  test, but less even frames in a level where the GPU was not the limit, so it stays off by default in beta 3. Tell us if it helps, or if anything flickers, shows an old picture or stops.
 
 New in beta 1:
 - `LBPPC_60FPS_ONLINE=0`: online games at 30 again (as before 0.2.0), if co-op at 60 gives you trouble.
@@ -163,6 +185,17 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
 
 ## 4. What to test
 
+### New in beta 3
+- [ ] Local co-op with two or more **real** controllers, in a level, not only the Pod: see "Local co-op, no setup" below
+      (join with Options / Start, unplug mid-level, plug back within and after 5 seconds, turn a wireless one off).
+- [ ] Frame rate "no limit" (or above 60): after a hitch or a prize bubble, does the rate climb back above 60 within a
+      few seconds, or does it sit at 60? The log's `F94: ... F120:` lines show it.
+- [ ] First start (new folder, or your beta 2 `user` folder): how much does it stutter in the intro, the Pod, the
+      Introduction and Bunkum, compared with beta 2's first start? Is the second start smoother? Any missing or wrong
+      objects? Make a report after the first session (the log's `Shaders:` lines are in it).
+- [ ] Does every start run at the frame rate you chose? A session stuck at 30: make a report before you restart.
+- [ ] Anything worse than beta 2.
+
 ### New in beta 2
 - [ ] DLSS or FSR 3.1 at Quality, best at 4K (or 1440p): run through a level with grass, cloth and baskets. Is the
       smear on them gone or much less? Any new ghost trails behind moving things or around Sackboy's outline? Your
@@ -178,8 +211,6 @@ in the game also saves a zip (in `out/reports`); add it if it shows the moment y
       does a key you paste (only your own; never post it) show "Trophy names: on" in Extras afterwards?
 - [ ] `LBPPC_ASYNC_DOWNLOADS=1` (`beta.env`) at 4K or with your GPU near 100 %: more frames, fewer hitches? Anything
       wrong in the picture?
-- [ ] Beta 3, frame rate "no limit" (or above 60): after a hitch or a prize bubble, does the rate climb back above 60
-      within a few seconds, or does it sit at 60? The log's `F94: ... F120:` lines show it.
 - [ ] Gas and smoke around Sackboy: stand in, behind and in front of gas. Does gas now stop at his outline when it is
       behind him? Gas along floors and walls: as before? A/B with `LBPPC_GAS_SCENE_DEPTH=0`.
 - [ ] Prize bubbles: collect some. Is the drop shorter than in beta 1? Do the pictures in your collected items look
@@ -312,7 +343,7 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 
 ## 5. Quick checklist
 
-- [ ] Backed up `user`, installed in a new folder, title bar says 0.2.0-beta2
+- [ ] Backed up `user`, installed in a new folder, title bar says 0.2.0-beta3
 - [ ] Settings and saves from 0.1.6 still there
 - [ ] Starts at 60; Frame rate 30 (original) in the launcher brings 30 back
 - [ ] 60 fps offline: smooth, right game speed, switching live works, 30 -> 60 asks for a restart
@@ -332,7 +363,9 @@ right in beta 4 look or behave worse in this beta? Tell us what and where.
 - [ ] Create mode mouse offline and online; the free camera online (tell us if co-op goes out of step)
 - [ ] Recording (F9), F12 report, Discord status, save list
 - [ ] Co-op at 60 (two PCs, the default), reports from both players
+- [ ] Beta 3: real controllers joining and leaving, "no limit" after a hitch, the first start's stutter, every start at
+      your frame rate
 - [ ] Beta 2: smear with DLSS / FSR in motion, DLSS sharpness, gas around Sackboy, prize bubbles
 - [ ] Beta 2 defaults: frame generation Off, the Upscaler your GPU starts with, the setup's Trophies step
-- [ ] Anything worse than beta 1 or beta 4
+- [ ] Anything worse than beta 2, beta 1 or 0.1.6 beta 4
 - [ ] One report per test, with which switch was on

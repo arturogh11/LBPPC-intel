@@ -2,7 +2,7 @@
 
 **Draft: not published**
 
-<!-- DRAFT for Ethan: check every line against the final 0.2.0 build and the 0.2.0-beta1 test results before
+<!-- DRAFT for Ethan: check every line against the final 0.2.0 build and the 0.2.0 beta 1 to 3 test results before
      publishing, fill in the tester names, and delete this comment. -->
 
 LBPPC 0.2.0 is our biggest release yet: a 60 fps mode, a much bigger in-game menu, trophies, video recording, local
@@ -19,8 +19,8 @@ turn them on.
 
 - **Set the game up again once.** In the launcher, press **Set up...** next to the game folder and go through it
   with your game (and 1.28 update) folder. The voice fixes below change files during setup.
-- **The first start is slower.** The shader cache is rebuilt once, so the first minutes may stutter. After that it is
-  back to normal.
+- **The first start is slower.** The shader cache is rebuilt once ("Preparing shaders" in the launcher), so the first
+  minutes may stutter. After that it is back to normal.
 - Your settings and saves are kept in your `user` folder. Back it up before you update, to be safe.
 
 ## What's new
@@ -59,6 +59,9 @@ The menu is in English for now.
   between. If you chose 30 yourself, it stays 30.
 - **A change from 30 to a higher rate applies after you restart the game.** The menu tells you when a restart is
   needed.
+- **No limit** climbs back after a hitch instead of staying at 60.
+- **Sessions that ran at 30** although you chose 60 ("LBP3 60fps: unavailable" in the log): the game now looks for the
+  memory its 60 fps mode needs in a wider range. <!-- rare fault, not proven gone: check the beta 3 logs -->
 - **Frame generation works on top of it:** at 60 with FSR 3.1 or DLSS frame generation you get up to 120 frames a
   second on a fast enough display. Frame rate and frame generation are two separate settings, in the launcher and in
   the menu. **Frame generation is now Off by default** (the game's own 60 needs no generated frames, and those made
@@ -136,6 +139,9 @@ list, choose **Import from LittleBigPlanet 3 PC...**.
 
 ### Picture
 
+- **Less shader stutter the first time you play:** LBPPC now comes with a shader list. At the first start your PC
+  prepares the listed shaders from your own game files, then builds them in the background. It covers the intro, the
+  Pod, the menus, the Introduction and The Legend of Bunkum; other places still build theirs as you meet them.
 - **Red and green picture** (#68, #82, #46): the shader cache could mix up two effects, and the picture then showed
   red and green edges until the cache was deleted. The cache now checks every effect when it loads it and never saves
   such a mix-up.
@@ -195,6 +201,11 @@ list, choose **Import from LittleBigPlanet 3 PC...**.
 - **Show / Hide** next to the password on the Online page.
 - **"Game exited with ..."**: when the game closes by itself, the log now ends with a code that tells us how it
   ended. Please send a report (**Make a report**, at the bottom of the launcher) after every crash.
+
+### Controllers
+
+- **Controllers in the background** now works for button presses; before, presses were lost while another window had
+  the focus.
 
 ### Linux
 

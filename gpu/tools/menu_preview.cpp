@@ -403,7 +403,7 @@ void DrawPage(State& st, int page, float k) {
     values.create_hooks = true;
     if (page == MenuRows::PageAbout) {
         Section("LBPPC", k);
-        ImGui::Text("Version %s", "0.2.0-beta2");
+        ImGui::Text("Version %s", "0.2.0-beta3");
         MenuSheet::TrackLast("text", "version", false);
         for (int i = 0; i < MenuRows::AboutCount(); ++i) {
             const MenuRows::AboutBlock& block = MenuRows::About(i);
