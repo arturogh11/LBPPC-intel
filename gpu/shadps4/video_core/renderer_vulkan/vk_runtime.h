@@ -80,6 +80,8 @@ public:
     /// lbppc (debug): the image's first mip and layer as it stands after the commands recorded so far,
     /// written to `path` as raw texels once the GPU has done them.
     void DumpImage(VideoCore::Image* image, const std::string& path);
+    /// lbppc debug: a buffer range to a file once the GPU is done (LBPPC_SYNC_DUMP).
+    void DumpBuffer(const VideoCore::Buffer* src, u64 offset, u64 size, const std::string& path);
 
     void CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst);
 

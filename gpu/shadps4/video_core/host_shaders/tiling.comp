@@ -99,6 +99,16 @@ layout (set = 0, binding = 1, scalar) buffer OutputBuf {
     BLOCK_TYPE linear_data[];
 };
 
+#if BITS_PER_PIXEL < 32
+// lbppc-intel: the detiler writes 8/16-bit texels a whole 32-bit word at a time. Separate
+// invocations storing neighbouring bytes of one word lost some of them on Intel's Gen9 driver
+// (R8 glyph atlases came out as stripes, text was missing).
+#define TEXELS_PER_WORD (32 / BITS_PER_PIXEL)
+layout (set = 0, binding = 1, scalar) buffer OutputWords {
+    uint32_t linear_words[];
+};
+#endif
+
 layout (set = 0, binding = 2, scalar) uniform TilingInfo {
     uint bank_swizzle;
     uint num_slices;
@@ -424,7 +434,37 @@ uint GetMipLevel(inout uint texel) {
     return mip;
 }
 
+uint TiledOffsetOf(uint texel) {
+    uint mip = GetMipLevel(texel);
+    uint pitch = info.mips[mip].pitch;
+    uint height = info.mips[mip].height;
+    uint tiled_offset = info.mips[mip].offset;
+    uint x = texel % pitch;
+    uint y = (texel / pitch) % height;
+    uint slice = texel / (pitch * height);
+#if IS_MACRO_TILED
+    tiled_offset += ComputeSurfaceAddrFromCoordMacroTiled(x, y, slice, pitch, height, 0);
+#else
+    tiled_offset += ComputeSurfaceAddrFromCoordMicroTiled(x, y, slice, pitch, height, 0);
+#endif
+    return tiled_offset;
+}
+
 void main() {
+#if BITS_PER_PIXEL < 32
+    if (IS_TILER == 0) {
+        // One invocation per 32-bit word of the linear image (TileManager::DetileImage).
+        const uint word = gl_GlobalInvocationID.x;
+        uint32_t packed = 0;
+        for (uint k = 0; k < TEXELS_PER_WORD; ++k) {
+            const uint value = uint(tiled_data[TiledOffsetOf(word * TEXELS_PER_WORD + k) /
+                                               BYTES_PER_PIXEL]);
+            packed |= value << (k * BITS_PER_PIXEL);
+        }
+        linear_words[word] = packed;
+        return;
+    }
+#endif
     uint texel = gl_GlobalInvocationID.x;
     uint mip = GetMipLevel(texel);
     uint pitch = info.mips[mip].pitch;

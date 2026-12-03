@@ -196,6 +196,15 @@ vk::Pipeline TileManager::GetTilingPipeline(const ImageInfo& info, bool is_tiler
 void TileManager::RecordTilingDispatch(vk::Pipeline pipeline, const vk::DescriptorBufferInfo& tiled,
                                        const vk::DescriptorBufferInfo& linear,
                                        const vk::DescriptorBufferInfo& params, u32 dim_x) {
+    const u64 align = instance.StorageMinAlignment();
+    if (align > 1 && (tiled.offset % align != 0 || linear.offset % align != 0)) {
+        static u32 reported = 0;
+        if (reported++ < 10) {
+            std::printf("Tiling: storage buffer offset not aligned to %llu: tiled %#llx linear %#llx\n",
+                        (unsigned long long)align, (unsigned long long)tiled.offset,
+                        (unsigned long long)linear.offset);
+        }
+    }
     scheduler.Record([pipeline, layout = *pl_layout, tiled, linear, params,
                       dim_x](vk::CommandBuffer cmdbuf) {
         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline);
@@ -267,7 +276,9 @@ std::pair<const Buffer*, u64> TileManager::DetileImage(const VideoCore::Buffer* 
         .offset = staging.offset,
         .range = info.guest_size,
     };
-    const auto dim_x = static_cast<u32>((info.guest_size / (info.num_bits / 8)) / 64);
+    // lbppc-intel: 8/16-bit texels are detiled a 32-bit word per invocation (tiling.comp).
+    const u64 unit_bytes = info.num_bits < 32 ? 4 : info.num_bits / 8;
+    const auto dim_x = static_cast<u32>((info.guest_size / unit_bytes) / 64);
     // bbport: recorded with copies of the descriptor infos (threaded recording).
     RecordTilingDispatch(GetTilingPipeline(info, false), tiled_buffer_info, linear_buffer_info,
                          params_buffer_info, dim_x);

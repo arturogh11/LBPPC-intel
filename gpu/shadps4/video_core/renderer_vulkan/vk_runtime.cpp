@@ -15,9 +15,15 @@
 #include "video_core/host_shaders/image_to_words_comp.h"
 #include "video_core/host_shaders/masked_fill_comp.h"
 #include "video_core/host_shaders/fill_words_comp.h"
+#include "video_core/lbppc_live.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include <vk_mem_alloc.h>
 #include "video_core/texture_cache/image.h"
+
+namespace VideoCore {
+// lbppc debug (LBPPC_WATCH_DISPLAY), texture_cache.cpp.
+void WatchImage(const char* what, const Image& image, u32 slice, ImageId id);
+} // namespace VideoCore
 
 #include <vulkan/vulkan_format_traits.hpp>
 
@@ -408,6 +414,13 @@ void Runtime::CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer* 
         CopyBufferCompute(src, dst, copies)) {
         return;
     }
+    // lbppc-intel test: live copy_all_compute=1: every buffer copy with a host-memory side too.
+    if (LbppcLive::Value("copy_all_compute", 0) == 1 &&
+        (src->mem_type != VideoCore::MemoryType::DeviceLocal ||
+         dst->mem_type != VideoCore::MemoryType::DeviceLocal) &&
+        CopyBufferCompute(src, dst, copies)) {
+        return;
+    }
 
     // bbport: many regions (HLE copy shaders) are tracked as one bounding range per buffer:
     // conservative for barriers, and two tree lookups instead of two per region.
@@ -536,16 +549,19 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
                           std::span<const vk::BufferImageCopy> upload_copies) {
     // lbppc-intel: copyBufferToImage out of the sparse arena reads zeros on Intel: the bytes go
     // through a staging buffer by the compute copy first.
-    // Out of host-memory staging too: copyBufferToImage from it also came out empty (linear
-    // textures such as the UI glyph atlas: no text anywhere). LBPPC_UPLOAD_DETOUR=0/1 overrides.
+    // lbppc-intel: copyBufferToImage out of host-memory staging also comes out empty on Intel's
+    // Gen9 Windows driver (linear textures such as the UI glyph atlas: no text anywhere); those
+    // go through the compute copy too. LBPPC_UPLOAD_DETOUR=0/1 overrides.
     static const bool host_detour = [&] {
         if (const char* env = std::getenv("LBPPC_UPLOAD_DETOUR")) {
             return env[0] == '1';
         }
         return instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
     }();
+    const u64 live_detour = LbppcLive::Value("upload_detour", 2);
     const bool detour = SparseDetour(instance, src) ||
-                        (host_detour && src->mem_type != VideoCore::MemoryType::DeviceLocal);
+                        ((live_detour == 2 ? host_detour : live_detour == 1) &&
+                         src->mem_type != VideoCore::MemoryType::DeviceLocal);
     if (detour && !upload_copies.empty()) {
         u64 lo = ~0ull, hi = 0;
         for (const auto& copy : upload_copies) {
@@ -568,6 +584,7 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
             return;
         }
     }
+    VideoCore::WatchImage("upload", *dst, 0, {});
     SetBackingSamples(dst, dst->info.num_samples, false);
     scheduler.EndRendering();
     const TransferMark mark{*this, "image upload", *dst};
@@ -602,7 +619,11 @@ void Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
                             std::span<const vk::BufferImageCopy> download_copies) {
     // lbppc-intel: copyImageToBuffer into the sparse arena is lost on Intel: into a staging
     // buffer first, then into the arena by the compute copy.
-    if (SparseDetour(instance, dst) && !download_copies.empty()) {
+    // lbppc-intel test: live download_detour=1: downloads into host memory the same way.
+    const bool download_detour =
+        SparseDetour(instance, dst) || (LbppcLive::Value("download_detour", 0) == 1 &&
+                                        dst->mem_type != VideoCore::MemoryType::DeviceLocal);
+    if (download_detour && !download_copies.empty()) {
         u64 lo = ~0ull, hi = 0;
         for (const auto& copy : download_copies) {
             lo = std::min<u64>(lo, copy.bufferOffset);
@@ -630,14 +651,15 @@ void Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
     // lbppc-intel: copyImageToBuffer writes are lost on Intel's Gen9 Windows driver (render
     // targets written back to game memory kept stale data: the Pod scene came back as a G-buffer
     // clear colour, so only bloom reached the screen). A compute shader copies instead.
-    // LBPPC_DOWNLOAD_COMPUTE=0/1 overrides.
+    // LBPPC_DOWNLOAD_COMPUTE=0/1 overrides; live download_compute=0/1 too.
     static const bool download_compute = [&] {
         if (const char* env = std::getenv("LBPPC_DOWNLOAD_COMPUTE")) {
             return env[0] == '1';
         }
         return instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
     }();
-    if (download_compute && !download_copies.empty() &&
+    const u64 live_download = LbppcLive::Value("download_compute", 2);
+    if ((live_download == 2 ? download_compute : live_download == 1) && !download_copies.empty() &&
         DownloadImageCompute(src, dst, download_copies)) {
         return;
     }
@@ -670,6 +692,7 @@ void Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
 }
 
 void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
+    VideoCore::WatchImage("copy_image", *dst, 0, {});
     const u32 num_mips = std::min(src->info.resources.levels, dst->info.resources.levels);
 
     // Format mismatch warning (safe but useful)
@@ -772,6 +795,7 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
 
 void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
                                   const VideoCore::Buffer* buffer, u64 offset) {
+    VideoCore::WatchImage("copy_image_buf", *dst, 0, {});
     const u32 num_mips = std::min(src->info.resources.levels, dst->info.resources.levels);
     const u32 num_layers = std::min(src->info.resources.layers, dst->info.resources.layers);
     ASSERT(src->info.resources.layers == dst->info.resources.layers && num_mips == 1);
@@ -834,6 +858,7 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
 }
 
 void Runtime::CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32 slice) {
+    VideoCore::WatchImage("copy_mip", *dst, 0, {});
     const auto dst_dim = dst->info.props.is_block ? 2 : 0;
     const auto mip_block_w = std::max(dst->info.size.width >> (mip + dst_dim), 1u);
     const auto mip_block_h = std::max(dst->info.size.height >> (mip + dst_dim), 1u);
@@ -889,6 +914,7 @@ void Runtime::CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32
 }
 
 void Runtime::CopyIntoRows(VideoCore::Image* src, VideoCore::Image* dst, u32 dst_y) {
+    VideoCore::WatchImage("copy_rows", *dst, 0, {});
     const vk::ImageCopy image_copy{
         .srcSubresource{.aspectMask = src->aspect_mask, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
         .dstSubresource{.aspectMask = dst->aspect_mask, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
@@ -952,7 +978,76 @@ void Runtime::DumpImage(VideoCore::Image* image, const std::string& path) {
     });
 }
 
+void Runtime::DumpBuffer(const VideoCore::Buffer* src, u64 offset, u64 size,
+                         const std::string& path) {
+    // lbppc-intel: out of the sparse arena through the compute copy (see CopyBuffer), unless
+    // LBPPC_DUMP_TRANSFER=1 (to compare both ways).
+    static const bool dump_transfer = std::getenv("LBPPC_DUMP_TRANSFER") != nullptr;
+    if (!dump_transfer && src->mem_type == VideoCore::MemoryType::Sparse &&
+        instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows && !((offset | size) & 3)) {
+        auto tmp = std::make_shared<VideoCore::Buffer>(instance, 0, size,
+                                                       VideoCore::MemoryType::HostCached, "dump");
+        scheduler.EndRendering();
+        const vk::BufferCopy region{offset, 0, size};
+        if (CopyBufferCompute(src, tmp.get(), std::span{&region, 1})) {
+            FlushBarriers();
+            scheduler.Record([](vk::CommandBuffer cmdbuf) {
+                const vk::MemoryBarrier2 after{
+                    .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+                    .srcAccessMask = vk::AccessFlagBits2::eShaderStorageWrite,
+                    .dstStageMask = vk::PipelineStageFlagBits2::eHost,
+                    .dstAccessMask = vk::AccessFlagBits2::eHostRead,
+                };
+                cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &after});
+            });
+            scheduler.DeferPriorityOperation([tmp, size, path] {
+                tmp->Invalidate(0, size);
+                if (FILE* f = std::fopen(path.c_str(), "wb")) {
+                    std::fwrite(tmp->mapped_data.data(), 1, size, f);
+                    std::fclose(f);
+                }
+            });
+            return;
+        }
+    }
+    const VkBufferCreateInfo buffer_ci{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                       .size = size,
+                                       .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+    const VmaAllocationCreateInfo alloc_ci{
+        .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST};
+    VkBuffer buffer{};
+    VmaAllocation allocation{};
+    VmaAllocationInfo info{};
+    if (vmaCreateBuffer(instance.GetAllocator(), &buffer_ci, &alloc_ci, &buffer, &allocation,
+                        &info) != VK_SUCCESS) {
+        return;
+    }
+    scheduler.EndRendering();
+    FlushBarriers();
+    scheduler.Record([src = src->Handle(), buffer, offset, size](vk::CommandBuffer cmdbuf) {
+        const vk::MemoryBarrier2 before{
+            .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite,
+            .dstStageMask = vk::PipelineStageFlagBits2::eCopy,
+            .dstAccessMask = vk::AccessFlagBits2::eTransferRead,
+        };
+        cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &before});
+        cmdbuf.copyBuffer(src, buffer, vk::BufferCopy{offset, 0, size});
+    });
+    scheduler.DeferPriorityOperation([allocator = instance.GetAllocator(), buffer, allocation, info,
+                                      size, path] {
+        vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
+        if (FILE* f = std::fopen(path.c_str(), "wb")) {
+            std::fwrite(info.pMappedData, 1, size, f);
+            std::fclose(f);
+        }
+        vmaDestroyBuffer(allocator, buffer, allocation);
+    });
+}
+
 void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
+    VideoCore::WatchImage("copy_color", *dst, 0, {});
     if (src->info.num_samples == 1 && dst->info.num_samples == 1) {
         if (instance.IsMaintenance8Supported() ||
             src->info.props.is_depth == dst->info.props.is_depth) {
@@ -992,6 +1087,7 @@ void Runtime::CopyColorAndDepth(VideoCore::Image* src, VideoCore::Image* dst) {
 
 void Runtime::CopyDepthStencil(VideoCore::Image* src, VideoCore::Image* dst,
                                const VideoCore::SubresourceRange& sub_range) {
+    VideoCore::WatchImage("copy_ds", *dst, 0, {});
     scheduler.EndRendering();
 
     bool needs_flush =
@@ -1037,6 +1133,7 @@ void Runtime::CopyDepthStencil(VideoCore::Image* src, VideoCore::Image* dst,
 void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
                            const VideoCore::SubresourceRange& src_range,
                            const VideoCore::SubresourceRange& dst_range) {
+    VideoCore::WatchImage("resolve", *dst, 0, {});
     SetBackingSamples(dst, 1, false);
     scheduler.EndRendering();
 
@@ -1108,6 +1205,7 @@ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
 
 void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRange& range,
                          const vk::ClearValue& clear_value) {
+    VideoCore::WatchImage("clear", *dst, 0, {});
     scheduler.EndRendering();
 
     const bool needs_flush =
@@ -1305,6 +1403,17 @@ void Runtime::SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool c
         return;
     }
     ASSERT_MSG(!image->info.props.is_depth, "Swapping samples is only valid for color images");
+    // intel debug: sample count swaps of color images (forced to the depth's count on GPUs
+    // without mixed-sample attachments); the first 40 and then every 500th.
+    {
+        static u32 swaps = 0;
+        ++swaps;
+        if (swaps <= 40 || swaps % 500 == 0) {
+            std::printf("Backing swap #%u: image %#llx %ux%u samples %u -> %u, copy %d\n", swaps,
+                        (unsigned long long)info.guest_address, info.size.width, info.size.height,
+                        backing->num_samples, num_samples, int(copy_backing));
+        }
+    }
     VideoCore::Image::BackingImage* new_backing;
     auto it = std::ranges::find(backing_images, num_samples,
                                 &VideoCore::Image::BackingImage::num_samples);

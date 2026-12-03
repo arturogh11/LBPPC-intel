@@ -30,6 +30,9 @@ const char* Path() {
     return "lbppc.ini";
 }
 
+/// A preset came from lbppc.ini or BB_UPSCALE_PRESET (ConfigureSlowGpu keeps it).
+bool preset_chosen = false;
+
 float Clamp(float v, float lo, float hi) {
     return std::clamp(v, lo, hi);
 }
@@ -79,6 +82,10 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.frame_gen_fit_display = i != 0;
     } else if (key == "preset") {
         v.preset = std::clamp(i, 0, PresetCount - 1);
+        preset_chosen = true;
+    } else if (key == "render_scale") {
+        v.render_scale = i <= 0 ? 0 : std::clamp(i, 20, 100);
+        if (i > 0) preset_chosen = true;
     } else if (key == "sharpen") {
         v.sharpen = i != 0;
     } else if (key == "sharpness") {
@@ -226,6 +233,20 @@ void ConfigureUpscalerSupport(bool fsr4, bool fsr411, const char* fsr411_problem
     }
 }
 
+void ConfigureSlowGpu(bool slow) {
+    auto& v = Get();
+    if (const char* env = std::getenv("LBPPC_SLOW_GPU")) {
+        slow = env[0] == '1';
+    }
+    if (!slow || preset_chosen || FixedRenderSession()) {
+        return;
+    }
+    v.preset = Balanced;
+    v.startup_preset = Balanced;
+    std::printf("Speed: slow GPU, scene drawn at %s (no preset chosen yet; the menu changes it)\n",
+                PresetName(Balanced));
+}
+
 void ConfigureFg401Support(bool available, const char* problem, int provider) {
     auto& v = Get();
     auto& supported = provider == FrameGenFsr402 ? v.fg402_supported : v.fg401_supported;
@@ -341,12 +362,18 @@ void Save() {
     std::fprintf(file, "output_res=%dx%d\n", OutputWidths[v.output_res], OutputHeights[v.output_res]);
     std::fprintf(file, "mute_unfocused=%d\n", int(v.mute_unfocused.load()));
     std::fprintf(file, "sharp_ui=%d\n", int(v.sharp_ui.load()));
+    std::fprintf(file, "render_scale=%d\n", v.render_scale.load());
     std::fclose(file);
 }
 
 float PresetScale(int preset) {
     static constexpr float scales[PresetCount] = {1.0f, 1.5f, 1.7f, 2.0f, 3.0f};
     return scales[std::clamp(preset, 0, PresetCount - 1)];
+}
+
+int CustomRenderScale() {
+    const int percent = Get().render_scale.load(std::memory_order_relaxed);
+    return percent <= 0 ? 0 : std::clamp(percent, 20, 100);
 }
 
 const char* PresetName(int preset) {

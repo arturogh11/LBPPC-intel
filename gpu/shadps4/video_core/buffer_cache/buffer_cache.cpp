@@ -483,6 +483,7 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     }
     if (is_written) {
         gpu_modified_ranges.Add(device_addr, size);
+        WatchBufferWrite(device_addr, size, g_watch_pgm.load(std::memory_order_relaxed));
     }
     return {arena, arena->Offset(device_addr)};
 }
@@ -521,6 +522,17 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(VAddr device_add
 
 bool BufferCache::IsRegionCpuModified(VAddr addr, size_t size) {
     return memory_tracker->IsRegionCpuModified(addr, size);
+}
+
+bool BufferCache::DebugIsResident(VAddr addr, size_t size) {
+    bool gap = false;
+    resident_ranges.ForEachGap(addr >> block_shift, ((addr + size - 1) >> block_shift) + 1,
+                               [&](u64, u64) { gap = true; });
+    return !gap;
+}
+
+void BufferCache::DebugMarkCpuModified(VAddr addr, size_t size) {
+    memory_tracker->MarkRegionAsCpuModified(addr, size);
 }
 
 bool BufferCache::IsRegionGpuModified(VAddr addr, size_t size) {
@@ -864,7 +876,13 @@ u32 BufferCache::WriteBackImages(VAddr device_addr, u64 size) {
         if (copies.empty()) {
             continue;
         }
+        if (const auto path = SyncDumpPath(address, "image_before_writeback"); !path.empty()) {
+            runtime.DumpImage(&image, path);
+        }
         tile_manager.TileImage(image, copies, arena, offset);
+        if (const auto path = SyncDumpPath(address, "memory_after_writeback"); !path.empty()) {
+            runtime.DumpBuffer(arena, offset, image_size, path);
+        }
         image.flags &= ~ImageFlagBits::NotInBuffer;
         ++written;
     }
@@ -1312,6 +1330,15 @@ void BufferCache::SubmitPendingArenaBinds(Vulkan::SubmitInfo& info) {
     }
     ASSERT_MSG(submit_result == vk::Result::eSuccess, "Game memory binding failed: {}",
                vk::to_string(submit_result));
+    // lbppc-intel test: LBPPC_BIND_WAIT=1 waits for the binds to finish before the submission
+    // that uses them (uploads into newly bound game memory read back as zeros on Intel).
+    static const bool bind_wait = [] {
+        const char* env = std::getenv("LBPPC_BIND_WAIT");
+        return env && env[0] == '1';
+    }();
+    if (bind_wait) {
+        (void)instance.GetGraphicsQueue().waitIdle();
+    }
 
     pending_binds.clear();
 }

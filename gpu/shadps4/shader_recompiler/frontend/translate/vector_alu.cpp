@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cmath>
+#include <cstdlib>
+
 #include "shader_recompiler/frontend/opcodes.h"
 #include "shader_recompiler/frontend/translate/translate.h"
 #include "shader_recompiler/ir/attribute.h"
@@ -609,6 +612,25 @@ void Translator::V_MUL_LEGACY_F32(const GcnInst& inst) {
     // Standard IEEE multiply would produce NaN for 0 * Inf.
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
     const IR::F32 src1{GetSrc<IR::F32>(inst.src[1])};
+    // lbppc-intel speed: by a finite non-zero constant the legacy rule changes nothing but the
+    // sign of a zero result, so it is a plain multiply (two compares and a select fewer; LBP3's
+    // materials have dozens). LBPPC_FAST_LEGACY_MUL=1 (risky): every legacy multiply is plain,
+    // and 0 * inf gives NaN instead of 0.
+    static const bool fast_all = [] {
+        const char* env = std::getenv("LBPPC_FAST_LEGACY_MUL");
+        return env && env[0] == '1';
+    }();
+    const auto plain_constant = [](const IR::F32& v) {
+        if (!v.IsImmediate()) {
+            return false;
+        }
+        const float f = v.F32();
+        return f != 0.0f && std::isfinite(f);
+    };
+    if (fast_all || plain_constant(src0) || plain_constant(src1)) {
+        SetDst(inst.dst[0], ir.FPMul(src0, src1));
+        return;
+    }
     const IR::F32 zero{ir.Imm32(0.0f)};
     const IR::U1 src0_zero{ir.FPEqual(src0, zero)};
     const IR::U1 src1_zero{ir.FPEqual(src1, zero)};

@@ -300,6 +300,9 @@ void SetupCapabilities(const Info& info, const Profile& profile, const RuntimeIn
     }
     if (info.uses_group_quad) {
         ctx.AddCapability(spv::Capability::GroupNonUniformQuad);
+        if (info.hw_stage == HwStage::Fragment && profile.needs_quad_broadcast_emulation) {
+            ctx.AddCapability(spv::Capability::DerivativeControl);
+        }
     }
     if (info.uses_group_shuffle) {
         ctx.AddCapability(spv::Capability::GroupNonUniformShuffle);

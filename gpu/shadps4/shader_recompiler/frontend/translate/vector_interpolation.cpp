@@ -135,6 +135,13 @@ void Translator::V_INTERP_MOV_F32(const GcnInst& inst) {
         if (old_flat || !interpolated) {
             interp.primary = Qualifier::Flat;
         }
+        static const bool log_mov = std::getenv("LBPPC_LOG_INTERP_MOV") != nullptr;
+        if (log_mov) {
+            std::printf("InterpMov ps %016llx attr %u chan %u sel %u flatattr %u -> %s\n",
+                        (unsigned long long)info.pgm_hash, attr_index,
+                        u32(inst.control.vintrp.chan), src_select, u32(attr.is_flat),
+                        interp.primary == Qualifier::Flat ? "flat" : "interpolated");
+        }
         SetDst(inst.dst[0], ir.GetAttribute(attrib, inst.control.vintrp.chan));
     }
 }

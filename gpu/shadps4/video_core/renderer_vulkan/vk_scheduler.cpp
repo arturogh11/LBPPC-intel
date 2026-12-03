@@ -71,6 +71,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
         return;
     }
     EndRendering();
+    DebugFullBarrier();
     is_rendering = true;
     render_state = new_state;
 
@@ -142,6 +143,33 @@ void Scheduler::EndRendering() {
     }
     is_rendering = false;
     Record([](vk::CommandBuffer cmdbuf) { cmdbuf.endRendering(); });
+    DebugFullBarrier();
+}
+
+void Scheduler::DebugFullBarrier() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("BB_FULL_BARRIERS");
+        const bool on = env && env[0] == '1';
+        if (on) {
+            std::printf("Debug: full barriers between passes and dispatches (BB_FULL_BARRIERS=1)\n");
+        }
+        return on;
+    }();
+    if (!enabled || is_rendering) {
+        return;
+    }
+    Record([](vk::CommandBuffer cmdbuf) {
+        const vk::MemoryBarrier2 barrier = {
+            .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .srcAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+            .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .dstAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+        };
+        cmdbuf.pipelineBarrier2(vk::DependencyInfo{
+            .memoryBarrierCount = 1,
+            .pMemoryBarriers = &barrier,
+        });
+    });
 }
 
 void Scheduler::TraceDirectRecording(void* caller) {

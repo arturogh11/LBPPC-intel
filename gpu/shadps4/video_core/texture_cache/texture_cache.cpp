@@ -1,12 +1,15 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+﻿// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <boost/container/small_vector.hpp>
+#include "video_core/lbppc_live.h"
 #include <filesystem>
 #include <format>
+#include <map>
+#include <mutex>
 #include <set>
 #include <xxhash.h>
 
@@ -25,6 +28,7 @@
 #include "video_core/page_manager.h"
 #include "video_core/texture_cache/key_prompts.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+#include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -97,18 +101,31 @@ TextureCache::~TextureCache() = default;
 
 void TextureCache::ProcessDownloadImages() {
     std::unique_lock lk{download_images_mutex};
+    // lbppc debug: live log_downloads=1 prints the images read back (about once a second).
+    static u32 log_calls = 0;
+    const bool log = !download_images.empty() && LbppcLive::Value("log_downloads", 0) == 1 &&
+                     ++log_calls % 8 == 1;
     for (const ImageId image_id : download_images) {
+        if (log) {
+            const auto& image = slot_images[image_id];
+            std::printf("Readback: %#llx %ux%u fmt %d tiled %d rt %d storage %d gpu_mod %d\n",
+                        (unsigned long long)image.info.guest_address, image.info.size.width,
+                        image.info.size.height, int(image.info.pixel_format),
+                        int(image.info.props.is_tiled), int(image.usage.render_target),
+                        int(image.usage.storage),
+                        int(True(image.flags & ImageFlagBits::GpuModified)));
+        }
         // lbppc: a readback waits for the GPU to finish everything recorded (37-107 ms a frame
         // in a level on an Intel HD 630, the GPU idle meanwhile). Images read back every frame
         // (LBP3: a 64x512 target and a 64x32 storage image) go asynchronously once they have
         // been read back 30 times; one-off ones (costume and level icons, read by the CPU right
-        // after the fence) stay synchronous. LBPPC_ASYNC_READBACK=0 turns it off.
+        // after the fence) stay synchronous. LBPPC_ASYNC_READBACK=0 / live async_readback=0: off.
         static const bool async_enabled = [] {
             const char* env = std::getenv("LBPPC_ASYNC_READBACK");
             return !(env && env[0] == '0');
         }();
         bool sync = true;
-        if (async_enabled) {
+        if (async_enabled && LbppcLive::Value("async_readback", 1) != 0) {
             u32& count = readback_counts[slot_images[image_id].info.guest_address];
             count = std::min(count + 1, 1000u);
             sync = count <= 30;
@@ -206,6 +223,41 @@ void TextureCache::InvalidateMemory(VAddr addr, size_t size) {
             MarkAsMaybeDirty(image_id, image);
         }
     });
+}
+
+void TextureCache::DebugListImagesAt(VAddr address, u64 size) {
+    std::scoped_lock lock{mutex};
+    std::printf("Images at %#llx (tick now %llu):\n", (unsigned long long)address,
+                (unsigned long long)scheduler.CurrentTick());
+    ForEachImageInRegion(address, size, [&](ImageId image_id, Image& image) {
+        std::printf("  uid %u at %#llx size %#llx %s %ux%u layers %u mips %u tile %u pitch %u "
+                    "type %u depth %u flags %#x tick %llu target %u\n",
+                    image_id.index, (unsigned long long)image.info.guest_address,
+                    (unsigned long long)image.info.guest_size,
+                    vk::to_string(image.info.pixel_format).c_str(), image.info.size.width,
+                    image.info.size.height, image.info.resources.layers,
+                    image.info.resources.levels, u32(image.info.tile_mode), image.info.pitch,
+                    u32(image.info.type), u32(image.info.props.is_depth), u32(image.flags),
+                    (unsigned long long)image.tick_accessed_last, u32(image.usage.render_target));
+    });
+    std::fflush(stdout);
+}
+
+ImageId TextureCache::FindLatestImageAt(VAddr address) {
+    std::scoped_lock lock{mutex};
+    ImageId best{};
+    u64 best_tick = 0;
+    ForEachImageInRegion(address, 4, [&](ImageId image_id, Image& image) {
+        if (image.info.guest_address != address || image.info.type != AmdGpu::ImageType::Color2D ||
+            image.info.props.is_depth) {
+            return;
+        }
+        if (!best || image.tick_accessed_last >= best_tick) {
+            best = image_id;
+            best_tick = image.tick_accessed_last;
+        }
+    });
+    return best;
 }
 
 void TextureCache::InvalidateMemoryFromGPU(VAddr address, size_t max_size) {
@@ -593,15 +645,223 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
     return {merged_image_id, -1, -1};
 }
 
+static std::mutex& WatchMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+static std::map<std::pair<VAddr, u64>, std::map<std::string, u64>>& WatchCounts() {
+    static std::map<std::pair<VAddr, u64>, std::map<std::string, u64>> counts;
+    return counts;
+}
+
+// The order of watched events within a frame: every 600 flips, two frames are traced.
+static bool g_watch_seq_on = false;
+static std::string g_watch_seq;
+static std::string g_watch_seq_last;
+static u32 g_watch_seq_repeat = 0;
+static void WatchSeq(const std::string& event) {
+    if (!g_watch_seq_on) {
+        return;
+    }
+    if (event == g_watch_seq_last) {
+        ++g_watch_seq_repeat;
+        return;
+    }
+    if (g_watch_seq_repeat) {
+        g_watch_seq += std::format("x{}", g_watch_seq_repeat + 1);
+    }
+    g_watch_seq += " " + event;
+    g_watch_seq_last = event;
+    g_watch_seq_repeat = 0;
+}
+
+static std::atomic<bool> g_sync_dump_armed{false};
+static std::atomic<u32> g_sync_dump_seq{0};
+
+std::string SyncDumpPath(VAddr address, const char* step) {
+    // A comma-separated list of hex addresses.
+    static const std::vector<VAddr> dump_addrs = [] {
+        std::vector<VAddr> list;
+        const char* env = std::getenv("LBPPC_SYNC_DUMP_ADDR");
+        for (const char* p = env; p && *p;) {
+            char* end = nullptr;
+            const VAddr value = std::strtoull(p, &end, 16);
+            if (end == p) {
+                break;
+            }
+            list.push_back(value);
+            p = *end == ',' ? end + 1 : end;
+        }
+        return list;
+    }();
+    // lbppc debug: also the live switch dump_addr=<low 32 bits of the address>,...
+    const bool live_hit = LbppcLive::File() && g_sync_dump_armed.load() &&
+                          LbppcLive::ListHas("dump_addr", u32(address));
+    if (!live_hit && (dump_addrs.empty() || !g_sync_dump_armed.load() ||
+                      std::find(dump_addrs.begin(), dump_addrs.end(), address) ==
+                          dump_addrs.end())) {
+        return {};
+    }
+    const char* dir = std::getenv("LBPPC_SYNC_DUMP_DIR");
+    const u32 seq = g_sync_dump_seq.fetch_add(1);
+    std::printf("SyncDump %02u %s %#llx\n", seq, step, (unsigned long long)address);
+    return std::format("{}/{:02}_{:x}_{}.raw", dir && *dir ? dir : ".", seq, address & 0xffffffff,
+                       step);
+}
+
+bool SyncDumpArmed() {
+    return g_sync_dump_armed.load(std::memory_order_relaxed);
+}
+
+static void SyncDumpTick() {
+    static const char* trigger = std::getenv("LBPPC_SYNC_DUMP_TRIGGER");
+    if (g_sync_dump_armed.exchange(false)) {
+        std::printf("SyncDump: frame done\n");
+    }
+    if (trigger && std::remove(trigger) == 0) {
+        std::printf("SyncDump: armed for the next frame\n");
+        g_sync_dump_armed.store(true);
+    }
+}
+
+static std::set<VAddr>& WatchDisplaySources() {
+    static std::set<VAddr> sources;
+    return sources;
+}
+
+void WatchBufferWrite(VAddr address, u64 size, u64 pgm) {
+    static const bool watch_display = [] {
+        const char* env = std::getenv("LBPPC_WATCH_DISPLAY");
+        return env && env[0] == '1';
+    }();
+    if (!watch_display) {
+        return;
+    }
+    std::scoped_lock lock{WatchMutex()};
+    for (const VAddr source : WatchDisplaySources()) {
+        // Display sources here are 1920x1080 32-bit images (0x7f8000 bytes); an overlap test
+        // with that size is enough for this diagnostic.
+        if (address < source + 0x7f8000 && source < address + size) {
+            WatchCounts()[{source, 0}][std::format("bufwrite_pgm_{:016x}", pgm)] += 1;
+            WatchSeq(std::format("bufwrite@{:x}", source & 0xffffffff));
+            static u32 lines = 0;
+            if (++lines <= 40) {
+                std::printf("WatchBuf %#llx: written by pgm %016llx at %#llx size %#llx\n",
+                            (unsigned long long)source, (unsigned long long)pgm,
+                            (unsigned long long)address, (unsigned long long)size);
+            }
+        }
+    }
+}
+
+void WatchImage(const char* what, const Image& image, u32 slice, ImageId id);
+
+void WatchDisplaySummary(const Image& presented) {
+    static const bool watch_display = [] {
+        const char* env = std::getenv("LBPPC_WATCH_DISPLAY");
+        return env && env[0] == '1';
+    }();
+    if (!watch_display) {
+        // The trace/dump trigger works without the (heavier) display watch too.
+        SyncDumpTick();
+        return;
+    }
+    WatchImage("present", presented, 0, {});
+    SyncDumpTick();
+    {
+        std::scoped_lock lock{WatchMutex()};
+        static u32 seq_flips = 0;
+        ++seq_flips;
+        if (g_watch_seq_on) {
+            if (g_watch_seq_repeat) {
+                g_watch_seq += std::format("x{}", g_watch_seq_repeat + 1);
+            }
+            std::printf("WatchSeq frame:%s\n", g_watch_seq.c_str());
+            g_watch_seq.clear();
+            g_watch_seq_last.clear();
+            g_watch_seq_repeat = 0;
+        }
+        g_watch_seq_on = seq_flips % 600 == 0 || seq_flips % 600 == 1;
+    }
+    static u32 flips = 0;
+    static u32 summaries = 0;
+    if (++flips % 120 != 0 || summaries >= 200) {
+        return;
+    }
+    ++summaries;
+    std::scoped_lock lock{WatchMutex()};
+    std::string line = "WatchSummary (last 120 flips):";
+    for (auto& [key, counts] : WatchCounts()) {
+        line += std::format(" [{:#x} uid {}:", key.first, key.second);
+        for (auto& [kind, n] : counts) {
+            line += std::format(" {}={}", kind, n);
+        }
+        line += "]";
+    }
+    std::printf("%s\n", line.c_str());
+    WatchCounts().clear();
+}
+
 // lbppc (debug, lights #9/#32): LBPPC_WATCH_ADDR=<hex>: each distinct use of an image at that address (by image
 // uid and kind of use), so a draw target and a sampled texture that are different images show up.
-static void WatchImage(const char* what, const Image& image, u32 slice, ImageId id) {
-    static const VAddr watch = [] {
+// LBPPC_WATCH_DISPLAY=1 watches every display buffer the same way (intel: flicker between a
+// stale movie frame and black at the Pod).
+void WatchImage(const char* what, const Image& image, u32 slice, ImageId id) {
+    static const VAddr watch_addr = [] {
         const char* env = std::getenv("LBPPC_WATCH_ADDR");
         return env ? VAddr(std::strtoull(env, nullptr, 16)) : VAddr(0);
     }();
-    if (!watch || image.info.guest_address != watch) {
+    static const bool watch_display = [] {
+        const char* env = std::getenv("LBPPC_WATCH_DISPLAY");
+        return env && env[0] == '1';
+    }();
+    // LBPPC_WATCH_RANGE=<hex addr>:<hex size>: any image overlapping that range, once per image and use.
+    static const std::pair<VAddr, u64> watch_range = [] {
+        const char* env = std::getenv("LBPPC_WATCH_RANGE");
+        unsigned long long a = 0, s = 0;
+        if (env && std::sscanf(env, "%llx:%llx", &a, &s) == 2) {
+            return std::pair<VAddr, u64>{VAddr(a), u64(s)};
+        }
+        return std::pair<VAddr, u64>{0, 0};
+    }();
+    if (watch_range.second && image.info.guest_address < watch_range.first + watch_range.second &&
+        watch_range.first < image.info.guest_address + image.info.guest_size) {
+        static std::mutex range_mutex;
+        static std::set<std::pair<u64, std::string>> range_seen;
+        std::scoped_lock lock{range_mutex};
+        if (range_seen.insert({image.image_uid, what}).second && range_seen.size() < 200) {
+            std::printf("WatchRange: %s uid %llu at %#llx %ux%u fmt %d tile %d size %#llx\n", what,
+                        (unsigned long long)image.image_uid,
+                        (unsigned long long)image.info.guest_address, image.info.size.width,
+                        image.info.size.height, int(image.info.pixel_format),
+                        int(image.info.tile_mode), (unsigned long long)image.info.guest_size);
+        }
+    }
+    const VAddr watch = image.info.guest_address;
+    // Textures a display draw samples, then every use of images at those addresses.
+    auto& display_sources = WatchDisplaySources();
+    std::string kind = what;
+    bool source = false;
+    if (watch_display) {
+        std::scoped_lock lock{WatchMutex()};
+        if (g_watch_display_draw.load(std::memory_order_relaxed) && kind == "texture") {
+            display_sources.insert(watch);
+            kind = "texture_by_display";
+        }
+        source = display_sources.contains(watch);
+    }
+    if (!(watch_addr && watch == watch_addr) &&
+        !(watch_display && (source || Vulkan::FrameCapture::IsDisplayBuffer(watch)))) {
         return;
+    }
+    what = kind == "texture_by_display" ? "texture_by_display" : what;
+    std::scoped_lock watch_lock{WatchMutex()};
+    if (watch_display) {
+        // Per-image use counts, printed by WatchDisplaySummary every 120 flips.
+        auto& counts = WatchCounts()[{watch, image.image_uid}];
+        counts[what] += 1;
+        WatchSeq(std::format("{}@{:x}", what, watch & 0xffffffff));
     }
     static std::set<std::tuple<std::string, u64, u32>> seen;
     static u64 lines = 0;
@@ -1150,6 +1410,8 @@ void TextureCache::RefreshImage(Image& image) {
         }
         image.hash = hash;
     }
+    WatchImage(True(image.flags & ImageFlagBits::GpuDirty) ? "refresh_gpu" : "refresh_cpu", image, 0,
+               {});
 
     const u32 num_layers = image.info.resources.layers;
     const u32 num_mips = image.info.resources.levels;
@@ -1293,12 +1555,43 @@ void TextureCache::RefreshImage(Image& image) {
 
     const auto [in_buffer, in_offset] =
         buffer_cache.ObtainBufferForImage(image.info.guest_address, image.info.guest_size);
+    // lbppc debug (LBPPC_TEX_LOG, synchronous uploads: toggle DeferredUploads set): whether the
+    // staging copy matches guest memory.
+    if (tex_log && BbToggle::Disabled(BbToggle::DeferredUploads) && !image.usage.render_target &&
+        !in_buffer->mapped_data.empty() && image.info.guest_size >= 1_MB &&
+        Core::Memory::Instance()->ClampRangeSize(VAddr(image.info.guest_address),
+                                                 image.info.guest_size) == image.info.guest_size) {
+        const u8* staged = in_buffer->mapped_data.data() + in_offset;
+        const u8* guest = std::bit_cast<const u8*>(image.info.guest_address);
+        u64 diff = 0, staged_nz = 0;
+        for (u64 i = 0; i < image.info.guest_size; i += 64) {
+            diff += staged[i] != guest[i];
+            staged_nz += staged[i] != 0;
+        }
+        std::printf("lbppc: staging check %#llx: %llu differing samples, staged nonzero %llu "
+                    "(buffer %p offset %#llx)\n",
+                    (unsigned long long)image.info.guest_address, (unsigned long long)diff,
+                    (unsigned long long)staged_nz, (const void*)in_buffer,
+                    (unsigned long long)in_offset);
+    }
+    if (const auto path = SyncDumpPath(image.info.guest_address,
+                                       is_gpu_dirty ? "memory_before_reload_gpu"
+                                                    : "memory_before_reload_cpu");
+        !path.empty()) {
+        std::printf("SyncDump: reload source %s, gpu-modified %d\n",
+                    in_buffer == &buffer_cache.GetStreamBuffer() ? "stream" : "buffer",
+                    int(buffer_cache.IsRegionGpuModified(image.info.guest_address, image.info.guest_size)));
+        runtime.DumpBuffer(in_buffer, in_offset, image.info.guest_size, path);
+    }
     const auto [buffer, offset] = tile_manager.DetileImage(in_buffer, in_offset, image.info);
     for (auto& copy : image_copies) {
         copy.bufferOffset += offset;
     }
 
     runtime.UploadImage(&image, buffer, image_copies);
+    if (const auto path = SyncDumpPath(image.info.guest_address, "image_after_reload"); !path.empty()) {
+        runtime.DumpImage(&image, path);
+    }
 
     // lbppc test: LBPPC_KEY_DUMP_DIR=dir: each icon sheet's first mip as uploaded (untiled BC3), to
     // <hash>.bc3 there, once, to see which quarter is which button (key_prompts.cpp's table).

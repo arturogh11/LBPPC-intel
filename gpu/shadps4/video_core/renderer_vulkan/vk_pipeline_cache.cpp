@@ -394,9 +394,19 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
                    instance.GetDriverID() == vk::DriverId::eMesaKosmickrisp ||
                    instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows;
         }(),
+        .needs_quad_broadcast_emulation = [&] {
+            // lbppc-intel: GCN pixel shaders take derivatives as quad broadcast differences
+            // (lane 1 - lane 0, lane 2 - lane 0). On Intel's Windows driver those came out wrong:
+            // Scaleform's curve coverage (UI cards, glyphs) split along triangle diagonals, no
+            // text. LBPPC_QUAD_EMU=0/1 overrides.
+            // Off by default: the split came from NaN min/max (needs_nan_safe_minmax).
+            const char* env = std::getenv("LBPPC_QUAD_EMU");
+            return env && env[0] == '1';
+        }(),
         .needs_nan_safe_minmax = [&] {
             // lbppc-intel: GCN's v_min/v_max return the other operand for a NaN and its clamp
-            // gives 0; SPIR-V FMin/FMax/FClamp leave NaN undefined, and Intel returns NaN.
+            // gives 0; SPIR-V FMin/FMax/FClamp leave NaN undefined, and Intel returns NaN. Scaleform
+            // curve coverage (0 * inf on solid fills) then hid UI shapes and every glyph.
             // LBPPC_NAN_MINMAX=0/1 overrides.
             if (const char* env = std::getenv("LBPPC_NAN_MINMAX")) {
                 return env[0] == '1';

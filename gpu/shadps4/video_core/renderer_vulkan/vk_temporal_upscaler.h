@@ -209,6 +209,7 @@ private:
     CameraMotion& camera_motion;
     SceneTargets& scene_targets;
     int applied_preset = -1;
+    int applied_custom_scale = 0; ///< lbppc-intel speed: render_scale last applied (0: preset)
     int applied_upscaler = -1;
     int applied_fsr_backend = -1;
     bool dispatched_last_frame = false;

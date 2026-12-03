@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
+#include "video_core/lbppc_live.h"
 #include "video_core/renderer_vulkan/vk_gpu_profiler.h"
 #include "video_core/renderer_vulkan/motion_history.h"
 #include "video_core/renderer_vulkan/vk_scene_resolution.h"
@@ -166,7 +167,11 @@ TemporalUpscaler::TemporalUpscaler(const Instance& instance_, Scheduler& schedul
     // Reject unsupported shaders before allocating resources or recording a frame.
     BbSettings::ConfigureUpscalerSupport(instance.IsFsr4Int8Supported(),
                                          instance.IsFsr411Supported(), instance.Fsr411Problem());
-    fsr4 = std::make_unique<Fsr4Upscaler>(instance, scheduler);
+    // lbppc-intel speed: Intel's integrated GPUs (HD/UHD/Iris) draw LBP3 at native 1080p at about
+    // 15 FPS; a scaled scene is their default until a preset is chosen.
+    BbSettings::ConfigureSlowGpu(instance.GetDriverID() == vk::DriverId::eIntelProprietaryWindows ||
+                                 instance.GetDriverID() == vk::DriverId::eIntelOpenSourceMESA);
+    fsr4 =std::make_unique<Fsr4Upscaler>(instance, scheduler);
     {
         const Dlss* dlss = Dlss::Get();
         static std::string problem;
@@ -294,6 +299,19 @@ bool TemporalUpscaler::OnFrameStart() {
     // The guest's startup resolution patch remains in effect until restart. Keep the FSR
     // model at the applied preset while the menu saves the requested one for run.sh.
     const int preset = BbSettings::RenderPreset();
+    {
+        // lbppc-intel debug: why the scene does or does not scale.
+        static u32 calls = 0;
+        if (++calls % 150 == 1) {
+            std::printf("Upscaler frame start #%u: preset %d enabled %d failed %d upscaler %d "
+                        "active %d scaled_session %d target %ux%u scene %ux%u done_last %d\n",
+                        calls, preset, int(enabled), int(failed), settings.upscaler.load(),
+                        int(Active()), int(scaled_session), target_width, target_height,
+                        scene_targets.Size().width, scene_targets.Size().height,
+                        int(dispatched_last_frame));
+            std::fflush(stdout);
+        }
+    }
     if (applied_preset != preset || settings.upscaler == BbSettings::UpscalerOff) failed = false;
     const bool active = Active();
     const bool jitter_on = active && settings.jitter && !BbToggle::Disabled(1u << 25);
@@ -313,7 +331,26 @@ bool TemporalUpscaler::OnFrameStart() {
         failed = false;
         fsr4_failed = false;
     }
-    const bool changed = output_changed || applied_preset != preset || active != last_active ||
+    // lbppc-intel speed: the custom scene size (render_scale), live from lbppc_live.h or lbppc.ini.
+    if (LbppcLive::File()) {
+        const std::string live_scale = LbppcLive::Get("render_scale");
+        if (!live_scale.empty()) {
+            BbSettings::Get().render_scale = std::atoi(live_scale.c_str());
+        }
+    }
+    const int custom_scale = BbSettings::CustomRenderScale();
+    const bool scale_changed = custom_scale != applied_custom_scale;
+    if (scale_changed) {
+        if (custom_scale) {
+            std::printf("Speed: scene drawn at %d%% of the output\n", custom_scale);
+        } else {
+            std::printf("Speed: scene size from the preset\n");
+        }
+        failed = false;
+    }
+    applied_custom_scale = custom_scale;
+    const bool changed = scale_changed || output_changed || applied_preset != preset ||
+                         active != last_active ||
                          jitter_on != last_jitter || applied_upscaler != upscaler || method_changed;
     if (applied_upscaler != upscaler && applied_upscaler != -1) {
         // A failed provider keeps a fatal flag internally; a user retry gets a fresh context.
@@ -327,8 +364,11 @@ bool TemporalUpscaler::OnFrameStart() {
     // Dynamic scene resolution scaling (live preset switching) works on all GPUs.
     // On GPUs without D32S8 blit support, UI depth is cleared instead of copied from scene.
     if (!scaled_session) {
-        scene_targets.SetSize(SceneResolution::ForPreset(active ? preset : 0,
-                                                        {target_width, target_height}));
+        scene_targets.SetSize(active && custom_scale
+                                  ? SceneResolution::ForPercent(custom_scale,
+                                                                {target_width, target_height})
+                                  : SceneResolution::ForPreset(active ? preset : 0,
+                                                               {target_width, target_height}));
         render_width = scene_targets.Size().width;
         render_height = scene_targets.Size().height;
     }

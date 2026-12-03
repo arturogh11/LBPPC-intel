@@ -108,6 +108,11 @@ public:
     /// Return true when a region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr addr, size_t size);
 
+    /// lbppc debug: marks a region CPU-modified so its next binding uploads it again.
+    void DebugMarkCpuModified(VAddr addr, size_t size);
+    /// lbppc debug: whether every arena block of the range has memory bound.
+    bool DebugIsResident(VAddr addr, size_t size);
+
     /// Processes the fault buffer.
     void ProcessFaultBuffer();
 

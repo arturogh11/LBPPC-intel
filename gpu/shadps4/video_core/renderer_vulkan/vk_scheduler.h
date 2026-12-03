@@ -711,6 +711,11 @@ public:
     /// Ends current rendering scope.
     void EndRendering();
 
+    /// lbppc-intel debug: BB_FULL_BARRIERS=1 records a full memory barrier (all commands, all
+    /// reads and writes) between render passes and around dispatches. Slow; it tells a missing
+    /// synchronization (flicker that goes away with it) from other causes.
+    void DebugFullBarrier();
+
     /// Sets a function to be called on every scheduler submission.
     void SetSubmitCallback(SubmitFunc&& on_submit) {
         this->on_submit = std::move(on_submit);

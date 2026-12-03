@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+﻿// SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -39,6 +39,24 @@ namespace VideoCore {
 
 class BufferCache;
 class PageManager;
+struct Image;
+
+/// lbppc debug (LBPPC_WATCH_DISPLAY=1): per-display-image use counts, called once per flip.
+void WatchDisplaySummary(const Image& presented);
+void WatchImage(const char* what, const Image& image, u32 slice, ImageId id);
+/// lbppc debug: a GPU write through a buffer binding to guest memory; counted when it overlaps
+/// an image a display draw samples (`pgm` is the shader writing it).
+void WatchBufferWrite(VAddr address, u64 size, u64 pgm);
+inline std::atomic<u64> g_watch_pgm{0};
+/// lbppc debug: LBPPC_SYNC_DUMP_ADDR=<hex>, LBPPC_SYNC_DUMP_DIR=<dir>, LBPPC_SYNC_DUMP_TRIGGER=<file>:
+/// once the trigger file exists, for one frame the image at that address is written to the dir at
+/// each step of a buffer write reaching it (write back, reload). Returns the file path to use, or
+/// an empty string.
+std::string SyncDumpPath(VAddr address, const char* step);
+/// lbppc debug: true during the frame the sync dump trigger armed (frame trace).
+bool SyncDumpArmed();
+/// lbppc debug: set while a draw into a display buffer binds its resources.
+inline std::atomic<bool> g_watch_display_draw{false};
 
 class TextureCache {
     // Default values for garbage collection
@@ -137,6 +155,11 @@ public:
 
     /// Retrieves image whose address matches provided
     [[nodiscard]] ImageId FindImageFromRange(VAddr address, size_t size, bool ensure_valid = true);
+
+    /// lbppc debug: the most recently used 2D colour image starting at this address.
+    [[nodiscard]] ImageId FindLatestImageAt(VAddr address);
+    /// lbppc debug: prints every image overlapping [address, address + 64 KiB).
+    void DebugListImagesAt(VAddr address, u64 size = 0x10000);
 
     /// bbport: a FindView result remembered by the caller for the same image and view info.
     struct ViewMemo {

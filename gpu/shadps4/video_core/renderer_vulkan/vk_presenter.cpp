@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+﻿// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/debug.h"
@@ -19,6 +19,12 @@
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/texture_cache/image.h"
+#include "video_core/lbppc_live.h"
+
+extern "C" void runtime_memory_report_aliases(uintptr_t address);
+extern "C" void runtime_memory_check_view(uintptr_t address);
+extern "C" int runtime_memory_region(uintptr_t address, uintptr_t* start, uintptr_t* end,
+                                     int* mapped);
 
 #include <algorithm>
 #include <array>
@@ -294,6 +300,9 @@ bool Presenter::IsVideoOutSurface(const AmdGpu::ColorBuffer& color_buffer) const
 }
 
 void Presenter::RecreateFrame(Frame* frame, u32 width, u32 height) {
+    // A minimized window has no size; an image of none cannot be made.
+    width = std::max(width, 1u);
+    height = std::max(height, 1u);
     const vk::Device device = instance.GetDevice();
     if (frame->image_view) {
         device.destroyImageView(frame->image_view);
@@ -487,9 +496,80 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     const bool frame_dump = frame_dump_trigger && std::remove(frame_dump_trigger) == 0;
     // bbport: scaled upscaler presets: the output-size display buffer drawn by the port.
     TemporalUpscaler::Display display{};
-    const bool upscaled = rasterizer->GetUpscaler().DisplayOverride(cpu_address, display);
+    // lbppc debug: live switch view=<hex address> (LBPPC_LIVE_FILE) shows that render target or
+    // texture instead of the display buffer, to look at a pass's result while the game runs.
+    VideoCore::ImageId view_id{};
+    // lbppc debug: live preset=<0..4> / upscaler=<n> set the render preset and upscaler (as the
+    // settings menu does), for measuring without the menu. 0xff: leave as is.
+    if (const u64 preset = LbppcLive::Value("preset", 0xff); preset < 5) {
+        BbSettings::Get().preset = int(preset);
+    }
+    if (const u64 upscaler = LbppcLive::Value("upscaler", 0xff); upscaler < 7) {
+        BbSettings::Get().upscaler = int(upscaler);
+    }
+    if (const u64 list_addr = LbppcLive::Value("list_images", 0)) {
+        static int list_frames = 0;
+        if (++list_frames % 60 == 0) {
+            texture_cache.DebugListImagesAt(list_addr, LbppcLive::Value("list_size", 0x10000));
+        }
+    }
+    // lbppc debug: live switch report_aliases=<hex address>: every guest mapping of the physical
+    // memory behind it (runtime_memory.c), once per new value, to the error log.
+    if (const u64 alias_addr = LbppcLive::Value("report_aliases", 0)) {
+        static u64 reported = 0;
+        if (reported != alias_addr) {
+            reported = alias_addr;
+            runtime_memory_report_aliases(alias_addr);
+            runtime_memory_check_view(alias_addr);
+            uintptr_t start = 0, end = 0;
+            int mapped = 0;
+            const int found = runtime_memory_region(alias_addr, &start, &end, &mapped);
+            std::fprintf(stderr, "Memory: runtime_memory_region(%#llx) = %d: %#llx..%#llx mapped %d\n",
+                         (unsigned long long)alias_addr, found, (unsigned long long)start,
+                         (unsigned long long)end, mapped);
+            std::fflush(stderr);
+        }
+    }
+    // lbppc debug: live switch dump_image=<hex address>: writes that image's contents once to
+    // LBPPC_SYNC_DUMP_DIR (raw), then waits for the value to change.
+    if (const u64 dump_addr = LbppcLive::Value("dump_image", 0)) {
+        static u64 dumped_addr = 0;
+        static u32 dump_seq = 0;
+        if (dumped_addr != dump_addr) {
+            dumped_addr = dump_addr;
+            if (const auto id = texture_cache.FindLatestImageAt(dump_addr)) {
+                const char* dir = std::getenv("LBPPC_SYNC_DUMP_DIR");
+                const std::string path = fmt::format("{}/live_{:02}_{:x}.raw",
+                                                     dir && *dir ? dir : ".", dump_seq++, dump_addr);
+                runtime.DumpImage(&texture_cache.GetImage(id), path);
+                std::printf("Live dump of image %#llx to %s\n", (unsigned long long)dump_addr,
+                            path.c_str());
+            }
+        }
+    }
+    if (const u64 view_uid = LbppcLive::Value("view_uid", 0)) {
+        // Shows the image with this texture cache index (from list_images), whatever its address.
+        view_id = VideoCore::ImageId{u32(view_uid)};
+    }
+    if (const u64 view_addr = view_id ? 0 : LbppcLive::Value("view", 0)) {
+        view_id = texture_cache.FindLatestImageAt(view_addr);
+    }
+    if (view_id) {
+        const auto& vimg = texture_cache.GetImage(view_id);
+        const auto fmt = vimg.info.pixel_format;
+        const bool depth = vimg.info.props.is_depth || fmt == vk::Format::eD32SfloatS8Uint ||
+                           fmt == vk::Format::eD32Sfloat || fmt == vk::Format::eD16Unorm ||
+                           fmt == vk::Format::eD24UnormS8Uint || fmt == vk::Format::eS8Uint;
+        if (depth || vimg.info.type != AmdGpu::ImageType::Color2D || !vimg.backing) {
+            view_id = {};
+        }
+    }
+    const bool upscaled =
+        !view_id && rasterizer->GetUpscaler().DisplayOverride(cpu_address, display);
     VideoCore::ImageId image_id{};
-    if (!upscaled) {
+    if (view_id) {
+        image_id = view_id;
+    } else if (!upscaled) {
         auto desc = VideoCore::TextureCache::ImageDesc{attribute, cpu_address};
         image_id = texture_cache.FindImage(desc);
         texture_cache.UpdateImage(image_id);
@@ -555,6 +635,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &to_read});
     } else {
         auto& image = texture_cache.GetImage(image_id);
+        VideoCore::WatchDisplaySummary(image);
         if (frame_dump) {
             runtime.Transit(&image, vk::ImageLayout::eTransferSrcOptimal,
                             vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead);
@@ -562,6 +643,14 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
             DumpRaw(instance, draw_scheduler, cmdbuf, image.GetImage(),
                     vk::ImageLayout::eTransferSrcOptimal, image.info.size.width,
                     image.info.size.height, "display", frame_dump_index);
+        }
+        if (view_id) {
+            view_info.format = image.info.pixel_format;
+            if (LbppcLive::Value("view_alpha", 0)) {
+                // Shows the alpha channel as grey.
+                view_info.mapping.r = view_info.mapping.g = view_info.mapping.b =
+                    vk::ComponentSwizzle::eA;
+            }
         }
         image_view = *image.FindView(view_info).image_view;
         image_size = vk::Extent2D{image.info.size.width, image.info.size.height};

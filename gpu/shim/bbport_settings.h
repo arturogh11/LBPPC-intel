@@ -90,6 +90,9 @@ struct Values {
     std::atomic<bool> fsr4_invert_jitter{false};
     std::atomic<int> active_render_width{1920}, active_render_height{1080};
     std::atomic<int> output_res{OutputDefault}; ///< index into OutputWidths
+    /// lbppc-intel speed: custom scene size, percent of the output per side (lbppc.ini render_scale,
+    /// live switch render_scale in decimal); 0: the preset decides. Used while an upscaler runs.
+    std::atomic<int> render_scale{0};
     /// Sharp UI: menus and HUD drawn at the output's size (patches.py ui_viewport at start). Set in
     /// the launcher; kept here so the menu's Save does not drop it.
     std::atomic<bool> sharp_ui{false};
@@ -164,6 +167,9 @@ Values& Get();
 void Load();
 /// Checks the loaded choice before the first frame; unsupported FSR 4 uses FSR 3.1.
 void ConfigureUpscalerSupport(bool fsr4, bool fsr411, const char* fsr411_problem = nullptr);
+/// lbppc-intel speed: on a slow GPU (Intel integrated; LBPPC_SLOW_GPU=0/1 overrides) the scene is
+/// drawn at the Balanced preset unless lbppc.ini or BB_UPSCALE_PRESET chose one.
+void ConfigureSlowGpu(bool slow);
 /// After device creation: DLSS availability; a DLSS setting falls back to FSR 3.1 without it.
 void ConfigureDlssSupport(bool available, const char* problem);
 void ConfigureFg401Support(bool available, const char* problem, int provider = FrameGenFsr401);
@@ -180,6 +186,9 @@ void Save();
 
 /// Render resolution divisor of a preset (1.0 native, 1.5 quality, ...).
 float PresetScale(int preset);
+/// Percent of the output per side the scene is drawn at now: the live switch render_scale, else
+/// lbppc.ini's render_scale; 0 when the preset decides. 20..100.
+int CustomRenderScale();
 const char* PresetName(int preset);
 const char* UpscalerName(int upscaler);
 const char* FrameGenName(int frame_gen);

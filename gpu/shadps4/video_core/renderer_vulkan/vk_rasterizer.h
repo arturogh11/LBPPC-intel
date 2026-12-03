@@ -35,6 +35,9 @@ class MemoryManager;
 
 namespace Vulkan {
 
+/// lbppc debug: the guest queue of the dispatch being recorded (-1 graphics, else the ASC vqid).
+inline std::atomic<int> g_trace_queue{-1};
+
 class GraphicsPipeline;
 class Runtime;
 
@@ -227,6 +230,8 @@ private:
 
     bool FilterDraw();
     bool FilterDrawPasses() const;
+    /// lbppc-intel speed: this draw is one of the throttled ones and skipped this frame.
+    bool ThrottledDraw(const GraphicsPipeline* pipeline) const;
     /// Everything of a direct draw after the pipeline selection (GPU thread or stage B).
     void DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw* used_prepared,
                     bool is_indexed, u32 index_offset);
@@ -315,6 +320,7 @@ private:
     /// BB_GPU_PROFILE: a timestamp where a render pass starts (vk_gpu_profiler.h).
     void MarkPass(const GraphicsPipeline* pipeline, const RenderState& state);
     bool SkipOutputlessDraw(const GraphicsPipeline* pipeline);
+    void TraceDraw(const GraphicsPipeline* pipeline, const char* kind);
     void BindVertexBuffers(const GraphicsPipeline* pipeline,
                            const PreparedDraw* prepared = nullptr);
     void BindIndexBuffer(u32 index_offset = 0);
@@ -351,6 +357,10 @@ private:
     std::unique_ptr<CameraMotion> camera_motion; // bbport: motion vectors (docs/upscaler.md)
     std::unique_ptr<SceneTargets> scene_targets;
     bool scene_started = false;
+    /// lbppc experiment (lbp_scene): the scene's depth buffer, and whether a draw has read it
+    /// as a texture this frame (post-processing started: no more reduced passes).
+    VAddr lbp_scene_depth = 0;
+    bool lbp_scene_done = false;
     std::unique_ptr<ObjectMotion> object_motion;
     bool motion_draw = false;
     u64 motion_geometry{};    ///< vertex-stream identity of the current direct draw
