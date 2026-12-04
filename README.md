@@ -157,6 +157,13 @@ Useful reading: [docs/troubleshooting.md](docs/troubleshooting.md) (the log, lin
 
 ## Credits
 
+### Intel HD 630 fork contributors
+
+- **arturogh11**: owner, testing and decisions.
+- **Claude** (Anthropic's AI, through Claude Code): code, measurements and packaging for the fork.
+
+### LBPPC
+
 LBPPC is made and owned together by its team, as equals: **Ethan**, **sethlikepie** and **Emre_exe**.
 
 Part of LBPPC's history is in [sethlikepie/littlebigplanet3-pc](https://github.com/sethlikepie/littlebigplanet3-pc)
