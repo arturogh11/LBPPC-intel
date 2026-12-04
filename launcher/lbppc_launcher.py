@@ -29,6 +29,13 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 from PIL import Image, ImageTk
 
 VERSION = '0.2.0'
+# lbppc-intel: shown each time the launcher opens.
+EPILEPSY_WARNING = (
+    'This game may show flashing or flickering images, mostly in the backgrounds. They can cause seizures in people '
+    'with photosensitive epilepsy, even people who have never had one.\n\n'
+    'If you or anyone in your family has epilepsy or has had seizures, talk to a doctor before playing.\n\n'
+    'Stop playing right away and get medical help if you have a seizure, twitching, changed vision, dizziness, '
+    'confusion or loss of awareness.')
 DISCORD = 'https://discord.gg/YqfBQCU4vc'  # the permanent invite: help, bug reports, finding co-op partners
 # Discord Rich Presence (scripts/discord_presence.py): LBPPC's application on the Discord Developer Portal, whose name
 # Discord shows ("Playing LBPPC") and whose art asset "lbppc" is the picture. Empty: no presence.
@@ -2845,6 +2852,9 @@ class Launcher(tk.Tk):
             if self.winfo_exists() and check_game(self.game.get().strip(),
                                                   self.settings.get('update'))[0] in ('setup', 'missing'):
                 SetupWizard(self)
+        if not self.direct:  # --play: straight to the game
+            from tkinter import messagebox
+            messagebox.showwarning('Epilepsy warning', EPILEPSY_WARNING, parent=self)
         if not self.settings.get('beta_notice_seen') and not self.direct:  # --play: straight to the game
             BetaNotice(self, on_closed=offer_setup)
         else:

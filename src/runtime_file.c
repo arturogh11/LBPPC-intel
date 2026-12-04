@@ -259,12 +259,24 @@ static int fold_case(char *path,size_t keep) {
     return !host_stat(path,&s);
 }
 #endif
+/* lbppc-intel test: LBPPC_NO_TUTORIAL_VIDEOS=1 opens the game's own empty_video.bik in place of tutorial videos (the
+ * GPU has hung as one started on Intel HD 630). */
+static void skip_tutorial_video(char *path,size_t size) {
+    static int on=-1;
+    if (on<0) { const char *e=getenv("LBPPC_NO_TUTORIAL_VIDEOS"); on=e && e[0]=='1'; }
+    const size_t n=strlen(path);
+    if (!on || n<4 || strcasecmp(path+n-4,".bik") || strncmp(path,"/app0/",6)) return;
+    if (!strstr(path,"tutorial") && !strstr(path,"narrator") && !strstr(path,"how_to")) return;
+    printf("Runtime: tutorial video skipped: %s\n",path);
+    snprintf(path,size,"/app0/gamedata/videos/empty_video.bik");
+}
 /* Resolve a guest path to a host path; returns 0 or a host errno. */
 static int translate_path(const char *guest,char *out,size_t size,int overlay) {
     if (!guest || !*guest) return ENOENT;
     char buffer[1024];
     if (guest[0]!='/') snprintf(buffer,sizeof(buffer),"/app0/%s",guest);
     else snprintf(buffer,sizeof(buffer),"%s",guest);
+    skip_tutorial_video(buffer,sizeof(buffer));
     for (const char *p=buffer;(p=strstr(p,".."));p+=2)
         if ((p==buffer || p[-1]=='/') && (p[2]==0 || p[2]=='/')) return EACCES;
     pthread_mutex_lock(&lock);

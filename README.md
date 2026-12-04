@@ -1,5 +1,10 @@
 # LBPPC
 
+> **Epilepsy warning (Intel fork):** the game may show flashing or flickering images, mostly in the backgrounds. They
+> can cause seizures in people with photosensitive epilepsy, even people who have never had one. If you or anyone in
+> your family has epilepsy or has had seizures, talk to a doctor before playing. Stop right away and get medical help
+> if you have a seizure, twitching, changed vision, dizziness, confusion or loss of awareness.
+
 <a href="https://recomplauncher.com/game/lbppc"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 **LittleBigPlanet 3, running natively on PC, with its online world back.**
