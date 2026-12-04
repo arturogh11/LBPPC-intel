@@ -1297,7 +1297,7 @@ std::span<const u32> ScaleScreenConstants(std::span<const u32> spv, u64 pgm_hash
         const char* res = std::getenv("LBPPC_RENDER_RES");
         unsigned w = 0, h = 0;
         if ((mode && mode[0] == '0') || !res || std::sscanf(res, "%ux%u", &w, &h) != 2 ||
-            (w == 1920 && h == 1080) || w < 640 || h < 360) {
+            (w == 1920 && h == 1080) || w < 480 || h < 270) {
             return s;
         }
         s.on = true;

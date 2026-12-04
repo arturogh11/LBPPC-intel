@@ -1069,7 +1069,7 @@ static void render_res_install(void) {
     const char *spec=getenv("LBPPC_RENDER_RES");
     if (!spec || !*spec) return;
     unsigned w=0, h=0;
-    if (sscanf(spec,"%ux%u",&w,&h)!=2 || w<640 || h<360 || w>7680 || h>4320) {
+    if (sscanf(spec,"%ux%u",&w,&h)!=2 || w<480 || h<270 || w>7680 || h>4320) {
         fprintf(stderr,"LBPPC_RENDER_RES: '%s' is not WxH\n",spec); return;
     }
     /* 5120 wide stops the game (a corrupted shader or a fault while loading, every time); 4480 works. */

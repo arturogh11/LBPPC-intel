@@ -5317,7 +5317,7 @@ void Rasterizer::LbpRecordMatrix(const Shader::Info& stage, const float* wvp) {
     static const u32 min_width = [] {
         u32 w = 0, h = 0;
         const char* spec = std::getenv("LBPPC_RENDER_RES");
-        if (!spec || std::sscanf(spec, "%ux%u", &w, &h) != 2 || w < 640) {
+        if (!spec || std::sscanf(spec, "%ux%u", &w, &h) != 2 || w < 480) {
             return 1280u;
         }
         return std::min(w, 1280u);

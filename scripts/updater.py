@@ -42,7 +42,7 @@ except ImportError:
     def t(text, **fields):
         return text.format(**fields) if fields else text
 
-REPO = 'emurphy04/LBPPC'
+REPO = 'arturogh11/LBPPC-intel'  # this fork: never replaced by the official build
 API = f'https://api.github.com/repos/{REPO}/releases/latest'
 API = os.environ.get('LBPPC_UPDATE_API') or API  # tests: a release served on this PC
 LINUX = sys.platform.startswith('linux')
